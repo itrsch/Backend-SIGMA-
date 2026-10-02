@@ -33,13 +33,81 @@ func (r *SensorRepository) GetConfigurationsBySensorID(sensorID string) ([]model
 
 // GetLatestTelemetry mengambil 1 data telemetri terbaru dari sebuah sensor
 func (r *SensorRepository) GetLatestTelemetry(sensorID string) (*model.SensorTelemetry, error) {
-	var telemetry model.SensorTelemetry
-	err := r.db.Where("sensor_id = ?", sensorID).Order("recorded_at desc").First(&telemetry).Error
+	var telemetries []model.SensorTelemetry
+	err := r.db.Where("sensor_id = ?", sensorID).Order("recorded_at desc").Limit(1).Find(&telemetries).Error
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return nil, nil // Belum ada data
-		}
 		return nil, err
 	}
-	return &telemetry, nil
+	if len(telemetries) == 0 {
+		return nil, nil // Belum ada data
+	}
+	return &telemetries[0], nil
 }
+
+// GetSensorByType mencari sensor berdasarkan tipenya (e.g. TEMPERATURE, HUMIDITY, VIBRATION)
+func (r *SensorRepository) GetSensorByType(sensorType string) (*model.Sensor, error) {
+	var sensor model.Sensor
+	err := r.db.Where("sensor_type = ?", sensorType).First(&sensor).Error
+	if err != nil {
+		return nil, err
+	}
+	return &sensor, nil
+}
+
+// GetSensorByName mencari sensor berdasarkan namanya secara eksak (e.g. "Suhu Ruangan (Depan)")
+func (r *SensorRepository) GetSensorByName(sensorName string) (*model.Sensor, error) {
+	var sensor model.Sensor
+	err := r.db.Where("sensor_name = ?", sensorName).First(&sensor).Error
+	if err != nil {
+		return nil, err
+	}
+	return &sensor, nil
+}
+
+// SaveTelemetry menyimpan satu rekaman telemetri sensor baru ke database
+func (r *SensorRepository) SaveTelemetry(telemetry *model.SensorTelemetry) error {
+	return r.db.Create(telemetry).Error
+}
+
+// SaveAlarm menyimpan rekaman alarm / anomali baru
+func (r *SensorRepository) SaveAlarm(alarm *model.Alarm) error {
+	return r.db.Create(alarm).Error
+}
+
+// HasActiveAlarm mengecek apakah ada alarm aktif dengan level yang sama untuk sensor tersebut
+func (r *SensorRepository) HasActiveAlarm(sensorID string, alarmLevel string) (bool, error) {
+	var count int64
+	err := r.db.Model(&model.Alarm{}).
+		Where("sensor_id = ? AND alarm_level = ? AND status = 'ACTIVE'", sensorID, alarmLevel).
+		Count(&count).Error
+	return count > 0, err
+}
+
+// GetTelemetryHistory mengambil riwayat telemetri dengan filter sensorID opsional
+func (r *SensorRepository) GetTelemetryHistory(sensorID string, limit int) ([]model.SensorTelemetry, error) {
+	var histories []model.SensorTelemetry
+	if limit <= 0 {
+		limit = 100
+	}
+	query := r.db.Preload("Sensor").Order("recorded_at desc").Limit(limit)
+	if sensorID != "" {
+		query = query.Where("sensor_id = ?", sensorID)
+	}
+	err := query.Find(&histories).Error
+	return histories, err
+}
+
+// GetAlarms mengambil daftar alarm dengan filter status opsional
+func (r *SensorRepository) GetAlarms(status string, limit int) ([]model.Alarm, error) {
+	var alarms []model.Alarm
+	if limit <= 0 {
+		limit = 50
+	}
+	query := r.db.Preload("Sensor").Order("triggered_at desc").Limit(limit)
+	if status != "" {
+		query = query.Where("status = ?", status)
+	}
+	err := query.Find(&alarms).Error
+	return alarms, err
+}
+
