@@ -42,7 +42,7 @@ func AuthMiddleware() gin.HandlerFunc {
 	}
 }
 
-// RoleMiddleware membatasi akses berdasarkan role
+// RoleMiddleware membatasi akses berdasarkan role (pencocokan nama role persis)
 func RoleMiddleware(allowedRoles ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userRole, exists := c.Get("role")
@@ -52,9 +52,11 @@ func RoleMiddleware(allowedRoles ...string) gin.HandlerFunc {
 			return
 		}
 
+		userRoleStr, _ := userRole.(string)
+
 		isAllowed := false
 		for _, role := range allowedRoles {
-			if userRole == role {
+			if userRoleStr == role {
 				isAllowed = true
 				break
 			}
