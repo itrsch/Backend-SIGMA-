@@ -10,6 +10,7 @@ import (
 type Alarm struct {
 	ID                uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
 	SensorID          uuid.UUID  `gorm:"type:uuid;not null;index" json:"sensor_id"`
+	Sensor            *Sensor    `gorm:"foreignKey:SensorID" json:"sensor,omitempty"`
 	SensorTelemetryID uuid.UUID  `gorm:"type:uuid;not null" json:"sensor_telemetry_id"` // Referensi ke data yang memicu alarm
 	AlarmLevel        string     `gorm:"not null" json:"alarm_level"`                   // WARNING, CRITICAL, EMERGENCY
 	Status            string     `gorm:"default:'ACTIVE'" json:"status"`                // ACTIVE, ACKNOWLEDGED, RESOLVED

@@ -20,7 +20,7 @@ var (
 	banMu  sync.Mutex
 )
 
-// LoginRateLimiter memblokir IP yang gagal login 3x dengan skema waktu bertingkat (5m, 10m, 20m, dst)
+// LoginRateLimiter memblokir IP yang gagal login 3x dengan skema waktu bertingkat (1m, 2m, 4m, dst)
 func LoginRateLimiter() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ip := c.ClientIP()
@@ -65,9 +65,9 @@ func LoginRateLimiter() gin.HandlerFunc {
 			if state.FailCount >= 3 {
 				state.BanCount++ // Tingkatkan level hukuman
 
-				// Hitung masa hukuman (5 menit * 2^(BanCount-1))
+				// Hitung masa hukuman (1 menit * 2^(BanCount-1))
 				multiplier := 1 << uint(state.BanCount-1)
-				banDuration := time.Duration(5*multiplier) * time.Minute
+				banDuration := time.Duration(1*multiplier) * time.Minute
 
 				state.BannedUntil = time.Now().Add(banDuration)
 				state.FailCount = 0 // Reset hitungan kegagalan untuk masa depan

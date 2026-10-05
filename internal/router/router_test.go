@@ -1,0 +1,102 @@
+package router_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"server-room-auth/internal/handler"
+	"server-room-auth/internal/router"
+	"server-room-auth/pkg/jwt"
+
+	"github.com/gin-gonic/gin"
+)
+
+func setupTestRouter() *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	jwt.InitJWTSecret("test-secret-key-1234567890123456")
+	return router.SetupRouter(&handler.AuthHandler{}, &handler.SensorHandler{}, &handler.AccessLogHandler{})
+}
+
+func getAuthHeader(role string) string {
+	token, _ := jwt.GenerateJWT("test-nik", role)
+	return "Bearer " + token
+}
+
+func TestRBACMatrix(t *testing.T) {
+	r := setupTestRouter()
+
+	tests := []struct {
+		name           string
+		method         string
+		path           string
+		role           string
+		expectedStatus int
+	}{
+		// 1. Dashboard (All 6 roles)
+		{"Dashboard Super Admin", "GET", "/api/secure/dashboard/status", "Super Admin", http.StatusOK},
+		{"Dashboard IT Support", "GET", "/api/secure/dashboard/status", "IT Support", http.StatusOK},
+		{"Dashboard Engineering", "GET", "/api/secure/dashboard/status", "Engineering", http.StatusOK},
+		{"Dashboard Security", "GET", "/api/secure/dashboard/status", "Security", http.StatusOK},
+		{"Dashboard Manajemen", "GET", "/api/secure/dashboard/status", "Manajemen", http.StatusOK},
+		{"Dashboard Guest", "GET", "/api/secure/dashboard/status", "Guest", http.StatusOK},
+
+		// 2. Sensor Read (Super Admin, IT Support, Engineering, Guest - Security & Manajemen Forbidden)
+		{"Sensor Read Super Admin", "GET", "/api/secure/sensor/history", "Super Admin", http.StatusOK},
+		{"Sensor Read IT Support", "GET", "/api/secure/sensor/history", "IT Support", http.StatusOK},
+		{"Sensor Read Engineering", "GET", "/api/secure/sensor/history", "Engineering", http.StatusOK},
+		{"Sensor Read Guest", "GET", "/api/secure/sensor/history", "Guest", http.StatusOK},
+		{"Sensor Read Security Forbidden", "GET", "/api/secure/sensor/history", "Security", http.StatusForbidden},
+		{"Sensor Read Manajemen Forbidden", "GET", "/api/secure/sensor/history", "Manajemen", http.StatusForbidden},
+
+		// 3. Sensor Threshold / Config (Only Super Admin & IT Support - Engineering Forbidden)
+		{"Sensor Config Super Admin", "POST", "/api/secure/sensor/threshold", "Super Admin", http.StatusOK},
+		{"Sensor Config IT Support", "POST", "/api/secure/sensor/threshold", "IT Support", http.StatusOK},
+		{"Sensor Config Engineering Forbidden", "POST", "/api/secure/sensor/threshold", "Engineering", http.StatusForbidden},
+		{"Sensor Config Guest Forbidden", "POST", "/api/secure/sensor/threshold", "Guest", http.StatusForbidden},
+
+		// 4. Alarm (Super Admin, IT Support, Security, Engineering, Manajemen - Guest Forbidden)
+		{"Alarm Super Admin", "GET", "/api/secure/alarm/list", "Super Admin", http.StatusOK},
+		{"Alarm Security", "GET", "/api/secure/alarm/list", "Security", http.StatusOK},
+		{"Alarm Engineering", "GET", "/api/secure/alarm/list", "Engineering", http.StatusOK},
+		{"Alarm Manajemen", "GET", "/api/secure/alarm/list", "Manajemen", http.StatusOK},
+		{"Alarm Guest Forbidden", "GET", "/api/secure/alarm/list", "Guest", http.StatusForbidden},
+
+		// 5. User Management (Super Admin ONLY)
+		{"User Management Super Admin", "GET", "/api/secure/users", "Super Admin", http.StatusOK},
+		{"User Management IT Support Forbidden", "GET", "/api/secure/users", "IT Support", http.StatusForbidden},
+		{"User Management Engineering Forbidden", "GET", "/api/secure/users", "Engineering", http.StatusForbidden},
+
+		// 6. Helpdesk View (Super Admin, IT Support, Security, Engineering, Manajemen - Guest Forbidden)
+		{"Helpdesk View Manajemen", "GET", "/api/secure/helpdesk/tickets", "Manajemen", http.StatusOK},
+		{"Helpdesk View Security", "GET", "/api/secure/helpdesk/tickets", "Security", http.StatusOK},
+		{"Helpdesk View Guest Forbidden", "GET", "/api/secure/helpdesk/tickets", "Guest", http.StatusForbidden},
+
+		// 7. Helpdesk Create (Super Admin, IT Support - Security & Engineering Forbidden)
+		{"Helpdesk Create IT Support", "POST", "/api/secure/helpdesk/tickets", "IT Support", http.StatusCreated},
+		{"Helpdesk Create Security Forbidden", "POST", "/api/secure/helpdesk/tickets", "Security", http.StatusForbidden},
+
+		// 8. Audit Log (Super Admin, IT Support - Security & Engineering Forbidden)
+		{"Audit Log Super Admin", "GET", "/api/secure/audit/logs", "Super Admin", http.StatusOK},
+		{"Audit Log IT Support", "GET", "/api/secure/audit/logs", "IT Support", http.StatusOK},
+		{"Audit Log Security Forbidden", "GET", "/api/secure/audit/logs", "Security", http.StatusForbidden},
+		{"Audit Log Engineering Forbidden", "GET", "/api/secure/audit/logs", "Engineering", http.StatusForbidden},
+
+		// 9. Strict Role Matching: Invalid/old role must be rejected with 403
+		{"Old Role Facility/Engineering is now strictly Rejected", "GET", "/api/secure/sensor/history", "Facility/Engineering", http.StatusForbidden},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, _ := http.NewRequest(tt.method, tt.path, nil)
+			req.Header.Set("Authorization", getAuthHeader(tt.role))
+
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+
+			if w.Code != tt.expectedStatus {
+				t.Errorf("%s: Expected status %d, got %d", tt.name, tt.expectedStatus, w.Code)
+			}
+		})
+	}
+}

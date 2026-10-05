@@ -8,13 +8,17 @@ import (
 )
 
 type Config struct {
-	AppPort    string
-	DBHost     string
-	DBUser     string
-	DBPassword string
-	DBName     string
-	DBPort     string
-	JWTSecret  string
+	AppPort            string
+	DBHost             string
+	DBUser             string
+	DBPassword         string
+	DBName             string
+	DBPort             string
+	JWTSecret          string
+	MQTTBroker         string
+	MQTTClientID       string
+	MQTTTopicTelemetry string
+	MQTTTopicAlert     string
 }
 
 var AppConfig Config
@@ -27,13 +31,17 @@ func LoadConfig() {
 	}
 
 	AppConfig = Config{
-		AppPort:    getEnv("APP_PORT", "8080"),
-		DBHost:     getEnv("DB_HOST", "localhost"),
-		DBUser:     getEnv("DB_USER", "postgres"),
-		DBPassword: getEnv("DB_PASSWORD", "123"),
-		DBName:     getEnv("DB_NAME", "iot_server_room"),
-		DBPort:     getEnv("DB_PORT", "5432"),
-		JWTSecret:  getEnv("JWT_SECRET", "Rahasia_Super_Aman_Sistem_IoT_123!"),
+		AppPort:            getEnv("APP_PORT", "8080"),
+		DBHost:             getEnv("DB_HOST", "localhost"),
+		DBUser:             getEnv("DB_USER", "postgres"),
+		DBPassword:         getEnv("DB_PASSWORD", "123"),
+		DBName:             getEnv("DB_NAME", "iot_server_room"),
+		DBPort:             getEnv("DB_PORT", "5432"),
+		JWTSecret:          getEnv("JWT_SECRET", "Rahasia_Super_Aman_Sistem_IoT_123!"),
+		MQTTBroker:         getEnv("MQTT_BROKER", "tcp://192.168.10.195:1883"),
+		MQTTClientID:       getEnv("MQTT_CLIENT_ID", "sigma-backend-subscriber"),
+		MQTTTopicTelemetry: getEnv("MQTT_TOPIC_TELEMETRY", "server_room/telemetry"),
+		MQTTTopicAlert:     getEnv("MQTT_TOPIC_ALERT", "server_room/alerts"),
 	}
 }
 

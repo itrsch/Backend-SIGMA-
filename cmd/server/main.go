@@ -32,6 +32,7 @@ func main() {
 		&model.HelpdeskTicket{},
 		&model.SystemState{},
 		&model.AuditLog{},
+		&model.AccessLog{},
 	)
 	
 	// Jalankan Seeder
@@ -47,8 +48,16 @@ func main() {
 	sensorService := service.NewSensorService(sensorRepo)
 	sensorHandler := handler.NewSensorHandler(sensorService)
 
+	accessLogRepo := repository.NewAccessLogRepository(database.DB)
+	accessLogService := service.NewAccessLogService(accessLogRepo)
+	accessLogHandler := handler.NewAccessLogHandler(accessLogService)
+
+	// Mulai MQTT Subscriber untuk menangkap data sensor real-time (ESP32)
+	mqttSubscriber := service.NewMQTTSubscriber(sensorRepo, sensorService)
+	mqttSubscriber.Start()
+
 	// 4. Setup Router
-	r := router.SetupRouter(authHandler, sensorHandler)
+	r := router.SetupRouter(authHandler, sensorHandler, accessLogHandler)
 
 	// 5. Jalankan Server
 	port := config.AppConfig.AppPort
