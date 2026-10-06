@@ -19,8 +19,10 @@ type HelpdeskTicket struct {
 	ImageBefore     string     `json:"image_before"`
 	ImageAfter      string     `json:"image_after"`
 	ResolutionNotes string     `json:"resolution_notes"`
+	Witness         string     `json:"witness"`
 	ClosedBy        *uuid.UUID `gorm:"type:uuid" json:"closed_by"`
 	AssignedAt      *time.Time `json:"assigned_at"`
+	HandledAt       *time.Time `json:"handled_at"`
 	ClosedAt        *time.Time `json:"closed_at"`
 	CreatedAt       time.Time  `gorm:"autoCreateTime" json:"created_at"`
 }

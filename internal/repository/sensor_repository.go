@@ -111,3 +111,38 @@ func (r *SensorRepository) GetAlarms(status string, limit int) ([]model.Alarm, e
 	return alarms, err
 }
 
+// CreateHelpdeskTicket membuat tiket helpdesk baru
+func (r *SensorRepository) CreateHelpdeskTicket(ticket *model.HelpdeskTicket) error {
+	return r.db.Create(ticket).Error
+}
+
+// HasActiveTicketForAlarm mengecek apakah alarm ini sudah memiliki tiket aktif
+func (r *SensorRepository) HasActiveTicketForAlarm(alarmID string) (bool, error) {
+	var count int64
+	err := r.db.Model(&model.HelpdeskTicket{}).
+		Where("alarm_id = ? AND status IN ('OPEN', 'IN_PROGRESS')", alarmID).
+		Count(&count).Error
+	return count > 0, err
+}
+
+// GetActiveAlarmsForSensor mengambil semua alarm aktif untuk suatu sensor
+func (r *SensorRepository) GetActiveAlarmsForSensor(sensorID string) ([]model.Alarm, error) {
+	var alarms []model.Alarm
+	err := r.db.Where("sensor_id = ? AND status = 'ACTIVE'", sensorID).Find(&alarms).Error
+	return alarms, err
+}
+
+// UpdateAlarm memperbarui data alarm di database
+func (r *SensorRepository) UpdateAlarm(alarm *model.Alarm) error {
+	return r.db.Save(alarm).Error
+}
+
+// GetOpenHelpdeskTickets mengambil semua tiket helpdesk yang berstatus OPEN
+func (r *SensorRepository) GetOpenHelpdeskTickets() ([]model.HelpdeskTicket, error) {
+	var tickets []model.HelpdeskTicket
+	err := r.db.Where("status = ?", "OPEN").Find(&tickets).Error
+	return tickets, err
+}
+
+
+

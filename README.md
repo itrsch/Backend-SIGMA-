@@ -1,7 +1,7 @@
 # SIGMA Backend - IoT Server Room Monitoring & Security
 
 Backend service untuk Sistem Pemantauan & Keamanan Ruang Server On-Premise **RS Citra Husada Jember**.
-Dibangun menggunakan bahasa pemrograman **Golang**, framework **Gin**, ORM **GORM**, database **PostgreSQL**, serta protokol **MQTT (Paho MQTT)** untuk integrasi real-time perangkat IoT ESP32.
+Dibangun menggunakan bahasa pemrograman **Golang**, framework **Gin**, ORM **GORM**, database **PostgreSQL**, serta protokol **MQTT (Paho MQTT)** untuk integrasi real-time perangkat IoT ESP32 dan **Telegram Bot API** untuk sistem notifikasi alarm & otomatisasi tiket helpdesk.
 
 ---
 
@@ -12,6 +12,7 @@ Dibangun menggunakan bahasa pemrograman **Golang**, framework **Gin**, ORM **GOR
    - Keamanan hashing password menggunakan **bcrypt**.
    - **Rate Limiter:** Mencegah brute-force dengan memblokir IP setelah 3x gagal login secara bertingkat (1m, 2m, 4m, dst).
    - **Role-Based Access Control (RBAC):** Mendukung 6 level pengguna (*Super Admin, IT Support, Engineering, Security, Manajemen, Guest*).
+
 2. **Monitoring IoT Real-Time (ESP32 via MQTT):**
    - Berlangganan (Subscribe) ke broker MQTT (`server_room/telemetry` & `server_room/alerts`).
    - Pemantauan 9 sensor utama:
@@ -23,11 +24,27 @@ Dibangun menggunakan bahasa pemrograman **Golang**, framework **Gin**, ORM **GOR
      - Kebocoran Air (Boolean)
      - Sensor Gerakan PIR (Boolean)
    - **Mekanisme Time View (Jadwal 6x4):** Telemetri rutin disimpan per interval 4 jam untuk menghemat kapasitas database.
-   - **Emergency Bypass:** Kondisi abnormal yang melanggar ambang batas (WARNING, CRITICAL, EMERGENCY) otomatis langsung dicatat detik itu juga dan memicu sistem Alarm.
-3. **Database Seeder Otomatis:**
+   - **Emergency Bypass:** Kondisi abnormal yang melanggar ambang batas (WARNING, CRITICAL, EMERGENCY) otomatis langsung dicatat detik itu juga dan memicu sistem Alarm & Notifikasi.
+
+3. **Notifikasi Telegram Bot Real-Time (`@citrahusada_iot_bot`):**
+   - **Peringatan Anomali Sensor:** Mengirim notifikasi otomatis saat terjadi bahaya level `WARNING`, `CRITICAL`, dan `EMERGENCY`.
+   - **Format HTML Elegan & Estetik:** Tata letak rapi, sejajar, menggunakan ikon IoT intuitif (`📟`, `⚡`, `📊`, `🎯`, `🕒`, `🎫`) tanpa adanya informasi yang duplikat.
+   - **Perintah Interaktif Bot (Long Polling):**
+     - `/status` — Memeriksa status real-time seluruh sensor di ruang server.
+     - `/suhu` — Ringkasan cepat sensor suhu & kelembapan.
+     - `/helpdesk` — Daftar tiket helpdesk yang masih berstatus OPEN.
+   - **Anti-Spam Cooldown:** Penahanan notifikasi selama 5 menit per sensor untuk mencegah spam.
+
+4. **Otomatisasi Tiket Helpdesk:**
+   - **Auto-Ticket Generation:** Anomali level `CRITICAL` dan `EMERGENCY` otomatis membuat tiket Helpdesk baru (`#HD-YYYYMMDDHHMMSS`) di PostgreSQL.
+   - **Integrasi Langsung:** Nomor tiket otomatis dicantumkan pada notifikasi Telegram tanpa keterangan status berlebih.
+   - Level `WARNING` dikirim ke Telegram sebagai peringatan dini tanpa membuat tiket Helpdesk agar antrean helpdesk tetap efisien.
+
+5. **Database Seeder Otomatis:**
    - Menyediakan 25 akun staf rumah sakit (berdasarkan dokumen resmi) + 1 akun Guest.
    - Konfigurasi ambang batas (*threshold*) untuk masing-masing sensor.
-4. **CORS Enabled:**
+
+6. **CORS Enabled:**
    - Dikonfigurasi dengan `AllowAllOrigins: true` untuk kelancaran integrasi frontend selama masa pengembangan.
 
 ---
@@ -38,9 +55,10 @@ Dibangun menggunakan bahasa pemrograman **Golang**, framework **Gin**, ORM **GOR
 - **Go (Golang)** versi 1.20 ke atas.
 - **PostgreSQL** versi 13 ke atas.
 - **MQTT Broker** (misal Mosquitto pada IP `192.168.10.195` port `1883` atau localhost).
+- **Telegram Bot Token** (dari `@BotFather`).
 
 ### 2. Konfigurasi Lingkungan (`.env`)
-Salin file `.env.example` menjadi `.env`, lalu sesuaikan kredensial database dan broker MQTT:
+Salin file `.env.example` menjadi `.env`, lalu sesuaikan kredensial database, broker MQTT, dan bot Telegram:
 ```env
 APP_PORT=8080
 
@@ -59,18 +77,42 @@ MQTT_BROKER=tcp://192.168.10.195:1883
 MQTT_CLIENT_ID=sigma-backend-subscriber
 MQTT_TOPIC_TELEMETRY=server_room/telemetry
 MQTT_TOPIC_ALERT=server_room/alerts
+
+# Konfigurasi Telegram Bot
+TELEGRAM_BOT_TOKEN=your_telegram_bot_token_here
+TELEGRAM_DEV_MODE=true
+TELEGRAM_DEV_CHAT_ID=your_chat_id_here
 ```
 
 ### 3. Menjalankan Server
 ```bash
 go run cmd/server/main.go
 ```
-*Server akan berjalan di `http://localhost:8080`. Tabel database dan data seeder pengguna/sensor otomatis disiapkan.*
+*Server akan berjalan di `http://localhost:8080`. Tabel database, seeder pengguna/sensor, serta Telegram Bot Command Listener otomatis aktif.*
 
 ### 4. Reset & Migrasi Ulang Database (Jika Diperlukan)
 Untuk membersihkan data dan me-reset konfigurasi awal:
 ```bash
 go run scripts/drop_tables.go
+```
+
+---
+
+## 📱 Contoh Tampilan Notifikasi Telegram
+
+```text
+🚨 NOTIFIKASI ALARM KRITIS
+🏥 RS CITRA HUSADA • RUANG SERVER
+━━━━━━━━━━━━━━━━━━━━━━━━━━
+📋 Judul          : Peringatan Suhu Melebihi Batas Normal
+📟 Perangkat      : Sensor Suhu Ruang Server 1
+⚡ Tingkat Bahaya : CRITICAL
+📊 Nilai Sensor   : 32.50 °C
+🎯 Ambang Batas   : 18.00 – 27.00 °C
+🕒 Waktu Kejadian : 06 Okt 2026, 14:28:15 WIB
+━━━━━━━━━━━━━━━━━━━━━━━━━━
+🎫 Tiket Helpdesk : #HD-20261006142815
+━━━━━━━━━━━━━━━━━━━━━━━━━━
 ```
 
 ---
@@ -131,63 +173,30 @@ Base URL: `http://localhost:8080`
         "min_threshold": 18,
         "max_threshold": 24,
         "last_updated": "2026-10-02T09:30:00Z"
-      },
-      {
-        "sensor_id": "b3e1501c-7f55-46a2-b91c-15a9526732ef",
-        "sensor_name": "Deteksi Asap",
-        "unit": "Boolean",
-        "current_value": 0,
-        "status": "OFFLINE",
-        "min_threshold": 0,
-        "max_threshold": 0,
-        "last_updated": "2026-09-29T14:30:00Z"
-      },
-      {
-        "sensor_id": "8f31b26c-31a4-44b2-9a3b-15b9487723af",
-        "sensor_name": "Sensor Getaran",
-        "unit": "Boolean",
-        "current_value": 0,
-        "status": "NORMAL",
-        "min_threshold": 0,
-        "max_threshold": 2,
-        "last_updated": "2026-10-02T12:00:00Z"
       }
     ]
   }
   ```
-  *(Catatan Sensor Getaran & Gerakan: Unit tetap `Boolean` (`0` atau `1`), namun penentuan status dievaluasi berdasarkan durasi aktif: Normal $\le 2$ detik, Peringatan $3 - 4$ detik, Kritis $\ge 5$ detik).*
 
 ---
 
 ### 3. Riwayat Telemetri Sensor (Grafik & Tren)
 - **Method:** `GET`
 - **Endpoint:** `/api/secure/sensor/history`
-- **Query Parameter (Opsional):**
-  - `sensor_id`: Filter berdasarkan UUID sensor tertentu
-  - `limit`: Jumlah data maksimal yang diambil (default: 100)
-  - Contoh: `/api/secure/sensor/history?sensor_id=90ba95ba-7b7d-419b-a7eb-6c84b1220a2e&limit=50`
-- **Hak Akses:** Super Admin, IT Support, Engineering, Guest
+- **Query Parameter (Opsional):** `sensor_id`, `limit`
 
 ---
 
 ### 4. Daftar & Riwayat Alarm (Peringatan Bahaya)
 - **Method:** `GET`
 - **Endpoint:** `/api/secure/alarm/list` atau `/api/secure/alarm/history`
-- **Query Parameter (Opsional):**
-  - `status`: Filter status alarm (`ACTIVE`, `ACKNOWLEDGED`, `RESOLVED`)
-  - `limit`: Jumlah data maksimal (default: 50)
-  - Contoh: `/api/secure/alarm/list?status=ACTIVE`
-- **Hak Akses:** Super Admin, IT Support, Security, Engineering, Manajemen
+- **Query Parameter (Opsional):** `status`, `limit`
 
 ---
 
 ### 5. Riwayat Akses Pintu (Access Log Hikvision)
 - **Method:** `GET`
 - **Endpoint:** `/api/secure/audit/access-logs`
-- **Query Parameter (Opsional):**
-  - `limit`: Jumlah baris (default: 50)
-- **Hak Akses:** Super Admin, IT Support
-- **Format Data:** Memuat riwayat sidik jari (*Fingerprint*) dan tombol darurat (*Exit Button*) lengkap dengan data pengguna dan sensor pintu terkait.
 
 ---
 

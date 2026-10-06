@@ -56,6 +56,10 @@ func main() {
 	mqttSubscriber := service.NewMQTTSubscriber(sensorRepo, sensorService)
 	mqttSubscriber.Start()
 
+	// Mulai Telegram Bot Listener
+	telegramBot := service.NewTelegramBotService(sensorService, sensorRepo)
+	telegramBot.StartBotListener()
+
 	// 4. Setup Router
 	r := router.SetupRouter(authHandler, sensorHandler, accessLogHandler)
 

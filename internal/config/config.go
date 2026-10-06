@@ -19,6 +19,9 @@ type Config struct {
 	MQTTClientID       string
 	MQTTTopicTelemetry string
 	MQTTTopicAlert     string
+	TelegramBotToken   string
+	TelegramDevMode    bool
+	TelegramDevChatID  string
 }
 
 var AppConfig Config
@@ -42,6 +45,9 @@ func LoadConfig() {
 		MQTTClientID:       getEnv("MQTT_CLIENT_ID", "sigma-backend-subscriber"),
 		MQTTTopicTelemetry: getEnv("MQTT_TOPIC_TELEMETRY", "server_room/telemetry"),
 		MQTTTopicAlert:     getEnv("MQTT_TOPIC_ALERT", "server_room/alerts"),
+		TelegramBotToken:   getEnv("TELEGRAM_BOT_TOKEN", "8937590247:AAFghcbeSxhfRKH5FnD4TgN2CaCyLu31yEQ"),
+		TelegramDevMode:    getEnv("TELEGRAM_DEV_MODE", "true") == "true",
+		TelegramDevChatID:  getEnv("TELEGRAM_DEV_CHAT_ID", "5398922591"),
 	}
 }
 

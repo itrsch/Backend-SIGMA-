@@ -12,6 +12,7 @@ import (
 	"server-room-auth/internal/config"
 	"server-room-auth/internal/model"
 	"server-room-auth/internal/repository"
+	"server-room-auth/pkg/telegram"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/google/uuid"
@@ -199,6 +200,19 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 	}
 	s.lastSavedMu.Unlock()
 
+	// Resolusi alarm jika tidak ada gerakan
+	if payload.Motion == "STANDBY" || payload.Motion == "0" {
+		motionSensor, err := s.sensorRepo.GetSensorByType("MOTION")
+		if err == nil && motionSensor != nil {
+			activeAlarms, _ := s.sensorRepo.GetActiveAlarmsForSensor(motionSensor.ID.String())
+			for _, al := range activeAlarms {
+				al.Status = "RESOLVED"
+				_ = s.sensorRepo.UpdateAlarm(&al)
+				log.Printf("✅ [ALARM PULIH] Sensor Gerakan kembali STANDBY. Status Alarm di-RESOLVED.")
+			}
+		}
+	}
+
 	if shouldSaveMotion {
 		motionSensor, err := s.sensorRepo.GetSensorByType("MOTION")
 		if err == nil && motionSensor != nil {
@@ -220,14 +234,16 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 			if motionDur >= 5.0 {
 				active, _ := s.sensorRepo.HasActiveAlarm(motionSensor.ID.String(), "CRITICAL")
 				if !active {
-					_ = s.sensorRepo.SaveAlarm(&model.Alarm{
+					alarm := model.Alarm{
 						ID:          uuid.New(),
 						SensorID:    motionSensor.ID,
 						AlarmLevel:  "CRITICAL",
 						Status:      "ACTIVE",
 						TriggeredAt: now,
-					})
+					}
+					_ = s.sensorRepo.SaveAlarm(&alarm)
 					log.Printf("🚨 [ALARM KRITIS] Gerakan terdeteksi berlanjut >= 5 detik (%.1f detik)!", motionDur)
+					s.handleNewAlarm(motionSensor, &alarm, 1.0, "", 0, 0)
 				}
 			} else if motionDur >= 3.0 {
 				active, _ := s.sensorRepo.HasActiveAlarm(motionSensor.ID.String(), "WARNING")
@@ -352,10 +368,26 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, no
 			log.Printf("🚨 [ALARM BARU] Sensor '%s' bernilai %.2f melanggar ambang batas [%.2f - %.2f] (Level: %s). Langsung disimpan ke database!",
 				sensor.SensorName, val, breachedConfig.MinThreshold, breachedConfig.MaxThreshold, breachedConfig.SeverityLevel)
 
+			unit := ""
+			if sensor.SensorType == "TEMPERATURE" {
+				unit = "°C"
+			} else if sensor.SensorType == "HUMIDITY" {
+				unit = "%RH"
+			}
+			s.handleNewAlarm(sensor, &alarm, val, unit, breachedConfig.MinThreshold, breachedConfig.MaxThreshold)
+
 			s.lastSavedMu.Lock()
 			s.lastSavedTime[sensor.ID] = now
 			s.lastSavedMu.Unlock()
 			return
+		}
+	} else {
+		// KONDISI NORMAL: Cek apakah sebelumnya ada alarm aktif yang perlu dipulihkan
+		activeAlarms, _ := s.sensorRepo.GetActiveAlarmsForSensor(sensor.ID.String())
+		for _, al := range activeAlarms {
+			al.Status = "RESOLVED"
+			_ = s.sensorRepo.UpdateAlarm(&al)
+			log.Printf("✅ [ALARM PULIH] Sensor '%s' kembali normal (%.2f). Status Alarm di-RESOLVED.", sensor.SensorName, val)
 		}
 	}
 
@@ -433,6 +465,7 @@ func (s *MQTTSubscriber) handleAlert(client mqtt.Client, msg mqtt.Message) {
 					}
 					_ = s.sensorRepo.SaveAlarm(&alarm)
 					log.Printf("🚨 [ALARM KRITIS] Getaran rak intens/berkelanjutan (%.1f detik)!\n", dur)
+					s.handleNewAlarm(vibSensor, &alarm, 1.0, "", 0, 0)
 				}
 			} else if dur >= 3.0 {
 				active, _ := s.sensorRepo.HasActiveAlarm(vibSensor.ID.String(), "WARNING")
@@ -480,14 +513,16 @@ func (s *MQTTSubscriber) handleAlert(client mqtt.Client, msg mqtt.Message) {
 			if dur >= 5.0 {
 				active, _ := s.sensorRepo.HasActiveAlarm(motionSensor.ID.String(), "CRITICAL")
 				if !active {
-					_ = s.sensorRepo.SaveAlarm(&model.Alarm{
+					alarm := model.Alarm{
 						ID:          uuid.New(),
 						SensorID:    motionSensor.ID,
 						AlarmLevel:  "CRITICAL",
 						Status:      "ACTIVE",
 						TriggeredAt: now,
-					})
+					}
+					_ = s.sensorRepo.SaveAlarm(&alarm)
 					log.Printf("🚨 [ALARM KRITIS] Gerakan terdeteksi berlanjut >= 5 detik (%.1f detik)!\n", dur)
+					s.handleNewAlarm(motionSensor, &alarm, 1.0, "", 0, 0)
 				}
 			} else if dur >= 3.0 {
 				active, _ := s.sensorRepo.HasActiveAlarm(motionSensor.ID.String(), "WARNING")
@@ -535,7 +570,41 @@ func (s *MQTTSubscriber) handleAlert(client mqtt.Client, msg mqtt.Message) {
 				}
 				_ = s.sensorRepo.SaveAlarm(&alarm)
 				fmt.Printf("🔥 ALARM DARURAT BARU: Deteksi Asap Kebakaran!\n")
+				s.handleNewAlarm(smokeSensor, &alarm, 1.0, "", 0, 0)
 			}
 		}
 	}
 }
+
+// handleNewAlarm mengelola pengiriman notifikasi Telegram dan pembuatan Helpdesk Ticket untuk alarm baru
+func (s *MQTTSubscriber) handleNewAlarm(sensor *model.Sensor, alarm *model.Alarm, value float64, unit string, minVal, maxVal float64) {
+	ticketNumber := ""
+
+	// Hanya level CRITICAL dan EMERGENCY yang dibuatkan tiket Helpdesk
+	if alarm.AlarmLevel == "CRITICAL" || alarm.AlarmLevel == "EMERGENCY" {
+		ticketNumber = fmt.Sprintf("HD-%s", time.Now().Format("20060102150405"))
+
+		activeTicket, _ := s.sensorRepo.HasActiveTicketForAlarm(alarm.ID.String())
+		if !activeTicket {
+			ticket := model.HelpdeskTicket{
+				ID:           uuid.New(),
+				TicketNumber: ticketNumber,
+				AlarmID:      alarm.ID,
+				Title:        fmt.Sprintf("[%s] %s Terdeteksi - Segera Lakukan Pengecekan!", alarm.AlarmLevel, sensor.SensorName),
+				Description:  fmt.Sprintf("Sistem mendeteksi anomali pada %s dengan nilai: %.2f. Harap segera ditindaklanjuti.", sensor.SensorName, value),
+				Status:       "OPEN",
+				CreatedAt:    time.Now(),
+			}
+			err := s.sensorRepo.CreateHelpdeskTicket(&ticket)
+			if err != nil {
+				log.Printf("Gagal membuat helpdesk ticket: %v", err)
+			} else {
+				log.Printf("Berhasil membuat helpdesk ticket untuk alarm %s (#%s)", alarm.ID.String(), ticketNumber)
+			}
+		}
+	}
+
+	// Kirim notifikasi Telegram untuk seluruh level anomali (WARNING, CRITICAL, EMERGENCY)
+	go telegram.SendSensorAlert(sensor.SensorName, value, unit, alarm.AlarmLevel, minVal, maxVal, ticketNumber)
+}
+
