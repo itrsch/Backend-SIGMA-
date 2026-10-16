@@ -12,7 +12,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func SetupRouter(authHandler *handler.AuthHandler, sensorHandler *handler.SensorHandler, accessLogHandler *handler.AccessLogHandler) *gin.Engine {
+func SetupRouter(
+	authHandler *handler.AuthHandler,
+	sensorHandler *handler.SensorHandler,
+	accessLogHandler *handler.AccessLogHandler,
+	userHandler *handler.UserHandler,
+) *gin.Engine {
 	// Gunakan gin.New() agar kita kontrol penuh semua middleware
 	r := gin.New()
 	_ = r.SetTrustedProxies(nil) // Mengatasi warning proxy Gin
@@ -214,36 +219,24 @@ func SetupRouter(authHandler *handler.AuthHandler, sensorHandler *handler.Sensor
 
 		// ----------------------------------------------------------
 		// 4. MANAJEMEN USER
-		// Hak Akses: Super Admin ONLY
-		// Fitur: Melihat, Membuat, Mengubah, Menghapus data pengguna
+		// a. Melihat Data Pengguna & Detail: Super Admin & IT Support
+		// b. Membuat, Mengubah, Menghapus Pengguna: Super Admin ONLY
 		// ----------------------------------------------------------
-		userGroup := secure.Group("/users")
-		userGroup.Use(middleware.RoleMiddleware("Super Admin"))
+		userViewRoles := []string{"Super Admin", "IT Support"}
+		userView := secure.Group("/users")
+		userView.Use(middleware.RoleMiddleware(userViewRoles...))
 		{
-			userGroup.GET("", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Data seluruh pengguna berhasil dimuat (Super Admin only)",
-				})
-			})
-			userGroup.POST("", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Pengguna baru berhasil dibuat (Super Admin only)",
-				})
-			})
-			userGroup.PUT("/:id", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Data pengguna berhasil diperbarui (Super Admin only)",
-				})
-			})
-			userGroup.DELETE("/:id", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Pengguna berhasil dihapus (Super Admin only)",
-				})
-			})
+			userView.GET("", userHandler.GetUsers)
+			userView.GET("/:id", userHandler.GetUserDetail)
+		}
+
+		userAdminRoles := []string{"Super Admin"}
+		userAdmin := secure.Group("/users")
+		userAdmin.Use(middleware.RoleMiddleware(userAdminRoles...))
+		{
+			userAdmin.POST("", userHandler.CreateUser)
+			userAdmin.PUT("/:id", userHandler.UpdateUser)
+			userAdmin.DELETE("/:id", userHandler.DeleteUser)
 		}
 
 		// ----------------------------------------------------------

@@ -15,7 +15,7 @@ import (
 func setupTestRouter() *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	jwt.InitJWTSecret("test-secret-key-1234567890123456")
-	return router.SetupRouter(&handler.AuthHandler{}, &handler.SensorHandler{}, &handler.AccessLogHandler{})
+	return router.SetupRouter(&handler.AuthHandler{}, &handler.SensorHandler{}, &handler.AccessLogHandler{}, &handler.UserHandler{})
 }
 
 func getAuthHeader(role string) string {
@@ -62,10 +62,26 @@ func TestRBACMatrix(t *testing.T) {
 		{"Alarm Manajemen", "GET", "/api/secure/alarm/list", "Manajemen", http.StatusOK},
 		{"Alarm Guest Forbidden", "GET", "/api/secure/alarm/list", "Guest", http.StatusForbidden},
 
-		// 5. User Management (Super Admin ONLY)
-		{"User Management Super Admin", "GET", "/api/secure/users", "Super Admin", http.StatusOK},
-		{"User Management IT Support Forbidden", "GET", "/api/secure/users", "IT Support", http.StatusForbidden},
-		{"User Management Engineering Forbidden", "GET", "/api/secure/users", "Engineering", http.StatusForbidden},
+		// 5. User Management:
+		// - Melihat Data Pengguna & Detail (GET): Super Admin & IT Support
+		// - Membuat, Mengubah, Menghapus Pengguna (POST, PUT, DELETE): Super Admin ONLY
+		{"User View Super Admin", "GET", "/api/secure/users", "Super Admin", http.StatusOK},
+		{"User View IT Support", "GET", "/api/secure/users", "IT Support", http.StatusOK},
+		{"User View Engineering Forbidden", "GET", "/api/secure/users", "Engineering", http.StatusForbidden},
+		{"User View Guest Forbidden", "GET", "/api/secure/users", "Guest", http.StatusForbidden},
+		{"User Detail Super Admin", "GET", "/api/secure/users/test-id", "Super Admin", http.StatusOK},
+		{"User Detail IT Support", "GET", "/api/secure/users/test-id", "IT Support", http.StatusOK},
+		{"User Detail Guest Forbidden", "GET", "/api/secure/users/test-id", "Guest", http.StatusForbidden},
+		{"User Create Super Admin", "POST", "/api/secure/users", "Super Admin", http.StatusCreated},
+		{"User Create IT Support Forbidden", "POST", "/api/secure/users", "IT Support", http.StatusForbidden},
+		{"User Create Security Forbidden", "POST", "/api/secure/users", "Security", http.StatusForbidden},
+		{"User Create Guest Forbidden", "POST", "/api/secure/users", "Guest", http.StatusForbidden},
+		{"User Update Super Admin", "PUT", "/api/secure/users/test-id", "Super Admin", http.StatusOK},
+		{"User Update IT Support Forbidden", "PUT", "/api/secure/users/test-id", "IT Support", http.StatusForbidden},
+		{"User Update Guest Forbidden", "PUT", "/api/secure/users/test-id", "Guest", http.StatusForbidden},
+		{"User Delete Super Admin", "DELETE", "/api/secure/users/test-id", "Super Admin", http.StatusOK},
+		{"User Delete IT Support Forbidden", "DELETE", "/api/secure/users/test-id", "IT Support", http.StatusForbidden},
+		{"User Delete Guest Forbidden", "DELETE", "/api/secure/users/test-id", "Guest", http.StatusForbidden},
 
 		// 6. Helpdesk View (Super Admin, IT Support, Security, Engineering, Manajemen - Guest Forbidden)
 		{"Helpdesk View Manajemen", "GET", "/api/secure/helpdesk/tickets", "Manajemen", http.StatusOK},

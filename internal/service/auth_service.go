@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"time"
 
 	"server-room-auth/internal/model"
 	"server-room-auth/internal/repository"
@@ -29,7 +30,12 @@ func (s *AuthService) Login(nik, password string) (string, *model.User, error) {
 		return "", nil, errors.New("Password yang anda masukkan salah")
 	}
 
-	// 3. Generate Token
+	// 3. Update waktu login terakhir
+	now := time.Now()
+	user.LastLogin = &now
+	_ = s.userRepo.UpdateUser(user)
+
+	// 4. Generate Token
 	token, err := jwt.GenerateJWT(user.GetNIK(), user.Role)
 	if err != nil {
 		return "", nil, errors.New("Gagal menghasilkan token sesi")

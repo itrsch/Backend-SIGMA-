@@ -64,8 +64,11 @@ func main() {
 	telegramBot := service.NewTelegramBotService(sensorService, sensorRepo)
 	telegramBot.StartBotListener()
 
+	userService := service.NewUserService(userRepo)
+	userHandler := handler.NewUserHandler(userService)
+
 	// 4. Setup Router
-	r := router.SetupRouter(authHandler, sensorHandler, accessLogHandler)
+	r := router.SetupRouter(authHandler, sensorHandler, accessLogHandler, userHandler)
 
 	// 5. Jalankan Server
 	port := config.AppConfig.AppPort

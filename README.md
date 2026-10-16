@@ -200,6 +200,84 @@ Base URL: `http://localhost:8080`
 
 ---
 
+### 6. Manajemen Pengguna - Melihat Data Pengguna (View All Users)
+- **Method:** `GET`
+- **Endpoint:** `/api/secure/users`
+- **Hak Akses:** `Super Admin` dan `IT Support`
+- **Query Parameter (Opsional):**
+  - `search` / `q` : Filter pencarian berdasarkan nama, username, email, NIK, atau role
+  - `role` : Filter role tertentu (`Super Admin`, `IT Support`, `Engineering`, `Security`, `Manajemen`, `Guest`)
+  - `status` : Filter status (`Aktif` / `Nonaktif`)
+  - `page` : Halaman data (default: `1`)
+  - `limit` : Jumlah data per halaman (default: `10`)
+- **Fitur Khusus:**
+  - Menyediakan `summary` 3 card KPI: `total_pengguna`, `user_aktif`, `total_role`
+  - Menyediakan `pagination` metadata
+  - Format waktu Indonesia WIB (`terakhir_login`, `created_at_text`)
+
+---
+
+### 7. Manajemen Pengguna - Membuat Data Pengguna (Create User)
+- **Method:** `POST`
+- **Endpoint:** `/api/secure/users`
+- **Hak Akses:** `Super Admin` ONLY (IT Support & Role lain akan menerima HTTP `403 Forbidden`)
+- **Body JSON:**
+  ```json
+  {
+    "nama_lengkap": "Andreas Dwi Ananda",
+    "email": "andredwi@rscitrahusada.id",
+    "nik": "0715.02199",
+    "username": "andredwi",
+    "nomor_telepon": "081234567891",
+    "id_telegram": "@andredwi",
+    "role": "IT Support",
+    "status": "Aktif",
+    "password": "Password123",
+    "konfirmasi_password": "Password123"
+  }
+  ```
+
+### 8. Manajemen Pengguna - Melihat Detail Pengguna (Detail User)
+- **Method:** `GET`
+- **Endpoint:** `/api/secure/users/:id` (bisa menggunakan UUID `id` atau `nik`)
+- **Hak Akses:** `Super Admin` dan `IT Support`
+- **Response `200 OK`:** Mengembalikan data detail lengkap pengguna (nama lengkap, username, NIK, email, no_hp, role, jabatan, unit, status, tanggal dibuat, terakhir login).
+
+---
+
+### 9. Manajemen Pengguna - Mengubah Data Pengguna (Update User)
+- **Method:** `PUT`
+- **Endpoint:** `/api/secure/users/:id` (bisa menggunakan UUID `id` atau `nik`)
+- **Hak Akses:** `Super Admin` ONLY (IT Support & Role lain menerima HTTP `403 Forbidden`)
+- **Body JSON:**
+  ```json
+  {
+    "nama_lengkap": "Andi Pratama",
+    "email": "andi.pratama@rs-citrahusada.id",
+    "username": "andipratama",
+    "nomor_telepon": "081234567890",
+    "id_telegram": "@jaoao",
+    "role": "IT Support",
+    "status": "Aktif",
+    "jabatan": "Staf IT",
+    "password_baru": "PasswordBaru123",
+    "konfirmasi_password": "PasswordBaru123"
+  }
+  ```
+  *(Catatan: `password_baru` bersifat opsional. Jika dikosongkan, password lama tidak akan diubah).*
+
+---
+
+### 10. Manajemen Pengguna - Menghapus Pengguna (Delete User)
+- **Method:** `DELETE`
+- **Endpoint:** `/api/secure/users/:id` (bisa menggunakan UUID `id` atau `nik`)
+- **Hak Akses:** `Super Admin` ONLY (IT Support & Role lain menerima HTTP `403 Forbidden`)
+- **Fitur Keamanan:**
+  - Dilengkapi *safety guard* pencegahan hapus akun sendiri (*self-delete prevention*) bagi Super Admin yang sedang aktif login.
+  - Mencegah penghapusan satu-satunya akun Super Admin aktif di dalam sistem.
+
+---
+
 ## 🛡️ Matriks Hak Akses (RBAC)
 
 | Menu / Fitur | Super Admin | IT Support | Engineering | Security | Manajemen | Guest |
@@ -208,7 +286,10 @@ Base URL: `http://localhost:8080`
 | **Riwayat Sensor & Data Monitoring** | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
 | **Ubah Ambang Batas (Threshold)** | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | **Alarm / Peringatan** | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| **Manajemen Pengguna (CRUD Users)** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Manajemen Pengguna: Lihat & Detail** | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| **Manajemen Pengguna: Tambah Pengguna** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Manajemen Pengguna: Ubah Data** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Manajemen Pengguna: Hapus Pengguna** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **Helpdesk (Lihat & Update Tiket)** | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
 | **Helpdesk (Buat Tiket Baru & Import)** | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | **Audit Log & Access Log Pintu** | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
