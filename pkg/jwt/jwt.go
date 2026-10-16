@@ -15,12 +15,12 @@ const (
 	TokenDuration = 24 * time.Hour // Token berlaku 24 jam
 )
 
-// InitJWTSecret menginisialisasi secret dari environment
+// Inisialisasi JWT secret
 func InitJWTSecret(secret string) {
 	JWTSecret = []byte(secret)
 }
 
-// GenerateJWT menghasilkan token JWT yang aman dengan claims standar
+// Generate JWT token
 func GenerateJWT(nik, role string) (string, error) {
 	now := time.Now()
 	claims := jwt.MapClaims{
@@ -40,18 +40,16 @@ func GenerateJWT(nik, role string) (string, error) {
 	return token.SignedString(JWTSecret)
 }
 
-// ParseAndVerify memeriksa apakah token JWT valid dan memverifikasi issuer
+// Verifikasi dan parse token JWT
 func ParseAndVerify(tokenString string) (jwt.MapClaims, error) {
 	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
-		// Validasi metode algoritma (WAJIB, mencegah 'none' algorithm attack)
+		// Validasi algoritma signing
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("metode penandatanganan tidak valid: %v", token.Header["alg"])
 		}
 		return JWTSecret, nil
 	},
-		// Validasi issuer (mencegah token dari sistem lain diterima)
 		jwt.WithIssuer(TokenIssuer),
-		// Validasi waktu expired secara otomatis
 		jwt.WithExpirationRequired(),
 	)
 

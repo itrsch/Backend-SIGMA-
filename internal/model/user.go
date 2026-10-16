@@ -7,7 +7,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// User merepresentasikan tabel users di database
 type User struct {
 	ID             uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 	NIK            string    `gorm:"uniqueIndex;not null" json:"nik"`
@@ -25,12 +24,11 @@ type User struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
-// GetNIK mengembalikan NIK
 func (u *User) GetNIK() string {
 	return u.NIK
 }
 
-// BeforeCreate adalah hook GORM untuk meng-generate UUID otomatis sebelum disimpan
+// Hook generate UUID otomatis
 func (u *User) BeforeCreate(tx *gorm.DB) (err error) {
 	if u.ID == uuid.Nil {
 		u.ID = uuid.New()

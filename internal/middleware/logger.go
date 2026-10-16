@@ -8,15 +8,13 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// AuditLogger mencatat setiap request API ke terminal/konsol
+// Log request API
 func AuditLogger() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		startTime := time.Now()
 
-		// Proses request terlebih dahulu
 		c.Next()
 
-		// Kumpulkan data setelah request selesai diproses
 		latency := time.Since(startTime)
 		statusCode := c.Writer.Status()
 		clientIP := c.ClientIP()
@@ -36,7 +34,7 @@ func AuditLogger() gin.HandlerFunc {
 			path,
 		)
 
-		// Catat percobaan login gagal sebagai peringatan keamanan
+		// Log peringatan jika login gagal
 		if path == "/api/login" && statusCode == 401 {
 			log.Printf("[SECURITY WARNING] Login gagal dari IP: %s | Path: %s", clientIP, path)
 		}

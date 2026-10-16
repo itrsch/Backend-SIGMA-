@@ -16,8 +16,8 @@ Dibangun menggunakan bahasa pemrograman **Golang**, framework **Gin**, ORM **GOR
 2. **Monitoring IoT Real-Time (ESP32 via MQTT):**
    - Berlangganan (Subscribe) ke broker MQTT (`server_room/telemetry` & `server_room/alerts`).
    - Pemantauan 9 sensor utama:
-     - Suhu Ruangan 1 & Suhu Ruangan 2 (°C)
-     - Kelembapan Ruangan 1 & Kelembapan Ruangan 2 (%)
+     - Suhu Ruang Server & Suhu Rak Server (°C)
+     - Kelembapan Ruang Server & Kelembapan Rak Server (%)
      - Deteksi Asap (PPM / Boolean)
      - Keamanan Pintu (Boolean)
      - Sensor Getaran Rak (Boolean)
@@ -54,7 +54,7 @@ Dibangun menggunakan bahasa pemrograman **Golang**, framework **Gin**, ORM **GOR
 ### 1. Prasyarat
 - **Go (Golang)** versi 1.20 ke atas.
 - **PostgreSQL** versi 13 ke atas.
-- **MQTT Broker** (misal Mosquitto pada IP `192.168.10.195` port `1883` atau localhost).
+- **MQTT Broker** (misal Mosquitto pada IP `192.168.100.4` port `1883` atau localhost).
 - **Telegram Bot Token** (dari `@BotFather`).
 
 ### 2. Konfigurasi Lingkungan (`.env`)
@@ -65,15 +65,15 @@ APP_PORT=8080
 # Konfigurasi Database
 DB_HOST=localhost
 DB_PORT=5432
-DB_USER=postgres
-DB_PASSWORD=123
+DB_USER=
+DB_PASSWORD=
 DB_NAME=iot_server_room
 
 # Keamanan JWT
 JWT_SECRET=super_secret_jwt_key_here
 
 # Konfigurasi MQTT Broker
-MQTT_BROKER=tcp://192.168.10.195:1883
+MQTT_BROKER=tcp://192.168.100.4:1883
 MQTT_CLIENT_ID=sigma-backend-subscriber
 MQTT_TOPIC_TELEMETRY=server_room/telemetry
 MQTT_TOPIC_ALERT=server_room/alerts
@@ -127,8 +127,8 @@ Base URL: `http://localhost:8080`
 - **Request Body (JSON):**
   ```json
   {
-    "nik": "0715.02124",
-    "password": "rsch123"
+    "nik": "",
+    "password": ""
   }
   ```
   *(Catatan: Akun Guest menggunakan `nik: "guest"` dan `password: "guest123"`)*
@@ -145,7 +145,7 @@ Base URL: `http://localhost:8080`
       "jabatan": "Penanggung Jawab Informasi dan Teknologi",
       "unit": "IT",
       "tipe_pegawai": "internal",
-      "id_telegram": "@Wicwiky"
+      "id_telegram": "@"
     }
   }
   ```
@@ -166,7 +166,7 @@ Base URL: `http://localhost:8080`
     "data": [
       {
         "sensor_id": "90ba95ba-7b7d-419b-a7eb-6c84b1220a2e",
-        "sensor_name": "Suhu Ruangan 1",
+        "sensor_name": "Suhu Ruang Server",
         "unit": "°C",
         "current_value": 22.5,
         "status": "NORMAL",

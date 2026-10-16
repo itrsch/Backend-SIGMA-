@@ -16,7 +16,7 @@ import (
 var (
 	cooldownMu  sync.Mutex
 	lastSentMap = make(map[string]time.Time)
-	// Cooldown 5 menit per sensor + severity agar tidak spam notifikasi berulang-ulang
+	// Cooldown notifikasi per sensor dan severity
 	AlertCooldown = 5 * time.Minute
 )
 
@@ -26,7 +26,7 @@ type TelegramMessageRequest struct {
 	ParseMode string `json:"parse_mode"` // "HTML" atau "Markdown"
 }
 
-// SendRawMessage mengirim pesan langsung ke chat ID tertentu
+// Kirim pesan langsung ke chat ID
 func SendRawMessage(chatID, text string) error {
 	token := config.AppConfig.TelegramBotToken
 	if token == "" {
@@ -55,37 +55,15 @@ func SendRawMessage(chatID, text string) error {
 	if resp.StatusCode != http.StatusOK {
 		var errResp map[string]interface{}
 		_ = json.NewDecoder(resp.Body).Decode(&errResp)
+		log.Printf("[TELEGRAM ERROR] Request gagal (HTTP %d): %v", resp.StatusCode, errResp)
 		return fmt.Errorf("telegram API error (status %d): %v", resp.StatusCode, errResp)
 	}
 
 	return nil
 }
 
-// SendSensorAlert mengirim notifikasi anomali sensor (WARNING, CRITICAL, EMERGENCY)
-func SendSensorAlert(sensorName string, value float64, unit string, severity string, minVal, maxVal float64, ticketNumber string, customTitle ...string) {
-	// Jangan kirim notifikasi jika status NORMAL
-	if severity == "NORMAL" || severity == "" {
-		return
-	}
-
-	// 1. Anti-Spam / Cooldown Check (5 menit per sensor + severity)
-	cooldownKey := fmt.Sprintf("%s:%s", sensorName, severity)
-	cooldownMu.Lock()
-	lastSent, exists := lastSentMap[cooldownKey]
-	now := time.Now()
-	if exists && now.Sub(lastSent) < AlertCooldown {
-		cooldownMu.Unlock()
-		log.Printf("[TELEGRAM COOLDOWN] Menahan notifikasi %s (%s) karena baru dikirim %.0f detik lalu",
-			sensorName, severity, now.Sub(lastSent).Seconds())
-		return
-	}
-	lastSentMap[cooldownKey] = now
-	cooldownMu.Unlock()
-
-	// 2. Tentukan Penerima
-	targetChatID := config.AppConfig.TelegramDevChatID
-
-	// 3. Tentukan Banner Header sesuai severity
+// Format pesan notifikasi alarm (HTML)
+func BuildAlertMessage(sensorName string, value float64, unit string, severity string, minVal, maxVal float64, ticketNumber string, eventTime time.Time, isReminder bool, customTitle ...string) string {
 	var bannerTitle string
 	switch severity {
 	case "EMERGENCY":
@@ -98,21 +76,22 @@ func SendSensorAlert(sensorName string, value float64, unit string, severity str
 		bannerTitle = "📢 <b>NOTIFIKASI SISTEM IOT</b>"
 	}
 
-	// 4. Tentukan Judul (Title) Notifikasi Tanpa Duplikasi Tingkat/Level
 	var defaultTitle string
 	lowerName := strings.ToLower(sensorName)
 	if strings.Contains(lowerName, "suhu") || strings.Contains(lowerName, "temp") {
 		defaultTitle = "Peringatan Suhu Melebihi Batas Normal"
-	} else if strings.Contains(lowerName, "lembab") || strings.Contains(lowerName, "humid") {
+	} else if strings.Contains(lowerName, "lembap") || strings.Contains(lowerName, "lembab") || strings.Contains(lowerName, "humid") {
 		defaultTitle = "Peringatan Kelembapan di Luar Ambang Normal"
 	} else if strings.Contains(lowerName, "gerak") || strings.Contains(lowerName, "motion") {
 		defaultTitle = "Deteksi Pergerakan di Ruang Server"
 	} else if strings.Contains(lowerName, "asap") || strings.Contains(lowerName, "smoke") {
 		defaultTitle = "Deteksi Indikasi Asap Kebakaran"
+	} else if strings.Contains(lowerName, "bocor") || strings.Contains(lowerName, "water") {
+		defaultTitle = "Deteksi Kebocoran Air di Ruang Server"
 	} else if strings.Contains(lowerName, "getar") || strings.Contains(lowerName, "vib") {
-		defaultTitle = "Deteksi Getaran Anomali Perangkat"
+		defaultTitle = "Deteksi Getaran di Ruang Server"
 	} else {
-		defaultTitle = fmt.Sprintf("Peringatan Anomali %s", sensorName)
+		defaultTitle = fmt.Sprintf("Peringatan Bahaya %s", sensorName)
 	}
 
 	alertTitle := defaultTitle
@@ -121,44 +100,75 @@ func SendSensorAlert(sensorName string, value float64, unit string, severity str
 	}
 
 	loc, _ := time.LoadLocation("Asia/Jakarta")
-	timeStr := now.In(loc).Format("02 Jan 2006, 15:04:05 WIB")
+	if loc == nil {
+		loc = time.FixedZone("WIB", 7*3600)
+	}
+	timeStr := eventTime.In(loc).Format("02 Jan 2006, 15:04:05 WIB")
 
-	divider := "━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	divider := "━━━━━━━━━━━━━━━━━━━━━━"
 
-	// 5. Susun Format Pesan Rapi, Sejajar, dan Estetik
-	msg := fmt.Sprintf("%s\n"+
-		"🏥 <b>RS CITRA HUSADA • RUANG SERVER</b>\n"+
+	prefix := ""
+	if isReminder {
+		prefix = "[🔔Pengingat!]\n\n"
+	}
+
+	msg := fmt.Sprintf("%s%s\n"+
 		"%s\n"+
-		"📋 <b>Judul          :</b> %s\n"+
-		"📟 <b>Perangkat      :</b> %s\n"+
-		"⚡ <b>Tingkat Bahaya :</b> <code>%s</code>\n",
-		bannerTitle, divider, alertTitle, sensorName, severity)
+		"<code>Judul          :</code> %s\n"+
+		"<code>Perangkat      :</code> %s\n"+
+		"<code>Tingkat Bahaya :</code> <code>%s</code>\n",
+		prefix, bannerTitle, divider, alertTitle, sensorName, severity)
 
-	if minVal == 0 && maxVal == 0 && unit == "" {
-		msg += "📊 <b>Status Deteksi :</b> <b>TERDETEKSI AKTIF</b>\n"
+	if minVal == 0 && maxVal == 0 && (unit == "" || strings.EqualFold(unit, "boolean")) {
+		msg += "<code>Status Deteksi :</code> <b>TERDETEKSI AKTIF</b>\n"
 	} else {
-		msg += fmt.Sprintf("📊 <b>Nilai Sensor   :</b> <b>%.2f %s</b>\n"+
-			"🎯 <b>Ambang Batas   :</b> %.2f – %.2f %s\n",
+		msg += fmt.Sprintf("<code>Nilai Sensor   :</code> <b>%.2f %s</b>\n"+
+			"<code>Ambang Batas   :</code> %.2f – %.2f %s\n",
 			value, unit, minVal, maxVal, unit)
 	}
 
-	msg += fmt.Sprintf("🕒 <b>Waktu Kejadian :</b> %s\n", timeStr)
+	msg += fmt.Sprintf("<code>Waktu Kejadian :</code> %s\n", timeStr)
 
-	// Info tiket Helpdesk (Hanya nomor tiket jika tersedia)
 	if ticketNumber != "" {
 		msg += fmt.Sprintf("%s\n"+
-			"🎫 <b>Tiket Helpdesk :</b> <code>#%s</code>\n", divider, ticketNumber)
+			"🎫 <code>Tiket Helpdesk :</code> <code>#%s</code>\n", divider, ticketNumber)
 	}
 
 	msg += divider
+	return msg
+}
 
-	// Kirim secara asynchronous agar tidak memblokir MQTT Subscriber
+// Kirim notifikasi alert sensor
+func SendSensorAlert(sensorName string, value float64, unit string, severity string, minVal, maxVal float64, ticketNumber string, customTitle ...string) {
+	if severity == "NORMAL" || severity == "" {
+		return
+	}
+
+	cooldownKey := fmt.Sprintf("%s:%s", sensorName, severity)
+	cooldownMu.Lock()
+	lastSent, exists := lastSentMap[cooldownKey]
+	now := time.Now()
+	if exists && now.Sub(lastSent) < AlertCooldown {
+		cooldownMu.Unlock()
+		return
+	}
+	lastSentMap[cooldownKey] = now
+	cooldownMu.Unlock()
+
+	targetChatID := config.AppConfig.TelegramDevChatID
+	msg := BuildAlertMessage(sensorName, value, unit, severity, minVal, maxVal, ticketNumber, now, false, customTitle...)
+
 	go func() {
 		err := SendRawMessage(targetChatID, msg)
 		if err != nil {
 			log.Printf("[TELEGRAM ERROR] Gagal mengirim alert ke %s: %v", targetChatID, err)
-		} else {
-			log.Printf("[TELEGRAM SUKSES] Notifikasi alert %s (%s) terkirim ke %s", sensorName, severity, targetChatID)
 		}
 	}()
+}
+
+// Kirim pengingat tiket helpdesk OPEN
+func SendReminderAlert(sensorName string, value float64, unit string, severity string, minVal, maxVal float64, ticketNumber string, triggeredAt time.Time, customTitle ...string) error {
+	targetChatID := config.AppConfig.TelegramDevChatID
+	msg := BuildAlertMessage(sensorName, value, unit, severity, minVal, maxVal, ticketNumber, triggeredAt, true, customTitle...)
+	return SendRawMessage(targetChatID, msg)
 }

@@ -46,6 +46,12 @@ func InitDB() {
 }
 
 func SeedSensors() {
+	// 1. Migrasi otomatis: Update nama sensor jika database sebelumnya menggunakan nama lama
+	DB.Model(&model.Sensor{}).Where("sensor_name = ?", "Suhu Ruangan 1").Update("sensor_name", "Suhu Ruang Server")
+	DB.Model(&model.Sensor{}).Where("sensor_name = ?", "Suhu Ruangan 2").Update("sensor_name", "Suhu Rak Server")
+	DB.Model(&model.Sensor{}).Where("sensor_name = ?", "Kelembapan Ruangan 1").Update("sensor_name", "Kelembapan Ruang Server")
+	DB.Model(&model.Sensor{}).Where("sensor_name = ?", "Kelembapan Ruangan 2").Update("sensor_name", "Kelembapan Rak Server")
+
 	var count int64
 	DB.Model(&model.Sensor{}).Count(&count)
 	if count > 0 {
@@ -54,10 +60,10 @@ func SeedSensors() {
 
 	// Buat 9 Sensor
 	sensors := []model.Sensor{
-		{ID: uuid.New(), SensorName: "Suhu Ruangan 1", SensorType: "TEMPERATURE", Unit: "°C"},
-		{ID: uuid.New(), SensorName: "Suhu Ruangan 2", SensorType: "TEMPERATURE", Unit: "°C"},
-		{ID: uuid.New(), SensorName: "Kelembapan Ruangan 1", SensorType: "HUMIDITY", Unit: "%"},
-		{ID: uuid.New(), SensorName: "Kelembapan Ruangan 2", SensorType: "HUMIDITY", Unit: "%"},
+		{ID: uuid.New(), SensorName: "Suhu Ruang Server", SensorType: "TEMPERATURE", Unit: "°C"},
+		{ID: uuid.New(), SensorName: "Suhu Rak Server", SensorType: "TEMPERATURE", Unit: "°C"},
+		{ID: uuid.New(), SensorName: "Kelembapan Ruang Server", SensorType: "HUMIDITY", Unit: "%"},
+		{ID: uuid.New(), SensorName: "Kelembapan Rak Server", SensorType: "HUMIDITY", Unit: "%"},
 		{ID: uuid.New(), SensorName: "Deteksi Asap", SensorType: "SMOKE", Unit: "Boolean"},
 		{ID: uuid.New(), SensorName: "Keamanan Pintu", SensorType: "DOOR", Unit: "Boolean"},
 		{ID: uuid.New(), SensorName: "Sensor Getaran", SensorType: "VIBRATION", Unit: "Boolean"},
@@ -71,21 +77,21 @@ func SeedSensors() {
 
 	// Konfigurasi Threshold (Ambang Batas)
 	configs := []model.SensorConfiguration{
-		// 1. Suhu Ruangan 1
+		// 1. Suhu Ruang Server
 		{ID: uuid.New(), SensorID: sensors[0].ID, MinThreshold: 0, MaxThreshold: 26, SeverityLevel: "NORMAL"},   // Normal: <= 26 °C
 		{ID: uuid.New(), SensorID: sensors[0].ID, MinThreshold: 27, MaxThreshold: 29, SeverityLevel: "WARNING"}, // Peringatan: 27 - 29 °C
 		{ID: uuid.New(), SensorID: sensors[0].ID, MinThreshold: 30, MaxThreshold: 100, SeverityLevel: "CRITICAL"},// Kritis: >= 30 °C
-		// 2. Suhu Ruangan 2
+		// 2. Suhu Rak Server
 		{ID: uuid.New(), SensorID: sensors[1].ID, MinThreshold: 0, MaxThreshold: 26, SeverityLevel: "NORMAL"},   // Normal: <= 26 °C
 		{ID: uuid.New(), SensorID: sensors[1].ID, MinThreshold: 27, MaxThreshold: 29, SeverityLevel: "WARNING"}, // Peringatan: 27 - 29 °C
 		{ID: uuid.New(), SensorID: sensors[1].ID, MinThreshold: 30, MaxThreshold: 100, SeverityLevel: "CRITICAL"},// Kritis: >= 30 °C
-		// 3. Kelembapan Ruangan 1
+		// 3. Kelembapan Ruang Server
 		{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 0, MaxThreshold: 29, SeverityLevel: "CRITICAL"},  // Kritis Bawah: <= 29 %RH
 		{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 30, MaxThreshold: 39, SeverityLevel: "WARNING"}, // Peringatan Bawah: 30 - 39 %RH
 		{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 40, MaxThreshold: 60, SeverityLevel: "NORMAL"},  // Normal: 40 - 60 %RH
 		{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 61, MaxThreshold: 70, SeverityLevel: "WARNING"}, // Peringatan Atas: 61 - 70 %RH
 		{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 71, MaxThreshold: 100, SeverityLevel: "CRITICAL"},// Kritis Atas: >= 71 %RH
-		// 4. Kelembapan Ruangan 2
+		// 4. Kelembapan Rak Server
 		{ID: uuid.New(), SensorID: sensors[3].ID, MinThreshold: 0, MaxThreshold: 29, SeverityLevel: "CRITICAL"},  // Kritis Bawah: <= 29 %RH
 		{ID: uuid.New(), SensorID: sensors[3].ID, MinThreshold: 30, MaxThreshold: 39, SeverityLevel: "WARNING"}, // Peringatan Bawah: 30 - 39 %RH
 		{ID: uuid.New(), SensorID: sensors[3].ID, MinThreshold: 40, MaxThreshold: 60, SeverityLevel: "NORMAL"},  // Normal: 40 - 60 %RH

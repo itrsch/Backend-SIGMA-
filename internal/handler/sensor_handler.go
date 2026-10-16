@@ -17,7 +17,7 @@ func NewSensorHandler(service *service.SensorService) *SensorHandler {
 	return &SensorHandler{sensorService: service}
 }
 
-// GetDashboardSensors mengembalikan data 9 sensor (nilai terbaru + ambang batas)
+// Mengembalikan data sensor dashboard
 func (h *SensorHandler) GetDashboardSensors(c *gin.Context) {
 	if h.sensorService == nil {
 		c.JSON(http.StatusOK, gin.H{"message": "Berhasil mengambil data dashboard", "data": []any{}})
@@ -36,7 +36,7 @@ func (h *SensorHandler) GetDashboardSensors(c *gin.Context) {
 	})
 }
 
-// GetSensorHistory mengembalikan riwayat data telemetri sensor untuk grafik
+// Mengembalikan riwayat telemetri sensor
 func (h *SensorHandler) GetSensorHistory(c *gin.Context) {
 	if h.sensorService == nil {
 		c.JSON(http.StatusOK, gin.H{
@@ -64,7 +64,7 @@ func (h *SensorHandler) GetSensorHistory(c *gin.Context) {
 	})
 }
 
-// GetAlarms mengembalikan daftar alarm (mendukung filter ?status=ACTIVE atau ?status=RESOLVED)
+// Mengembalikan daftar alarm
 func (h *SensorHandler) GetAlarms(c *gin.Context) {
 	if h.sensorService == nil {
 		c.JSON(http.StatusOK, gin.H{

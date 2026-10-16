@@ -9,7 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// AuthMiddleware memvalidasi token JWT dari header Authorization
+// Validasi token JWT
 func AuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
@@ -34,7 +34,6 @@ func AuthMiddleware() gin.HandlerFunc {
 			return
 		}
 
-		// Simpan claims di context
 		c.Set("nik", claims["nik"])
 		c.Set("role", claims["role"])
 
@@ -42,7 +41,7 @@ func AuthMiddleware() gin.HandlerFunc {
 	}
 }
 
-// RoleMiddleware membatasi akses berdasarkan role (pencocokan nama role persis)
+// Filter hak akses berdasarkan role
 func RoleMiddleware(allowedRoles ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userRole, exists := c.Get("role")

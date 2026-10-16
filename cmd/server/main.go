@@ -52,6 +52,10 @@ func main() {
 	accessLogService := service.NewAccessLogService(accessLogRepo)
 	accessLogHandler := handler.NewAccessLogHandler(accessLogService)
 
+	// Mulai Layanan Pengingat Berkala Tiket Open (Critical & Emergency) ke Telegram
+	telegramReminder := service.NewTelegramReminderService(sensorRepo, sensorService)
+	telegramReminder.Start()
+
 	// Mulai MQTT Subscriber untuk menangkap data sensor real-time (ESP32)
 	mqttSubscriber := service.NewMQTTSubscriber(sensorRepo, sensorService)
 	mqttSubscriber.Start()

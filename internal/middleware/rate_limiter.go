@@ -20,7 +20,7 @@ var (
 	banMu  sync.Mutex
 )
 
-// LoginRateLimiter memblokir IP yang gagal login 3x dengan skema waktu bertingkat (1m, 2m, 4m, dst)
+// Rate limiter untuk percobaan login gagal
 func LoginRateLimiter() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ip := c.ClientIP()
@@ -32,7 +32,6 @@ func LoginRateLimiter() gin.HandlerFunc {
 			ipBans[ip] = state
 		}
 
-		// 2. Cek apakah IP ini sedang dihukum
 		if time.Now().Before(state.BannedUntil) {
 			remainingSeconds := int(time.Until(state.BannedUntil).Seconds())
 			banMu.Unlock()
@@ -48,10 +47,8 @@ func LoginRateLimiter() gin.HandlerFunc {
 		}
 		banMu.Unlock()
 
-		// 3. Lanjutkan request ke Auth Handler
 		c.Next()
 
-		// 4. Evaluasi hasil request
 		status := c.Writer.Status()
 
 		banMu.Lock()
@@ -59,21 +56,19 @@ func LoginRateLimiter() gin.HandlerFunc {
 
 		switch status {
 		case http.StatusUnauthorized, http.StatusBadRequest:
-			// Login gagal
 			state.FailCount++
 
 			if state.FailCount >= 3 {
-				state.BanCount++ // Tingkatkan level hukuman
+				state.BanCount++
 
-				// Hitung masa hukuman (1 menit * 2^(BanCount-1))
+				// Hitung durasi ban eksponensial (1m, 2m, 4m, dst)
 				multiplier := 1 << uint(state.BanCount-1)
 				banDuration := time.Duration(1*multiplier) * time.Minute
 
 				state.BannedUntil = time.Now().Add(banDuration)
-				state.FailCount = 0 // Reset hitungan kegagalan untuk masa depan
+				state.FailCount = 0
 			}
 		case http.StatusOK:
-			// Jika login berhasil, hapus semua catatan buruk untuk IP ini
 			delete(ipBans, ip)
 		}
 	}

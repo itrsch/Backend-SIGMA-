@@ -17,7 +17,7 @@ func NewAccessLogHandler(service *service.AccessLogService) *AccessLogHandler {
 	return &AccessLogHandler{accessLogService: service}
 }
 
-// GetAccessLogs mengembalikan daftar riwayat akses pintu (Fingerprint & Exit Button)
+// Mengembalikan daftar riwayat akses pintu
 func (h *AccessLogHandler) GetAccessLogs(c *gin.Context) {
 	if h.accessLogService == nil {
 		c.JSON(http.StatusOK, gin.H{

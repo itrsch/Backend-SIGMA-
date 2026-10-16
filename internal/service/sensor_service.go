@@ -3,6 +3,7 @@ package service
 import (
 	"server-room-auth/internal/model"
 	"server-room-auth/internal/repository"
+	"server-room-auth/pkg/utils"
 	"sync"
 	"time"
 )
@@ -13,14 +14,16 @@ type LiveSensorReading struct {
 	ActiveSince    *time.Time
 	LastActive     time.Time
 	ActiveDuration float64
+	LatchedValue   float64
 	LatchedStatus  string
 	LatchedUntil   time.Time
 }
 
 type SensorService struct {
-	sensorRepo *repository.SensorRepository
-	liveMu     sync.RWMutex
-	liveData   map[string]LiveSensorReading
+	sensorRepo          *repository.SensorRepository
+	liveMu              sync.RWMutex
+	liveData            map[string]LiveSensorReading
+	lastDeviceHeartbeat time.Time
 }
 
 func NewSensorService(repo *repository.SensorRepository) *SensorService {
@@ -30,7 +33,24 @@ func NewSensorService(repo *repository.SensorRepository) *SensorService {
 	}
 }
 
-// TriggerDetection mencatat sinyal deteksi dari sensor berbasis durasi (Getaran/Gerakan) secara berkelanjutan
+// Catat heartbeat perangkat IoT
+func (s *SensorService) RecordDeviceHeartbeat(t time.Time) {
+	s.liveMu.Lock()
+	defer s.liveMu.Unlock()
+	s.lastDeviceHeartbeat = t
+}
+
+// Cek status online perangkat (toleransi 5 menit)
+func (s *SensorService) IsDeviceOnline(now time.Time) bool {
+	s.liveMu.RLock()
+	defer s.liveMu.RUnlock()
+	if s.lastDeviceHeartbeat.IsZero() {
+		return false
+	}
+	return now.Sub(s.lastDeviceHeartbeat) <= 5*time.Minute
+}
+
+// Catat deteksi sensor berbasis durasi
 func (s *SensorService) TriggerDetection(sensorName string, now time.Time) {
 	s.liveMu.Lock()
 	defer s.liveMu.Unlock()
@@ -56,22 +76,25 @@ func (s *SensorService) TriggerDetection(sensorName string, now time.Time) {
 	dur := now.Sub(*reading.ActiveSince).Seconds()
 	reading.ActiveDuration = dur
 
-	// Evaluasi ambang batas: Normal <= 2s, Peringatan 3-4s, Kritis >= 5s
-	// Ditahan (Hold-Time) selama 15-20 detik agar terlihat jelas di layar dashboard
+	// Tahan aktif selama 20 detik dari trigger terakhir
+	reading.LatchedUntil = now.Add(20 * time.Second)
+	reading.LatchedValue = 1.0
+
+	// Evaluasi ambang batas: Normal < 3s, Peringatan 3-4s, Kritis >= 5s
 	if dur >= 5.0 {
 		reading.LatchedStatus = "CRITICAL"
-		reading.LatchedUntil = now.Add(20 * time.Second)
 	} else if dur >= 3.0 {
-		if reading.LatchedStatus != "CRITICAL" || now.After(reading.LatchedUntil) {
+		if reading.LatchedStatus != "CRITICAL" {
 			reading.LatchedStatus = "WARNING"
-			reading.LatchedUntil = now.Add(15 * time.Second)
 		}
+	} else {
+		reading.LatchedStatus = "NORMAL"
 	}
 
 	s.liveData[sensorName] = reading
 }
 
-// EndDetection mencatat ketika sensor (seperti gerakan) selesai mendeteksi secara eksplisit
+// Akhiri deteksi fisik dengan hold-time 20 detik
 func (s *SensorService) EndDetection(sensorName string, now time.Time) {
 	s.liveMu.Lock()
 	defer s.liveMu.Unlock()
@@ -85,24 +108,49 @@ func (s *SensorService) EndDetection(sensorName string, now time.Time) {
 	}
 
 	dur := now.Sub(*reading.ActiveSince).Seconds()
+	reading.LatchedUntil = now.Add(20 * time.Second)
+	reading.LatchedValue = 1.0
+
 	if dur >= 5.0 {
 		reading.LatchedStatus = "CRITICAL"
-		reading.LatchedUntil = now.Add(20 * time.Second)
 	} else if dur >= 3.0 {
-		if reading.LatchedStatus != "CRITICAL" || now.After(reading.LatchedUntil) {
+		if reading.LatchedStatus != "CRITICAL" {
 			reading.LatchedStatus = "WARNING"
-			reading.LatchedUntil = now.Add(15 * time.Second)
 		}
+	} else {
+		reading.LatchedStatus = "NORMAL"
 	}
-
-	reading.Value = 0.0
+	// Tetap bernilai 1.0 selama masa hold-time 20 detik jika WARNING/CRITICAL
+	if reading.LatchedStatus != "NORMAL" {
+		reading.Value = 1.0
+	} else {
+		reading.Value = 0.0
+	}
 	reading.ActiveSince = nil
 	reading.ActiveDuration = 0.0
 	reading.UpdatedAt = now
 	s.liveData[sensorName] = reading
 }
 
-// EvaluateDurationSensor mengevaluasi nilai dan status sensor durasi (Getaran/Gerakan) saat dashboard diakses
+// Trigger sensor event dengan hold-time
+func (s *SensorService) TriggerEventSensor(sensorName string, severity string, now time.Time, holdDuration time.Duration) {
+	s.liveMu.Lock()
+	defer s.liveMu.Unlock()
+	if s.liveData == nil {
+		s.liveData = make(map[string]LiveSensorReading)
+	}
+
+	reading := s.liveData[sensorName]
+	reading.Value = 1.0
+	reading.UpdatedAt = now
+	reading.LastActive = now
+	reading.LatchedValue = 1.0
+	reading.LatchedStatus = severity
+	reading.LatchedUntil = now.Add(holdDuration)
+	s.liveData[sensorName] = reading
+}
+
+// Evaluasi nilai dan status sensor durasi
 func (s *SensorService) EvaluateDurationSensor(sensorName string, now time.Time) (float64, string) {
 	s.liveMu.Lock()
 	defer s.liveMu.Unlock()
@@ -120,42 +168,52 @@ func (s *SensorService) EvaluateDurationSensor(sensorName string, now time.Time)
 		windowTimeout = 6 * time.Second
 	}
 
-	// Sensor masih dianggap aktif bergetar/bergerak jika sinyal masuk dalam windowTimeout terakhir
 	isActive := reading.ActiveSince != nil && now.Sub(reading.LastActive) <= windowTimeout
 
 	currentVal := 0.0
 	if isActive {
-		currentVal = 1.0
 		dur := now.Sub(*reading.ActiveSince).Seconds()
 		reading.ActiveDuration = dur
+
 		if dur >= 5.0 {
 			reading.LatchedStatus = "CRITICAL"
 			reading.LatchedUntil = now.Add(20 * time.Second)
+			reading.LatchedValue = 1.0
+			currentVal = 1.0
 		} else if dur >= 3.0 {
-			if reading.LatchedStatus != "CRITICAL" || now.After(reading.LatchedUntil) {
+			if reading.LatchedStatus != "CRITICAL" {
 				reading.LatchedStatus = "WARNING"
-				reading.LatchedUntil = now.Add(15 * time.Second)
 			}
+			reading.LatchedUntil = now.Add(20 * time.Second)
+			reading.LatchedValue = 1.0
+			currentVal = 1.0
+		} else {
+			reading.LatchedStatus = "NORMAL"
+			currentVal = 0.0
 		}
 	} else {
-		// Sensor sudah diam
-		reading.Value = 0.0
-		reading.ActiveSince = nil
-		reading.ActiveDuration = 0.0
+		// Sensor fisik saat ini diam, cek apakah masih dalam masa hold-time 20 detik
+		if now.Before(reading.LatchedUntil) && reading.LatchedStatus != "" {
+			currentVal = 1.0
+		} else {
+			currentVal = 0.0
+			reading.Value = 0.0
+			reading.ActiveSince = nil
+			reading.ActiveDuration = 0.0
+			reading.LatchedStatus = ""
+		}
 	}
 
 	status := "NORMAL"
 	if now.Before(reading.LatchedUntil) && reading.LatchedStatus != "" {
 		status = reading.LatchedStatus
-	} else {
-		reading.LatchedStatus = ""
 	}
 
 	s.liveData[sensorName] = reading
 	return currentVal, status
 }
 
-// UpdateLiveReading mencatat pembacaan data sensor real-time ke memori RAM
+// Update cache data sensor real-time
 func (s *SensorService) UpdateLiveReading(sensorName string, val float64, t time.Time) {
 	s.liveMu.Lock()
 	defer s.liveMu.Unlock()
@@ -167,6 +225,10 @@ func (s *SensorService) UpdateLiveReading(sensorName string, val float64, t time
 	var activeSince *time.Time
 	activeDuration := 0.0
 
+	latchedStatus := prev.LatchedStatus
+	latchedUntil := prev.LatchedUntil
+	latchedValue := prev.LatchedValue
+
 	if val > 0 {
 		if exists && prev.Value > 0 && prev.ActiveSince != nil {
 			activeSince = prev.ActiveSince
@@ -175,9 +237,29 @@ func (s *SensorService) UpdateLiveReading(sensorName string, val float64, t time
 			activeSince = &t
 			activeDuration = 0.0
 		}
+
+		// Jika sensor event (Asap, Kebocoran Air) terdeteksi, aktifkan hold-time 20 detik
+		if sensorName == "Deteksi Asap" || sensorName == "Kebocoran Air" {
+			latchedUntil = t.Add(20 * time.Second)
+			latchedValue = 1.0
+			if sensorName == "Deteksi Asap" {
+				latchedStatus = "EMERGENCY"
+			} else {
+				latchedStatus = "CRITICAL"
+			}
+		}
 	} else {
-		activeSince = nil
-		activeDuration = 0.0
+		// val == 0: Jika masih dalam masa hold-time 20 detik, pertahankan status aktif
+		if t.Before(latchedUntil) && latchedStatus != "" {
+			val = latchedValue
+			if val == 0 {
+				val = 1.0
+			}
+		} else {
+			activeSince = nil
+			activeDuration = 0.0
+			latchedStatus = ""
+		}
 	}
 
 	s.liveData[sensorName] = LiveSensorReading{
@@ -185,13 +267,14 @@ func (s *SensorService) UpdateLiveReading(sensorName string, val float64, t time
 		UpdatedAt:      t,
 		ActiveSince:    activeSince,
 		ActiveDuration: activeDuration,
-		LastActive:     prev.LastActive,
-		LatchedStatus:  prev.LatchedStatus,
-		LatchedUntil:   prev.LatchedUntil,
+		LastActive:     t,
+		LatchedValue:   latchedValue,
+		LatchedStatus:  latchedStatus,
+		LatchedUntil:   latchedUntil,
 	}
 }
 
-// GetActiveDuration mengembalikan durasi (dalam detik) selama sensor bernilai aktif (1.0)
+// Hitung durasi aktif sensor (detik)
 func (s *SensorService) GetActiveDuration(sensorName string, now time.Time) float64 {
 	s.liveMu.RLock()
 	defer s.liveMu.RUnlock()
@@ -209,7 +292,7 @@ func (s *SensorService) GetActiveDuration(sensorName string, now time.Time) floa
 	return dur
 }
 
-// GetLiveReading mengambil data sensor real-time dari memori RAM
+// Ambil data sensor real-time dari cache
 func (s *SensorService) GetLiveReading(sensorName string) (LiveSensorReading, bool) {
 	s.liveMu.RLock()
 	defer s.liveMu.RUnlock()
@@ -220,7 +303,6 @@ func (s *SensorService) GetLiveReading(sensorName string) (LiveSensorReading, bo
 	return reading, exists
 }
 
-// DashboardSensorResponse adalah struktur data (JSON) yang akan dikirim ke Frontend
 type DashboardSensorResponse struct {
 	SensorID       string    `json:"sensor_id"`
 	SensorName     string    `json:"sensor_name"`
@@ -260,19 +342,42 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 		now := time.Now()
 		durationStatus := ""
 
+		deviceOnline := s.IsDeviceOnline(now)
+
 		// Cek apakah ada data real-time di Live Cache (RAM)
-		if sensor.SensorType == "VIBRATION" || sensor.SensorType == "MOTION" {
+		if sensor.SensorType == "VIBRATION" {
 			v, stat := s.EvaluateDurationSensor(sensor.SensorName, now)
 			currentVal = v
 			durationStatus = stat
-			hasData = true
 			if live, exists := s.GetLiveReading(sensor.SensorName); exists {
 				lastUpdate = live.UpdatedAt
+				hasData = true
+			} else if deviceOnline {
+				// SW-420 terpasang fisik di Pin 1 ESP32 dan berstatus standby saat perangkat aktif
+				lastUpdate = s.lastDeviceHeartbeat
+				hasData = true
+			}
+		} else if sensor.SensorType == "MOTION" {
+			v, stat := s.EvaluateDurationSensor(sensor.SensorName, now)
+			currentVal = v
+			durationStatus = stat
+			if live, exists := s.GetLiveReading(sensor.SensorName); exists {
+				lastUpdate = live.UpdatedAt
+				hasData = true
 			}
 		} else if live, exists := s.GetLiveReading(sensor.SensorName); exists {
 			currentVal = live.Value
 			lastUpdate = live.UpdatedAt
 			hasData = true
+
+			// Evaluasi hold-time 20 detik untuk sensor event (Asap, Kebocoran Air, dll.)
+			if now.Before(live.LatchedUntil) && live.LatchedStatus != "" {
+				currentVal = live.LatchedValue
+				if currentVal == 0 {
+					currentVal = 1.0
+				}
+				durationStatus = live.LatchedStatus
+			}
 		} else {
 			// Fallback: Ambil telemetry terbaru dari database jika belum ada data di RAM
 			telemetry, _ := s.sensorRepo.GetLatestTelemetry(sensorIDStr)
@@ -283,9 +388,15 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 			}
 		}
 
-		// Evaluasi apakah sensor offline (belum pernah kirim data ATAU tidak ada data baru > 5 menit)
-		isTimeout := hasData && now.Sub(lastUpdate) > 5*time.Minute
-		isOffline := !hasData || isTimeout
+		// Evaluasi apakah sensor offline:
+		// Sensor berstatus OFFLINE jika:
+		// 1. Perangkat IoT mati / tidak online (!deviceOnline)
+		// 2. Sensor belum pernah mengirim data telemetri (!hasData, misalnya alat belum terhubung fisik)
+		// 3. Data terakhir sensor sudah lebih dari 5 menit yang lalu (timeout)
+		isOffline := false
+		if !deviceOnline || !hasData || now.Sub(lastUpdate) > 5*time.Minute {
+			isOffline = true
+		}
 
 		status := "NORMAL"
 		if isOffline {
@@ -314,7 +425,8 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 
 		// 2. Evaluasi status keparahan jika sensor tidak offline
 		if !isOffline {
-			if sensor.SensorType == "TEMPERATURE" {
+			switch sensor.SensorType {
+			case "TEMPERATURE":
 				// Sesuai UI:
 				// Normal: 0 - 26 °C
 				// Peringatan: 27 - 29 °C
@@ -326,7 +438,7 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 				} else {
 					status = "NORMAL"
 				}
-			} else if sensor.SensorType == "HUMIDITY" {
+			case "HUMIDITY":
 				// Sesuai UI:
 				// Kritis bawah: <= 29 %RH
 				// Peringatan bawah: 30 - 39 %RH
@@ -340,16 +452,20 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 				} else {
 					status = "NORMAL"
 				}
-			} else if sensor.SensorType == "VIBRATION" || sensor.SensorType == "MOTION" {
+			case "VIBRATION", "MOTION":
 				if durationStatus != "" {
 					status = durationStatus
 				}
-			} else {
+			default:
 				// Sensor boolean murni langsung (Pintu, Asap, Kebocoran Air: 0 = Normal, 1 = Bahaya)
-				for _, config := range configs {
-					if currentVal > config.MaxThreshold {
-						if severityRank[config.SeverityLevel] > severityRank[status] {
-							status = config.SeverityLevel
+				if durationStatus != "" {
+					status = durationStatus
+				} else {
+					for _, config := range configs {
+						if currentVal > config.MaxThreshold {
+							if severityRank[config.SeverityLevel] > severityRank[status] {
+								status = config.SeverityLevel
+							}
 						}
 					}
 				}
@@ -373,13 +489,35 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 	return response, nil
 }
 
-// GetSensorHistory mengambil riwayat telemetri untuk grafik
+// Ambil riwayat telemetri sensor
 func (s *SensorService) GetSensorHistory(sensorID string, limit int) ([]model.SensorTelemetry, error) {
 	return s.sensorRepo.GetTelemetryHistory(sensorID, limit)
 }
 
-// GetAlarms mengambil daftar peringatan/alarm
+// Ambil daftar alarm
 func (s *SensorService) GetAlarms(status string, limit int) ([]model.Alarm, error) {
-	return s.sensorRepo.GetAlarms(status, limit)
+	alarms, err := s.sensorRepo.GetAlarms(status, limit)
+	if err != nil {
+		return nil, err
+	}
+
+	// Format pesan sistem telemetri alami jika belum tersimpan di database
+	for i := range alarms {
+		if alarms[i].Message == "" {
+			sensorName := ""
+			sensorType := ""
+			if alarms[i].Sensor != nil {
+				sensorName = alarms[i].Sensor.SensorName
+				sensorType = alarms[i].Sensor.SensorType
+			}
+			val := 0.0
+			if alarms[i].SensorTelemetry != nil {
+				val = alarms[i].SensorTelemetry.SensorValue
+			}
+			alarms[i].Message = utils.GenerateTelemetryMessage(sensorName, sensorType, val, 0)
+		}
+	}
+
+	return alarms, nil
 }
 
