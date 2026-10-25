@@ -112,6 +112,7 @@ func SetupRouter(
 		sensorRead := secure.Group("/sensor")
 		sensorRead.Use(middleware.RoleMiddleware(sensorReadRoles...))
 		{
+			sensorRead.GET("/management", sensorHandler.GetSensorManagement)
 			sensorRead.GET("/history", sensorHandler.GetSensorHistory)
 			sensorRead.GET("/status", func(c *gin.Context) {
 				c.JSON(http.StatusOK, gin.H{
@@ -177,12 +178,7 @@ func SetupRouter(
 		sensorExport := secure.Group("/sensor")
 		sensorExport.Use(middleware.RoleMiddleware(sensorExportRoles...))
 		{
-			sensorExport.GET("/export", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Export riwayat data sensor berhasil digenerate",
-				})
-			})
+			sensorExport.GET("/export", sensorHandler.ExportSensorHistory)
 		}
 
 		report := secure.Group("/report")

@@ -49,6 +49,14 @@ func TestRBACMatrix(t *testing.T) {
 		{"Sensor Read Security Forbidden", "GET", "/api/secure/sensor/history", "Security", http.StatusForbidden},
 		{"Sensor Read Manajemen Forbidden", "GET", "/api/secure/sensor/history", "Manajemen", http.StatusForbidden},
 
+		// 2b. Sensor Management Read (Super Admin, IT Support, Engineering, Guest)
+		{"Sensor Management Super Admin", "GET", "/api/secure/sensor/management", "Super Admin", http.StatusOK},
+		{"Sensor Management IT Support", "GET", "/api/secure/sensor/management", "IT Support", http.StatusOK},
+		{"Sensor Management Engineering", "GET", "/api/secure/sensor/management", "Engineering", http.StatusOK},
+		{"Sensor Management Guest", "GET", "/api/secure/sensor/management", "Guest", http.StatusOK},
+		{"Sensor Management Security Forbidden", "GET", "/api/secure/sensor/management", "Security", http.StatusForbidden},
+		{"Sensor Management Manajemen Forbidden", "GET", "/api/secure/sensor/management", "Manajemen", http.StatusForbidden},
+
 		// 3. Sensor Threshold / Config (Only Super Admin & IT Support - Engineering Forbidden)
 		{"Sensor Config Super Admin", "POST", "/api/secure/sensor/threshold", "Super Admin", http.StatusOK},
 		{"Sensor Config IT Support", "POST", "/api/secure/sensor/threshold", "IT Support", http.StatusOK},

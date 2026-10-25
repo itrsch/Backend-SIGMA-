@@ -18,6 +18,8 @@ type Config struct {
 	JWTSecret          string
 	MQTTBroker         string
 	MQTTClientID       string
+	MQTTUser           string
+	MQTTPassword       string
 	MQTTTopicTelemetry string
 	MQTTTopicAlert     string
 	TelegramBotToken   string
@@ -49,8 +51,10 @@ func LoadConfig() {
 		DBName:                          getEnv("DB_NAME", "iot_server_room"),
 		DBPort:                          getEnv("DB_PORT", "5432"),
 		JWTSecret:                       getEnv("JWT_SECRET", "Rahasia_Super_Aman_Sistem_IoT_123!"),
-		MQTTBroker:                      getEnv("MQTT_BROKER", "tcp://192.168.100.4:1883"),
+		MQTTBroker:                      getEnv("MQTT_BROKER", "tcp://192.168.10.195:1883"),
 		MQTTClientID:                    getEnv("MQTT_CLIENT_ID", "sigma-backend-subscriber"),
+		MQTTUser:                        getEnv("MQTT_USER", "admin"),
+		MQTTPassword:                    getEnv("MQTT_PASSWORD", "Zxcvgh56^"),
 		MQTTTopicTelemetry:              getEnv("MQTT_TOPIC_TELEMETRY", "server_room/telemetry"),
 		MQTTTopicAlert:                  getEnv("MQTT_TOPIC_ALERT", "server_room/alerts"),
 		TelegramBotToken:                getEnv("TELEGRAM_BOT_TOKEN", "8937590247:AAFghcbeSxhfRKH5FnD4TgN2CaCyLu31yEQ"),

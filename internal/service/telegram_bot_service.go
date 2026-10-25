@@ -85,29 +85,26 @@ func padRightSensorName(str string, length int) string {
 	return str + strings.Repeat(" ", length-len(str))
 }
 
-// Urutan prioritas sensor
+// Urutan prioritas 9 sensor resmi
 func getSensorSortOrder(name string) int {
-	lower := strings.ToLower(name)
-	switch {
-	case strings.Contains(lower, "suhu") || strings.Contains(lower, "temp"):
-		if strings.Contains(lower, "1") {
-			return 1
-		}
+	switch name {
+	case "Suhu Ruang Server":
+		return 1
+	case "Suhu Rak Server":
 		return 2
-	case strings.Contains(lower, "lembap") || strings.Contains(lower, "humid"):
-		if strings.Contains(lower, "1") {
-			return 3
-		}
+	case "Kelembapan Ruang Server":
+		return 3
+	case "Kelembapan Rak Server":
 		return 4
-	case strings.Contains(lower, "pintu") || strings.Contains(lower, "door"):
+	case "Pintu Ruang Server":
 		return 5
-	case strings.Contains(lower, "getar") || strings.Contains(lower, "vib"):
+	case "Deteksi Gerakan":
 		return 6
-	case strings.Contains(lower, "gerak") || strings.Contains(lower, "motion"):
+	case "Deteksi Getaran":
 		return 7
-	case strings.Contains(lower, "asap") || strings.Contains(lower, "smoke"):
+	case "Deteksi Asap":
 		return 8
-	case strings.Contains(lower, "bocor") || strings.Contains(lower, "water"):
+	case "Deteksi Kebocoran Air":
 		return 9
 	default:
 		return 99
@@ -124,21 +121,20 @@ func getDataSensorSortOrder(name string) int {
 
 // Format baris /status
 func formatStatusRow(name, status string) (string, string) {
-	lower := strings.ToLower(name)
-	isTempOrHum := strings.Contains(lower, "suhu") || strings.Contains(lower, "temp") ||
-		strings.Contains(lower, "lembap") || strings.Contains(lower, "lembab") || strings.Contains(lower, "humid")
+	isAnalog := name == "Suhu Ruang Server" || name == "Suhu Rak Server" ||
+		name == "Kelembapan Ruang Server" || name == "Kelembapan Rak Server"
 
-	switch strings.ToUpper(status) {
-	case "OFFLINE":
+	switch status {
+	case "Offline":
 		return "❌", "Offline"
-	case "WARNING":
-		return "⚠️", "Warning"
-	case "CRITICAL":
-		return "🚨", "Critical"
-	case "EMERGENCY":
-		return "🔥", "Emergency"
+	case "Peringatan":
+		return "⚠️", "Peringatan"
+	case "Kritis":
+		return "🚨", "Kritis"
+	case "Darurat":
+		return "🔥", "Darurat"
 	default:
-		if isTempOrHum {
+		if isAnalog {
 			return "✅", "Normal"
 		}
 		return "✅", "Online"
@@ -146,90 +142,85 @@ func formatStatusRow(name, status string) (string, string) {
 }
 
 // Format baris /datasensor
-func formatDataSensorRow(name string, val float64, status string, _ string) (string, string) {
-	lower := strings.ToLower(name)
-	statUpper := strings.ToUpper(status)
-
-	if statUpper == "OFFLINE" {
+func formatDataSensorRow(name string, valPtr *float64, status string, _ string) (string, string) {
+	if status == "Offline" || valPtr == nil {
 		return "❌", "-"
 	}
+	val := *valPtr
 
 	icon := "✅"
-	switch statUpper {
-	case "WARNING":
+	switch status {
+	case "Peringatan":
 		icon = "⚠️"
-	case "CRITICAL":
+	case "Kritis":
 		icon = "🚨"
-	case "EMERGENCY":
+	case "Darurat":
 		icon = "🔥"
 	default:
 		icon = "✅"
 	}
 
-	// 1. Suhu
-	if strings.Contains(lower, "suhu") || strings.Contains(lower, "temp") {
+	switch name {
+	case "Suhu Ruang Server", "Suhu Rak Server":
 		return icon, fmt.Sprintf("%.2f °C", val)
-	}
 
-	// 2. Kelembapan
-	if strings.Contains(lower, "lembap") || strings.Contains(lower, "lembab") || strings.Contains(lower, "humid") {
+	case "Kelembapan Ruang Server", "Kelembapan Rak Server":
 		valStr := fmt.Sprintf("%.2f", val)
 		valStr = strings.TrimRight(strings.TrimRight(valStr, "0"), ".")
 		if valStr == "" {
 			valStr = "0"
 		}
 		return icon, valStr + "%"
-	}
 
-	// 3. Pintu
-	if strings.Contains(lower, "pintu") || strings.Contains(lower, "door") {
-		if statUpper == "WARNING" || statUpper == "CRITICAL" || val >= 1.0 {
+	case "Pintu Ruang Server":
+		if status == "Peringatan" || status == "Kritis" || val >= 1.0 {
 			return "⚠️", "Terbuka"
 		}
 		return "✅", "Tertutup"
-	}
 
-	// 4. Sensor Event (Getaran, Gerakan, Asap, Kebocoran Air)
-	if statUpper == "WARNING" || statUpper == "CRITICAL" || statUpper == "EMERGENCY" || val >= 1.0 {
-		return icon, "Terdeteksi"
-	}
+	case "Deteksi Getaran", "Deteksi Gerakan", "Deteksi Asap", "Deteksi Kebocoran Air":
+		if status == "Peringatan" || status == "Kritis" || status == "Darurat" || val >= 1.0 {
+			return icon, "Terdeteksi"
+		}
+		return "✅", "Tidak Terdeteksi"
 
-	return "✅", "Tidak Terdeteksi"
+	default:
+		return icon, fmt.Sprintf("%.2f", val)
+	}
 }
 
 // Label dan ikon status
 func getStatusLabel(status string) string {
-	switch strings.ToUpper(status) {
-	case "WARNING":
-		return "Warning ⚠️"
-	case "CRITICAL":
-		return "Critical 🚨"
-	case "EMERGENCY":
-		return "Emergency 🔥"
-	case "OFFLINE":
+	switch status {
+	case "Peringatan":
+		return "Peringatan ⚠️"
+	case "Kritis":
+		return "Kritis 🚨"
+	case "Darurat":
+		return "Darurat 🔥"
+	case "Offline":
 		return "Offline ❌"
 	default:
 		return "Normal ✅"
 	}
 }
 
-// Ikon sensor
+// Ikon 9 sensor resmi
 func getSensorIcon(sensorName string) string {
-	lower := strings.ToLower(sensorName)
-	switch {
-	case strings.Contains(lower, "suhu") || strings.Contains(lower, "temp"):
+	switch sensorName {
+	case "Suhu Ruang Server", "Suhu Rak Server":
 		return "🌡️"
-	case strings.Contains(lower, "lembap") || strings.Contains(lower, "lembab") || strings.Contains(lower, "humid"):
+	case "Kelembapan Ruang Server", "Kelembapan Rak Server":
 		return "💧"
-	case strings.Contains(lower, "getar") || strings.Contains(lower, "vib"):
+	case "Deteksi Getaran":
 		return "📳"
-	case strings.Contains(lower, "gerak") || strings.Contains(lower, "motion"):
+	case "Deteksi Gerakan":
 		return "🚶"
-	case strings.Contains(lower, "bocor") || strings.Contains(lower, "water"):
+	case "Deteksi Kebocoran Air":
 		return "🌊"
-	case strings.Contains(lower, "asap") || strings.Contains(lower, "smoke"):
+	case "Deteksi Asap":
 		return "💨"
-	case strings.Contains(lower, "pintu") || strings.Contains(lower, "door"):
+	case "Pintu Ruang Server":
 		return "🚪"
 	default:
 		return "📟"
@@ -238,40 +229,17 @@ func getSensorIcon(sensorName string) string {
 
 // Format nilai sensor
 func formatSensorValue(sensorName string, val float64, unit string) string {
-	lower := strings.ToLower(sensorName)
-	if strings.EqualFold(unit, "boolean") || unit == "" {
-		switch {
-		case strings.Contains(lower, "gerak") || strings.Contains(lower, "motion"):
-			if val == 0 {
-				return "Tidak Ada"
-			}
-			return "Terdeteksi"
-		case strings.Contains(lower, "getar") || strings.Contains(lower, "vib"):
-			if val == 0 {
-				return "Tidak Ada"
-			}
-			return "Terdeteksi"
-		case strings.Contains(lower, "asap") || strings.Contains(lower, "smoke"):
-			if val == 0 {
-				return "Tidak Ada"
-			}
-			return "Terdeteksi"
-		case strings.Contains(lower, "bocor") || strings.Contains(lower, "water"):
-			if val == 0 {
-				return "Tidak Ada"
-			}
-			return "Terdeteksi"
-		case strings.Contains(lower, "pintu") || strings.Contains(lower, "door"):
-			if val == 0 {
-				return "Tertutup"
-			}
-			return "Terbuka"
-		default:
-			if val == 0 {
-				return "Aman"
-			}
-			return fmt.Sprintf("Aktif (%.0f)", val)
+	switch sensorName {
+	case "Deteksi Gerakan", "Deteksi Getaran", "Deteksi Asap", "Deteksi Kebocoran Air":
+		if val == 0 {
+			return "Tidak Ada"
 		}
+		return "Terdeteksi"
+	case "Pintu Ruang Server":
+		if val == 0 {
+			return "Tertutup"
+		}
+		return "Terbuka"
 	}
 
 	valStr := fmt.Sprintf("%.2f", val)
@@ -320,7 +288,7 @@ func (s *TelegramBotService) handleCommand(text, chatID string) {
 		offlineCount := 0
 
 		for _, d := range data {
-			if strings.ToUpper(d.Status) == "OFFLINE" {
+			if d.Status == "Offline" {
 				offlineCount++
 			} else {
 				onlineCount++
@@ -361,14 +329,14 @@ func (s *TelegramBotService) handleCommand(text, chatID string) {
 		offlineCount := 0
 
 		for _, d := range data {
-			switch strings.ToUpper(d.Status) {
-			case "WARNING":
+			switch d.Status {
+			case "Peringatan":
 				warningCount++
-			case "CRITICAL":
+			case "Kritis":
 				criticalCount++
-			case "EMERGENCY":
+			case "Darurat":
 				emergencyCount++
-			case "OFFLINE":
+			case "Offline":
 				offlineCount++
 			default:
 				normalCount++
@@ -382,8 +350,8 @@ func (s *TelegramBotService) handleCommand(text, chatID string) {
 		sb.WriteString(dataDivider + "\n")
 		sb.WriteString("Ringkasan:\n")
 		sb.WriteString(fmt.Sprintf("❌ Offline: %d    | ✅ Normal: %d\n", offlineCount, normalCount))
-		sb.WriteString(fmt.Sprintf("⚠️ Warning: %d | 🚨 Critical: %d\n", warningCount, criticalCount))
-		sb.WriteString(fmt.Sprintf("🔥 Emergency: %d\n", emergencyCount))
+		sb.WriteString(fmt.Sprintf("⚠️ Peringatan: %d | 🚨 Kritis: %d\n", warningCount, criticalCount))
+		sb.WriteString(fmt.Sprintf("🔥 Darurat: %d\n", emergencyCount))
 		sb.WriteString(dataDivider + "\n")
 
 		for _, d := range data {
@@ -441,15 +409,15 @@ func (s *TelegramBotService) handleCommand(text, chatID string) {
 			rawTitle = strings.TrimSuffix(rawTitle, " - Segera Lakukan Pengecekan!")
 
 			statusStr := fmt.Sprintf("⏳ %s", t.Status)
-			if strings.HasPrefix(rawTitle, "[CRITICAL]") {
-				statusStr = fmt.Sprintf("🚨 CRITICAL (%s)", t.Status)
-				rawTitle = strings.TrimSpace(strings.TrimPrefix(rawTitle, "[CRITICAL]"))
-			} else if strings.HasPrefix(rawTitle, "[EMERGENCY]") {
-				statusStr = fmt.Sprintf("🔥 EMERGENCY (%s)", t.Status)
-				rawTitle = strings.TrimSpace(strings.TrimPrefix(rawTitle, "[EMERGENCY]"))
-			} else if strings.HasPrefix(rawTitle, "[WARNING]") {
-				statusStr = fmt.Sprintf("⚠️ WARNING (%s)", t.Status)
-				rawTitle = strings.TrimSpace(strings.TrimPrefix(rawTitle, "[WARNING]"))
+			if strings.HasPrefix(rawTitle, "[Kritis]") {
+				statusStr = fmt.Sprintf("🚨 Kritis (%s)", t.Status)
+				rawTitle = strings.TrimSpace(strings.TrimPrefix(rawTitle, "[Kritis]"))
+			} else if strings.HasPrefix(rawTitle, "[Darurat]") {
+				statusStr = fmt.Sprintf("🔥 Darurat (%s)", t.Status)
+				rawTitle = strings.TrimSpace(strings.TrimPrefix(rawTitle, "[Darurat]"))
+			} else if strings.HasPrefix(rawTitle, "[Peringatan]") {
+				statusStr = fmt.Sprintf("⚠️ Peringatan (%s)", t.Status)
+				rawTitle = strings.TrimSpace(strings.TrimPrefix(rawTitle, "[Peringatan]"))
 			}
 
 			safeTitle := html.EscapeString(rawTitle)

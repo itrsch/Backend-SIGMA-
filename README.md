@@ -18,16 +18,16 @@ Dibangun menggunakan bahasa pemrograman **Golang**, framework **Gin**, ORM **GOR
    - Pemantauan 9 sensor utama:
      - Suhu Ruang Server & Suhu Rak Server (°C)
      - Kelembapan Ruang Server & Kelembapan Rak Server (%)
-     - Deteksi Asap (PPM / Boolean)
-     - Keamanan Pintu (Boolean)
-     - Sensor Getaran Rak (Boolean)
-     - Kebocoran Air (Boolean)
-     - Sensor Gerakan PIR (Boolean)
+     - Deteksi Asap (Boolean)
+     - Pintu Ruang Server (Boolean)
+     - Deteksi Getaran (Boolean)
+     - Deteksi Kebocoran Air (Boolean)
+     - Deteksi Gerakan (Boolean)
    - **Mekanisme Time View (Jadwal 6x4):** Telemetri rutin disimpan per interval 4 jam untuk menghemat kapasitas database.
-   - **Emergency Bypass:** Kondisi abnormal yang melanggar ambang batas (WARNING, CRITICAL, EMERGENCY) otomatis langsung dicatat detik itu juga dan memicu sistem Alarm & Notifikasi.
+   - **Emergency Bypass:** Kondisi abnormal yang melanggar ambang batas (Peringatan, Kritis, Darurat) otomatis langsung dicatat detik itu juga dan memicu sistem Alarm & Notifikasi.
 
 3. **Notifikasi Telegram Bot Real-Time (`@citrahusada_iot_bot`):**
-   - **Peringatan Anomali Sensor:** Mengirim notifikasi otomatis saat terjadi bahaya level `WARNING`, `CRITICAL`, dan `EMERGENCY`.
+   - **Peringatan Anomali Sensor:** Mengirim notifikasi otomatis saat terjadi bahaya level `Peringatan`, `Kritis`, dan `Darurat`.
    - **Format HTML Elegan & Estetik:** Tata letak rapi, sejajar, menggunakan ikon IoT intuitif (`📟`, `⚡`, `📊`, `🎯`, `🕒`, `🎫`) tanpa adanya informasi yang duplikat.
    - **Perintah Interaktif Bot (Long Polling):**
      - `/status` — Memeriksa status real-time seluruh sensor di ruang server.
@@ -36,9 +36,9 @@ Dibangun menggunakan bahasa pemrograman **Golang**, framework **Gin**, ORM **GOR
    - **Anti-Spam Cooldown:** Penahanan notifikasi selama 5 menit per sensor untuk mencegah spam.
 
 4. **Otomatisasi Tiket Helpdesk:**
-   - **Auto-Ticket Generation:** Anomali level `CRITICAL` dan `EMERGENCY` otomatis membuat tiket Helpdesk baru (`#HD-YYYYMMDDHHMMSS`) di PostgreSQL.
+   - **Auto-Ticket Generation:** Anomali level `Kritis` dan `Darurat` otomatis membuat tiket Helpdesk baru (`#HD-YYYYMMDDHHMMSS`) di PostgreSQL.
    - **Integrasi Langsung:** Nomor tiket otomatis dicantumkan pada notifikasi Telegram tanpa keterangan status berlebih.
-   - Level `WARNING` dikirim ke Telegram sebagai peringatan dini tanpa membuat tiket Helpdesk agar antrean helpdesk tetap efisien.
+   - Level `Peringatan` dikirim ke Telegram sebagai peringatan dini tanpa membuat tiket Helpdesk agar antrean helpdesk tetap efisien.
 
 5. **Database Seeder Otomatis:**
    - Menyediakan 25 akun staf rumah sakit (berdasarkan dokumen resmi) + 1 akun Guest.
@@ -105,8 +105,8 @@ go run scripts/drop_tables.go
 🏥 RS CITRA HUSADA • RUANG SERVER
 ━━━━━━━━━━━━━━━━━━━━━━━━━━
 📋 Judul          : Peringatan Suhu Melebihi Batas Normal
-📟 Perangkat      : Sensor Suhu Ruang Server 1
-⚡ Tingkat Bahaya : CRITICAL
+📟 Perangkat      : Suhu Ruang Server
+⚡ Tingkat Bahaya : Kritis
 📊 Nilai Sensor   : 32.50 °C
 🎯 Ambang Batas   : 18.00 – 27.00 °C
 🕒 Waktu Kejadian : 06 Okt 2026, 14:28:15 WIB
@@ -144,7 +144,6 @@ Base URL: `http://localhost:8080`
       "role": "Super Admin",
       "jabatan": "Penanggung Jawab Informasi dan Teknologi",
       "unit": "IT",
-      "tipe_pegawai": "internal",
       "id_telegram": "@"
     }
   }
@@ -169,7 +168,7 @@ Base URL: `http://localhost:8080`
         "sensor_name": "Suhu Ruang Server",
         "unit": "°C",
         "current_value": 22.5,
-        "status": "NORMAL",
+        "status": "Normal",
         "min_threshold": 18,
         "max_threshold": 24,
         "last_updated": "2026-10-02T09:30:00Z"
@@ -180,10 +179,48 @@ Base URL: `http://localhost:8080`
 
 ---
 
-### 3. Riwayat Telemetri Sensor (Grafik & Tren)
+### 3. Riwayat Telemetri Sensor (Detail Status Perangkat -> Tab Riwayat)
 - **Method:** `GET`
 - **Endpoint:** `/api/secure/sensor/history`
-- **Query Parameter (Opsional):** `sensor_id`, `limit`
+- **Hak Akses:** `Super Admin`, `IT Support`, `Engineering`, `Guest`
+- **Query Parameter (Opsional):**
+  - `sensor_id` : Kode sensor (`SHU-01`, `SHU-02`, `HUM-01`, `HUM-02`) atau UUID database (default: `SHU-01`)
+  - `start_date` : Filter tanggal awal (format: `YYYY-MM-DD` atau ISO 8601)
+  - `end_date` : Filter tanggal akhir (format: `YYYY-MM-DD` atau ISO 8601)
+  - `page` : Halaman data (default: `1`)
+  - `limit` : Jumlah baris per halaman (default: `8`)
+- **Format Respons JSON (Bersih & Profesional):**
+  ```json
+  {
+    "success": true,
+    "message": "Riwayat data sensor berhasil dimuat",
+    "sensor": {
+      "sensor_id": "SHU-01",
+      "sensor_name": "Suhu Ruang Server",
+      "unit": "°C",
+      "is_online": true,
+      "status": "Online"
+    },
+    "pagination": {
+      "current_page": 1,
+      "limit": 8,
+      "total_rows": 33,
+      "total_pages": 5
+    },
+    "data": [
+      {
+        "id": "01f1855a-bd66-4b7e-8401-8945b2006aa7",
+        "sensor_value": 29.39,
+        "kondisi": "Peringatan",
+        "recorded_at": "2026-10-20T15:17:05.133492+07:00"
+      }
+    ]
+  }
+  ```
+- **Logika Ingestion & Penyimpanan ke Database:**
+  - **Kondisi SELAIN Normal (Peringatan / Kritis / Darurat):** Selalu disimpan ke database setiap kali paket data diterima dari perangkat IoT (real-time stream).
+  - **Transisi Pulih ke Normal (Recovery Checkpoint):** Begitu status pulih kembali Normal, langsung disimpan 1 kali seketika ke database sebagai penanda pemulihan, dan mereset titik awal 4 jam berikutnya.
+  - **Kondisi Terus-menerus Normal:** Hanya disimpan 1 kali setiap interval 4 jam (Time View 6x4) untuk efisiensi penyimpanan database.
 
 ---
 
@@ -278,11 +315,61 @@ Base URL: `http://localhost:8080`
 
 ---
 
+### 11. Manajemen Sensor - Menampilkan Data Tabel Sensor (Sensor Management)
+- **Method:** `GET`
+- **Endpoint:** `/api/secure/sensor/management`
+- **Hak Akses:** `Super Admin`, `IT Support`, `Engineering`, `Guest` (Security & Manajemen Forbidden)
+- **Query Parameter (Opsional):**
+  - `search` / `q` : Filter pencarian (berdasarkan nama sensor, sensor ID, atau kondisi)
+  - `sensor_type` / `type` : Filter jenis sensor (`Suhu`, `Kelembapan`, `Asap`, `Pintu`, `Getaran`, `Kebocoran Air`, `Gerakan`)
+  - `status` : Filter status (`Online`, `Offline`, `Normal`, `Peringatan`, `Kritis`, `Darurat`)
+- **Format Respons JSON:**
+  ```json
+  {
+    "success": true,
+    "message": "Data manajemen sensor berhasil dimuat",
+    "summary": {
+      "total_sensor": 9,
+      "online": 6,
+      "offline": 3
+    },
+    "data": [
+      {
+        "id": "003727fa-d85a-4eda-8eb5-67f0e1ec6297",
+        "sensor_id": "SHU-01",
+        "sensor_name": "Suhu Ruang Server",
+        "sensor_type": "Suhu",
+        "unit": "°C",
+        "kondisi": "27.5 °C",
+        "raw_value": 27.50,
+        "status": "Peringatan",
+        "is_online": true,
+        "last_update": "2026-10-23T14:20:00+07:00",
+        "threshold_saat_ini": "Normal: ≤26 °C | Peringatan: 27 - 29 °C | Kritis: ≥ 30 °C",
+        "threshold_list": [
+          { "level": "Normal", "label": "Normal: ≤26 °C" },
+          { "level": "Peringatan", "label": "Peringatan: 27 - 29 °C" },
+          { "level": "Kritis", "label": "Kritis: ≥ 30 °C" }
+        ]
+      }
+    ]
+  }
+  ```
+- **Karakteristik & Konsistensi Data:**
+  - `lokasi` telah dihapus total dari payload (sesuai arahan perbaikan desain).
+  - Teks kondisi sensor boolean 100% konsisten:
+    - Normal (0) = `"Tidak Terdeteksi"` (kecuali Pintu = `"Tertutup"`).
+    - Aktif (1) = `"Terdeteksi"` (kecuali Pintu = `"Terbuka"`).
+  - Jika sensor offline / belum mengirim data: `kondisi` = `"-"`, `last_update` = `null`.
+
+---
+
 ## 🛡️ Matriks Hak Akses (RBAC)
 
 | Menu / Fitur | Super Admin | IT Support | Engineering | Security | Manajemen | Guest |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Dashboard Status & Sensor** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Manajemen Sensor: Lihat Tabel Data** | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
 | **Riwayat Sensor & Data Monitoring** | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
 | **Ubah Ambang Batas (Threshold)** | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | **Alarm / Peringatan** | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |

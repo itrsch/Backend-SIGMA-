@@ -30,7 +30,6 @@ func main() {
 		&model.Alarm{},
 		&model.Notification{},
 		&model.HelpdeskTicket{},
-		&model.SystemState{},
 		&model.AuditLog{},
 		&model.AccessLog{},
 	)

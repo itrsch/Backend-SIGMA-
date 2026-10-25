@@ -12,7 +12,6 @@ type Sensor struct {
 	SensorName string    `gorm:"not null" json:"sensor_name"`
 	SensorType string    `gorm:"not null" json:"sensor_type"`
 	Unit       string    `json:"unit"` // e.g., Celcius, %, Boolean
-	Status     string    `gorm:"default:'ACTIVE'" json:"status"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
 }

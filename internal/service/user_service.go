@@ -39,7 +39,6 @@ type UserResponseItem struct {
 	IDTelegram    string     `json:"id_telegram"`
 	Jabatan       string     `json:"jabatan"`
 	Unit          string     `json:"unit"`
-	TipePegawai   string     `json:"tipe_pegawai"`
 	LastLogin     *time.Time `json:"last_login,omitempty"`
 	LastLoginText string     `json:"last_login_text"` // Contoh: "17 Sep 2026, 08:24 WIB"
 	TerakhirLogin string     `json:"terakhir_login"`  // Alias untuk tabel UI Figma
@@ -86,7 +85,6 @@ type CreateUserRequest struct {
 	Status             string `json:"status"` // "Aktif" atau "Nonaktif" (default: "Aktif")
 	Jabatan            string `json:"jabatan"`
 	Unit               string `json:"unit"`
-	TipePegawai        string `json:"tipe_pegawai"`
 	Password           string `json:"password"`
 	KonfirmasiPassword string `json:"konfirmasi_password"`
 }
@@ -106,7 +104,6 @@ type UpdateUserRequest struct {
 	IsActive           *bool  `json:"is_active"`
 	Jabatan            string `json:"jabatan"`
 	Unit               string `json:"unit"`
-	TipePegawai        string `json:"tipe_pegawai"`
 	Password           string `json:"password"`
 	PasswordBaru       string `json:"password_baru"`
 	KonfirmasiPassword string `json:"konfirmasi_password"`
@@ -228,7 +225,6 @@ func (s *UserService) GetAllUsers(search, role, status string, page, limit int) 
 			IDTelegram:    u.IDTelegram,
 			Jabatan:       u.Jabatan,
 			Unit:          u.Unit,
-			TipePegawai:   u.TipePegawai,
 			LastLogin:     u.LastLogin,
 			LastLoginText: lastLoginStr,
 			TerakhirLogin: lastLoginStr,
@@ -346,7 +342,6 @@ func (s *UserService) CreateUser(req CreateUserRequest) (*UserResponseItem, erro
 		Username:     cleanUsername,
 		Jabatan:      strings.TrimSpace(req.Jabatan),
 		Unit:         strings.TrimSpace(req.Unit),
-		TipePegawai:  strings.TrimSpace(req.TipePegawai),
 		NoHP:         strings.TrimSpace(req.NoHP),
 		IDTelegram:   strings.TrimSpace(req.IDTelegram),
 		PasswordHash: hashedPass,
@@ -382,7 +377,6 @@ func (s *UserService) CreateUser(req CreateUserRequest) (*UserResponseItem, erro
 		IDTelegram:    newUser.IDTelegram,
 		Jabatan:       newUser.Jabatan,
 		Unit:          newUser.Unit,
-		TipePegawai:   newUser.TipePegawai,
 		TerakhirLogin: "-",
 		CreatedAt:     newUser.CreatedAt,
 		CreatedAtText: formatWIB(newUser.CreatedAt),
@@ -433,7 +427,6 @@ func (s *UserService) GetUserByID(id string) (*UserResponseItem, error) {
 		IDTelegram:    user.IDTelegram,
 		Jabatan:       user.Jabatan,
 		Unit:          user.Unit,
-		TipePegawai:   user.TipePegawai,
 		LastLogin:     user.LastLogin,
 		LastLoginText: lastLoginStr,
 		TerakhirLogin: lastLoginStr,
@@ -495,9 +488,6 @@ func (s *UserService) UpdateUser(id string, req UpdateUserRequest) (*UserRespons
 	}
 	if req.Unit != "" {
 		user.Unit = strings.TrimSpace(req.Unit)
-	}
-	if req.TipePegawai != "" {
-		user.TipePegawai = strings.TrimSpace(req.TipePegawai)
 	}
 
 	// E. Update Role
@@ -573,7 +563,6 @@ func (s *UserService) UpdateUser(id string, req UpdateUserRequest) (*UserRespons
 		IDTelegram:    user.IDTelegram,
 		Jabatan:       user.Jabatan,
 		Unit:          user.Unit,
-		TipePegawai:   user.TipePegawai,
 		LastLogin:     user.LastLogin,
 		LastLoginText: lastLoginStr,
 		TerakhirLogin: lastLoginStr,

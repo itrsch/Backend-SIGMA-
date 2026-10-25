@@ -8,7 +8,7 @@ import (
 )
 
 type AccessLog struct {
-	ID               uuid.UUID  `gorm:"type:uuid;primaryKey" json:"access_log_id"`
+	ID               uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
 	SensorID         uuid.UUID  `gorm:"type:uuid;not null;index" json:"sensor_id"`
 	Sensor           *Sensor    `gorm:"foreignKey:SensorID" json:"sensor,omitempty"`
 	UserID           *uuid.UUID `gorm:"type:uuid;index" json:"user_id"` // Opsional (Pointer) agar bisa bernilai NULL saat ditekan via tombol exit

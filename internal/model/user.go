@@ -15,7 +15,6 @@ type User struct {
 	Username       string     `gorm:"default:''" json:"username"`
 	Jabatan        string     `gorm:"default:''" json:"jabatan"`
 	Unit           string     `gorm:"default:''" json:"unit"`
-	TipePegawai    string     `gorm:"default:''" json:"tipe_pegawai"`
 	NoHP           string     `gorm:"default:''" json:"no_hp"`
 	IDTelegram     string     `gorm:"default:''" json:"id_telegram"`
 	TelegramChatID string     `gorm:"default:''" json:"telegram_chat_id"` // ID numerik untuk bot mengirim pesan

@@ -39,6 +39,7 @@ func LoginRateLimiter() gin.HandlerFunc {
 				remainingSeconds = 1
 			}
 			c.JSON(http.StatusTooManyRequests, gin.H{
+				"success":             false,
 				"error":               "Terlalu banyak percobaan gagal dari IP ini. Silakan coba lagi nanti.",
 				"retry_after_seconds": remainingSeconds,
 			})

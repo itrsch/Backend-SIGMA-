@@ -33,7 +33,10 @@ func (h *AccessLogHandler) GetAccessLogs(c *gin.Context) {
 
 	logs, err := h.accessLogService.GetAccessLogs(limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal mengambil riwayat akses pintu"})
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"success": false,
+			"error":   "Gagal mengambil riwayat akses pintu",
+		})
 		return
 	}
 

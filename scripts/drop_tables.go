@@ -18,7 +18,7 @@ func main() {
 	// Menghapus tabel agar auto-migrate berjalan bersih dari awal
 	tables := []string{
 		"users", "sensors", "sensor_configurations", "sensor_telemetries",
-		"alarms", "notifications", "helpdesk_tickets", "system_states", "audit_logs", "access_logs",
+		"alarms", "notifications", "helpdesk_tickets", "audit_logs", "access_logs",
 	}
 
 	for _, table := range tables {
@@ -39,7 +39,6 @@ func main() {
 		&model.Alarm{},
 		&model.Notification{},
 		&model.HelpdeskTicket{},
-		&model.SystemState{},
 		&model.AuditLog{},
 		&model.AccessLog{},
 	)

@@ -24,7 +24,10 @@ type LoginRequest struct {
 func (h *AuthHandler) Login(c *gin.Context) {
 	var req LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Format request tidak valid (nik dan password wajib diisi)"})
+		c.JSON(http.StatusBadRequest, gin.H{
+			"success": false,
+			"error":   "Format request tidak valid (nik dan password wajib diisi)",
+		})
 		return
 	}
 
@@ -33,21 +36,24 @@ func (h *AuthHandler) Login(c *gin.Context) {
 
 	token, user, err := h.authService.Login(req.NIK, req.Password)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+		c.JSON(http.StatusUnauthorized, gin.H{
+			"success": false,
+			"error":   err.Error(),
+		})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
+		"success": true,
 		"message": "Login berhasil",
 		"token":   token,
 		"user": gin.H{
-			"id":          user.ID,
-			"nik":         user.GetNIK(),
-			"nama":        user.Nama,
-			"role":        user.Role,
+			"id":           user.ID,
+			"nik":          user.GetNIK(),
+			"nama":         user.Nama,
+			"role":         user.Role,
 			"jabatan":     user.Jabatan,
 			"unit":        user.Unit,
-			"tipe_pegawai": user.TipePegawai,
 			"id_telegram": user.IDTelegram,
 		},
 	})

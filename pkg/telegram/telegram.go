@@ -66,31 +66,33 @@ func SendRawMessage(chatID, text string) error {
 func BuildAlertMessage(sensorName string, value float64, unit string, severity string, minVal, maxVal float64, ticketNumber string, eventTime time.Time, isReminder bool, customTitle ...string) string {
 	var bannerTitle string
 	switch severity {
-	case "EMERGENCY":
+	case "Darurat":
 		bannerTitle = "🔥 <b>NOTIFIKASI ALARM DARURAT</b>"
-	case "CRITICAL":
+	case "Kritis":
 		bannerTitle = "🚨 <b>NOTIFIKASI ALARM KRITIS</b>"
-	case "WARNING":
+	case "Peringatan":
 		bannerTitle = "⚠️ <b>NOTIFIKASI PERINGATAN SISTEM</b>"
 	default:
 		bannerTitle = "📢 <b>NOTIFIKASI SISTEM IOT</b>"
 	}
 
 	var defaultTitle string
-	lowerName := strings.ToLower(sensorName)
-	if strings.Contains(lowerName, "suhu") || strings.Contains(lowerName, "temp") {
+	switch sensorName {
+	case "Suhu Ruang Server", "Suhu Rak Server":
 		defaultTitle = "Peringatan Suhu Melebihi Batas Normal"
-	} else if strings.Contains(lowerName, "lembap") || strings.Contains(lowerName, "lembab") || strings.Contains(lowerName, "humid") {
+	case "Kelembapan Ruang Server", "Kelembapan Rak Server":
 		defaultTitle = "Peringatan Kelembapan di Luar Ambang Normal"
-	} else if strings.Contains(lowerName, "gerak") || strings.Contains(lowerName, "motion") {
+	case "Deteksi Gerakan":
 		defaultTitle = "Deteksi Pergerakan di Ruang Server"
-	} else if strings.Contains(lowerName, "asap") || strings.Contains(lowerName, "smoke") {
+	case "Deteksi Asap":
 		defaultTitle = "Deteksi Indikasi Asap Kebakaran"
-	} else if strings.Contains(lowerName, "bocor") || strings.Contains(lowerName, "water") {
+	case "Deteksi Kebocoran Air":
 		defaultTitle = "Deteksi Kebocoran Air di Ruang Server"
-	} else if strings.Contains(lowerName, "getar") || strings.Contains(lowerName, "vib") {
+	case "Deteksi Getaran":
 		defaultTitle = "Deteksi Getaran di Ruang Server"
-	} else {
+	case "Pintu Ruang Server":
+		defaultTitle = "Peringatan Status Pintu Ruang Server"
+	default:
 		defaultTitle = fmt.Sprintf("Peringatan Bahaya %s", sensorName)
 	}
 
@@ -140,7 +142,7 @@ func BuildAlertMessage(sensorName string, value float64, unit string, severity s
 
 // Kirim notifikasi alert sensor
 func SendSensorAlert(sensorName string, value float64, unit string, severity string, minVal, maxVal float64, ticketNumber string, customTitle ...string) {
-	if severity == "NORMAL" || severity == "" {
+	if severity == "Normal" || severity == "" {
 		return
 	}
 

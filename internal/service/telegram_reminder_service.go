@@ -53,7 +53,7 @@ func NewTelegramReminderService(sensorRepo *repository.SensorRepository, sensorS
 
 // Registrasi tiket untuk pengingat berkala
 func (s *TelegramReminderService) RegisterActiveTicket(ticketNumber, sensorName string, value float64, unit string, severity string, minVal, maxVal float64, triggeredAt time.Time) {
-	if severity != "CRITICAL" && severity != "EMERGENCY" || ticketNumber == "" {
+	if (severity != "Kritis" && severity != "Darurat") || ticketNumber == "" {
 		return
 	}
 	s.lastSentMu.Lock()
@@ -144,16 +144,16 @@ func (s *TelegramReminderService) checkAndSendReminders() {
 			triggeredAt = details.TriggeredAt
 		} else {
 			switch t.SensorType {
-			case "TEMPERATURE":
+			case "Suhu":
 				unit = "°C"
-				if severity == "CRITICAL" {
+				if severity == "Kritis" {
 					minVal = 30.0
 					maxVal = 100.0
 				} else {
 					minVal = 27.0
 					maxVal = 29.0
 				}
-			case "HUMIDITY":
+			case "Kelembapan":
 				unit = "%RH"
 				if value <= 29.0 {
 					minVal = 0.0

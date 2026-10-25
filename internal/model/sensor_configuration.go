@@ -12,7 +12,7 @@ type SensorConfiguration struct {
 	SensorID      uuid.UUID `gorm:"type:uuid;not null;index" json:"sensor_id"`
 	MinThreshold  float64   `json:"min_threshold"`
 	MaxThreshold  float64   `json:"max_threshold"`
-	SeverityLevel string    `gorm:"not null" json:"severity_level"` // WARNING, CRITICAL, EMERGENCY
+	SeverityLevel string    `gorm:"not null" json:"severity_level"` // Normal, Peringatan, Kritis, Darurat
 	IsActive      bool      `gorm:"default:true" json:"is_active"`
 	UpdatedBy     uuid.UUID `gorm:"type:uuid" json:"updated_by"`
 	UpdatedAt     time.Time `json:"updated_at"`

@@ -14,14 +14,20 @@ func AuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
 		if authHeader == "" {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Token Authorization tidak ditemukan"})
+			c.JSON(http.StatusUnauthorized, gin.H{
+				"success": false,
+				"error":   "Token Authorization tidak ditemukan",
+			})
 			c.Abort()
 			return
 		}
 
 		parts := strings.Split(authHeader, " ")
 		if len(parts) != 2 || parts[0] != "Bearer" {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Format Authorization header tidak valid (gunakan Bearer)"})
+			c.JSON(http.StatusUnauthorized, gin.H{
+				"success": false,
+				"error":   "Format Authorization header tidak valid (gunakan Bearer)",
+			})
 			c.Abort()
 			return
 		}
@@ -29,7 +35,10 @@ func AuthMiddleware() gin.HandlerFunc {
 		tokenString := parts[1]
 		claims, err := jwt.ParseAndVerify(tokenString)
 		if err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+			c.JSON(http.StatusUnauthorized, gin.H{
+				"success": false,
+				"error":   err.Error(),
+			})
 			c.Abort()
 			return
 		}
@@ -46,7 +55,10 @@ func RoleMiddleware(allowedRoles ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userRole, exists := c.Get("role")
 		if !exists {
-			c.JSON(http.StatusForbidden, gin.H{"error": "Akses ditolak: role tidak terdefinisi"})
+			c.JSON(http.StatusForbidden, gin.H{
+				"success": false,
+				"error":   "Akses ditolak: role tidak terdefinisi",
+			})
 			c.Abort()
 			return
 		}
@@ -62,7 +74,10 @@ func RoleMiddleware(allowedRoles ...string) gin.HandlerFunc {
 		}
 
 		if !isAllowed {
-			c.JSON(http.StatusForbidden, gin.H{"error": "Akses ditolak: hak akses tidak mencukupi (Privilege Escalation Blocked)"})
+			c.JSON(http.StatusForbidden, gin.H{
+				"success": false,
+				"error":   "Akses ditolak: hak akses tidak mencukupi (Privilege Escalation Blocked)",
+			})
 			c.Abort()
 			return
 		}
