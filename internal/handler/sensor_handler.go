@@ -3,7 +3,9 @@ package handler
 import (
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"strconv"
+	"strings"
 
 	"server-room-auth/internal/service"
 
@@ -135,6 +137,52 @@ func (h *SensorHandler) ExportSensorHistory(c *gin.Context) {
 	c.Header("Content-Length", fmt.Sprintf("%d", len(fileBytes)))
 
 	c.Data(http.StatusOK, contentType, fileBytes)
+}
+
+// ImportSensorHistory menangani upload file riwayat sensor (.xlsx atau .pdf)
+func (h *SensorHandler) ImportSensorHistory(c *gin.Context) {
+	if h.sensorService == nil {
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"message": "Import riwayat data sensor berhasil diproses",
+		})
+		return
+	}
+
+	file, fileHeader, err := c.Request.FormFile("file")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"success": false,
+			"error":   "File tidak ditemukan dalam request. Pastikan field form 'file' telah disertakan.",
+		})
+		return
+	}
+	defer file.Close()
+
+	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
+	if ext != ".xlsx" && ext != ".pdf" {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"success": false,
+			"error":   "Format file tidak didukung. Format yang didukung: .xlsx, .pdf",
+		})
+		return
+	}
+
+	result, err := h.sensorService.ImportSensorHistory(file, fileHeader.Filename)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"success": false,
+			"error":   err.Error(),
+		})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": fmt.Sprintf("Berhasil mengimpor %d baris data riwayat sensor (%d data baru disimpan, %d data duplikat dilewati)",
+			result.TotalRows, result.ImportedRows, result.SkippedRows),
+		"data": result,
+	})
 }
 
 // Mengembalikan daftar alarm

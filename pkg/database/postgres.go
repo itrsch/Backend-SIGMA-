@@ -46,84 +46,113 @@ func InitDB() {
 }
 
 func SeedSensors() {
-	var count int64
-	DB.Model(&model.Sensor{}).Count(&count)
-	if count > 0 {
-		return // Jika sudah ada data, jangan di-seed lagi
+	var sensorCount int64
+	DB.Model(&model.Sensor{}).Count(&sensorCount)
+
+	var sensors []model.Sensor
+	if sensorCount == 0 {
+		// 1. Buat 9 Sensor Sesuai Urutan Standar Resmi
+		sensors = []model.Sensor{
+			{ID: uuid.New(), SensorName: "Suhu Ruang Server", SensorType: "Suhu", Unit: "°C"},
+			{ID: uuid.New(), SensorName: "Suhu Rak Server", SensorType: "Suhu", Unit: "°C"},
+			{ID: uuid.New(), SensorName: "Kelembapan Ruang Server", SensorType: "Kelembapan", Unit: "%"},
+			{ID: uuid.New(), SensorName: "Kelembapan Rak Server", SensorType: "Kelembapan", Unit: "%"},
+			{ID: uuid.New(), SensorName: "Pintu Ruang Server", SensorType: "Pintu", Unit: "Boolean"},
+			{ID: uuid.New(), SensorName: "Deteksi Gerakan", SensorType: "Gerakan", Unit: "Boolean"},
+			{ID: uuid.New(), SensorName: "Deteksi Getaran", SensorType: "Getaran", Unit: "Boolean"},
+			{ID: uuid.New(), SensorName: "Deteksi Asap", SensorType: "Asap", Unit: "Boolean"},
+			{ID: uuid.New(), SensorName: "Deteksi Kebocoran Air", SensorType: "Kebocoran Air", Unit: "Boolean"},
+		}
+
+		for i := range sensors {
+			DB.Create(&sensors[i])
+		}
+		fmt.Println("Seeder: 9 Sensor IoT berhasil disuntikkan!")
+	} else {
+		sensorNames := []string{
+			"Suhu Ruang Server",
+			"Suhu Rak Server",
+			"Kelembapan Ruang Server",
+			"Kelembapan Rak Server",
+			"Pintu Ruang Server",
+			"Deteksi Gerakan",
+			"Deteksi Getaran",
+			"Deteksi Asap",
+			"Deteksi Kebocoran Air",
+		}
+		for _, nm := range sensorNames {
+			var s model.Sensor
+			if err := DB.Where("sensor_name = ?", nm).First(&s).Error; err == nil {
+				sensors = append(sensors, s)
+			}
+		}
 	}
 
-	// 1. Buat 9 Sensor Sesuai Urutan Standar Resmi
-	sensors := []model.Sensor{
-		{ID: uuid.New(), SensorName: "Suhu Ruang Server", SensorType: "Suhu", Unit: "°C"},
-		{ID: uuid.New(), SensorName: "Suhu Rak Server", SensorType: "Suhu", Unit: "°C"},
-		{ID: uuid.New(), SensorName: "Kelembapan Ruang Server", SensorType: "Kelembapan", Unit: "%"},
-		{ID: uuid.New(), SensorName: "Kelembapan Rak Server", SensorType: "Kelembapan", Unit: "%"},
-		{ID: uuid.New(), SensorName: "Pintu Ruang Server", SensorType: "Pintu", Unit: "Boolean"},
-		{ID: uuid.New(), SensorName: "Deteksi Gerakan", SensorType: "Gerakan", Unit: "Boolean"},
-		{ID: uuid.New(), SensorName: "Deteksi Getaran", SensorType: "Getaran", Unit: "Boolean"},
-		{ID: uuid.New(), SensorName: "Deteksi Asap", SensorType: "Asap", Unit: "Boolean"},
-		{ID: uuid.New(), SensorName: "Deteksi Kebocoran Air", SensorType: "Kebocoran Air", Unit: "Boolean"},
+	// 2. Konfigurasi Threshold (Ambang Batas) Terstandarisasi Title Case (Normal, Peringatan, Kritis)
+	var cfgCount int64
+	DB.Model(&model.SensorConfiguration{}).Count(&cfgCount)
+	if cfgCount == 0 && len(sensors) == 9 {
+		configs := []model.SensorConfiguration{
+			// 1. Suhu Ruang Server (Normal <= 26 °C, Peringatan: 27 - 29 °C, Kritis: >= 30 °C)
+			{ID: uuid.New(), SensorID: sensors[0].ID, MinThreshold: 0, MaxThreshold: 26, SeverityLevel: "Normal"},
+			{ID: uuid.New(), SensorID: sensors[0].ID, MinThreshold: 27, MaxThreshold: 29, SeverityLevel: "Peringatan"},
+			{ID: uuid.New(), SensorID: sensors[0].ID, MinThreshold: 30, MaxThreshold: 100, SeverityLevel: "Kritis"},
+			// 2. Suhu Rak Server (Normal <= 26 °C, Peringatan: 27 - 29 °C, Kritis: >= 30 °C)
+			{ID: uuid.New(), SensorID: sensors[1].ID, MinThreshold: 0, MaxThreshold: 26, SeverityLevel: "Normal"},
+			{ID: uuid.New(), SensorID: sensors[1].ID, MinThreshold: 27, MaxThreshold: 29, SeverityLevel: "Peringatan"},
+			{ID: uuid.New(), SensorID: sensors[1].ID, MinThreshold: 30, MaxThreshold: 100, SeverityLevel: "Kritis"},
+			// 3. Kelembapan Ruang Server (Normal 40 - 60 %, Peringatan 30 - 39 % & 61 - 70 %, Kritis <= 29 % & >= 71 %)
+			{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 0, MaxThreshold: 29, SeverityLevel: "Kritis"},
+			{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 30, MaxThreshold: 39, SeverityLevel: "Peringatan"},
+			{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 40, MaxThreshold: 60, SeverityLevel: "Normal"},
+			{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 61, MaxThreshold: 70, SeverityLevel: "Peringatan"},
+			{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 71, MaxThreshold: 100, SeverityLevel: "Kritis"},
+			// 4. Kelembapan Rak Server (Normal 40 - 60 %, Peringatan 30 - 39 % & 61 - 70 %, Kritis <= 29 % & >= 71 %)
+			{ID: uuid.New(), SensorID: sensors[3].ID, MinThreshold: 0, MaxThreshold: 29, SeverityLevel: "Kritis"},
+			{ID: uuid.New(), SensorID: sensors[3].ID, MinThreshold: 30, MaxThreshold: 39, SeverityLevel: "Peringatan"},
+			{ID: uuid.New(), SensorID: sensors[3].ID, MinThreshold: 40, MaxThreshold: 60, SeverityLevel: "Normal"},
+			{ID: uuid.New(), SensorID: sensors[3].ID, MinThreshold: 61, MaxThreshold: 70, SeverityLevel: "Peringatan"},
+			{ID: uuid.New(), SensorID: sensors[3].ID, MinThreshold: 71, MaxThreshold: 100, SeverityLevel: "Kritis"},
+			// 5. Pintu Ruang Server (Normal: Tertutup, Peringatan: Terbuka >= 5 Menit)
+			{ID: uuid.New(), SensorID: sensors[4].ID, MinThreshold: 0, MaxThreshold: 4, SeverityLevel: "Normal"},
+			{ID: uuid.New(), SensorID: sensors[4].ID, MinThreshold: 5, MaxThreshold: 100, SeverityLevel: "Peringatan"},
+			// 6. Deteksi Gerakan (Normal: Tidak terdeteksi, Kritis: Terdeteksi)
+			{ID: uuid.New(), SensorID: sensors[5].ID, MinThreshold: 0, MaxThreshold: 0, SeverityLevel: "Normal"},
+			{ID: uuid.New(), SensorID: sensors[5].ID, MinThreshold: 1, MaxThreshold: 1, SeverityLevel: "Kritis"},
+			// 7. Deteksi Getaran (Normal: Tidak terdeteksi, Kritis: Terdeteksi >= 5 detik)
+			{ID: uuid.New(), SensorID: sensors[6].ID, MinThreshold: 0, MaxThreshold: 4, SeverityLevel: "Normal"},
+			{ID: uuid.New(), SensorID: sensors[6].ID, MinThreshold: 5, MaxThreshold: 100, SeverityLevel: "Kritis"},
+			// 8. Deteksi Asap (Normal: Tidak Terdeteksi, Kritis: Terdeteksi)
+			{ID: uuid.New(), SensorID: sensors[7].ID, MinThreshold: 0, MaxThreshold: 0, SeverityLevel: "Normal"},
+			{ID: uuid.New(), SensorID: sensors[7].ID, MinThreshold: 1, MaxThreshold: 1, SeverityLevel: "Kritis"},
+			// 9. Deteksi Kebocoran Air (Normal: Tidak Terdeteksi, Kritis: Terdeteksi)
+			{ID: uuid.New(), SensorID: sensors[8].ID, MinThreshold: 0, MaxThreshold: 0, SeverityLevel: "Normal"},
+			{ID: uuid.New(), SensorID: sensors[8].ID, MinThreshold: 1, MaxThreshold: 1, SeverityLevel: "Kritis"},
+		}
+
+		for i := range configs {
+			DB.Create(&configs[i])
+		}
+		fmt.Println("Seeder: Konfigurasi 9 Sensor berhasil disuntikkan!")
 	}
 
-	for i := range sensors {
-		DB.Create(&sensors[i])
+	var telCount int64
+	DB.Model(&model.SensorTelemetry{}).Count(&telCount)
+	if telCount > 0 {
+		return // Jika telemetri sudah ada, tidak perlu disuntikkan ulang
 	}
-
-	// 2. Konfigurasi Threshold (Ambang Batas) Terstandarisasi Title Case (Normal, Peringatan, Kritis, Darurat)
-	configs := []model.SensorConfiguration{
-		// 1. Suhu Ruang Server (Normal <= 26 °C, Peringatan: 27 - 29 °C, Kritis: >= 30 °C)
-		{ID: uuid.New(), SensorID: sensors[0].ID, MinThreshold: 0, MaxThreshold: 26, SeverityLevel: "Normal"},
-		{ID: uuid.New(), SensorID: sensors[0].ID, MinThreshold: 27, MaxThreshold: 29, SeverityLevel: "Peringatan"},
-		{ID: uuid.New(), SensorID: sensors[0].ID, MinThreshold: 30, MaxThreshold: 100, SeverityLevel: "Kritis"},
-		// 2. Suhu Rak Server (Normal <= 26 °C, Peringatan: 27 - 29 °C, Kritis: >= 30 °C)
-		{ID: uuid.New(), SensorID: sensors[1].ID, MinThreshold: 0, MaxThreshold: 26, SeverityLevel: "Normal"},
-		{ID: uuid.New(), SensorID: sensors[1].ID, MinThreshold: 27, MaxThreshold: 29, SeverityLevel: "Peringatan"},
-		{ID: uuid.New(), SensorID: sensors[1].ID, MinThreshold: 30, MaxThreshold: 100, SeverityLevel: "Kritis"},
-		// 3. Kelembapan Ruang Server (Normal 40 - 60 %, Peringatan 30 - 39 % & 61 - 70 %, Kritis <= 29 % & >= 71 %)
-		{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 0, MaxThreshold: 29, SeverityLevel: "Kritis"},
-		{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 30, MaxThreshold: 39, SeverityLevel: "Peringatan"},
-		{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 40, MaxThreshold: 60, SeverityLevel: "Normal"},
-		{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 61, MaxThreshold: 70, SeverityLevel: "Peringatan"},
-		{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 71, MaxThreshold: 100, SeverityLevel: "Kritis"},
-		// 4. Kelembapan Rak Server (Normal 40 - 60 %, Peringatan 30 - 39 % & 61 - 70 %, Kritis <= 29 % & >= 71 %)
-		{ID: uuid.New(), SensorID: sensors[3].ID, MinThreshold: 0, MaxThreshold: 29, SeverityLevel: "Kritis"},
-		{ID: uuid.New(), SensorID: sensors[3].ID, MinThreshold: 30, MaxThreshold: 39, SeverityLevel: "Peringatan"},
-		{ID: uuid.New(), SensorID: sensors[3].ID, MinThreshold: 40, MaxThreshold: 60, SeverityLevel: "Normal"},
-		{ID: uuid.New(), SensorID: sensors[3].ID, MinThreshold: 61, MaxThreshold: 70, SeverityLevel: "Peringatan"},
-		{ID: uuid.New(), SensorID: sensors[3].ID, MinThreshold: 71, MaxThreshold: 100, SeverityLevel: "Kritis"},
-		// 5. Pintu Ruang Server (Tertutup = Normal, Terbuka >= 3 menit = Peringatan, >= 5 menit = Kritis)
-		{ID: uuid.New(), SensorID: sensors[4].ID, MinThreshold: 0, MaxThreshold: 2, SeverityLevel: "Normal"},
-		{ID: uuid.New(), SensorID: sensors[4].ID, MinThreshold: 3, MaxThreshold: 4, SeverityLevel: "Peringatan"},
-		{ID: uuid.New(), SensorID: sensors[4].ID, MinThreshold: 5, MaxThreshold: 100, SeverityLevel: "Kritis"},
-		// 6. Deteksi Gerakan (Durasi: Normal < 3s, Peringatan: 3 - 4s, Kritis: >= 5s)
-		{ID: uuid.New(), SensorID: sensors[5].ID, MinThreshold: 0, MaxThreshold: 2, SeverityLevel: "Normal"},
-		{ID: uuid.New(), SensorID: sensors[5].ID, MinThreshold: 3, MaxThreshold: 4, SeverityLevel: "Peringatan"},
-		{ID: uuid.New(), SensorID: sensors[5].ID, MinThreshold: 5, MaxThreshold: 100, SeverityLevel: "Kritis"},
-		// 7. Deteksi Getaran (Durasi: Normal < 3s, Peringatan: 3 - 4s, Kritis: >= 5s)
-		{ID: uuid.New(), SensorID: sensors[6].ID, MinThreshold: 0, MaxThreshold: 2, SeverityLevel: "Normal"},
-		{ID: uuid.New(), SensorID: sensors[6].ID, MinThreshold: 3, MaxThreshold: 4, SeverityLevel: "Peringatan"},
-		{ID: uuid.New(), SensorID: sensors[6].ID, MinThreshold: 5, MaxThreshold: 100, SeverityLevel: "Kritis"},
-		// 8. Deteksi Asap (Boolean: 0 = Normal, 1 = Darurat)
-		{ID: uuid.New(), SensorID: sensors[7].ID, MinThreshold: 0, MaxThreshold: 0, SeverityLevel: "Darurat"},
-		// 9. Deteksi Kebocoran Air (0 = Normal, 1 = Darurat)
-		{ID: uuid.New(), SensorID: sensors[8].ID, MinThreshold: 0, MaxThreshold: 0, SeverityLevel: "Darurat"},
-	}
-
-	for i := range configs {
-		DB.Create(&configs[i])
-	}
-	fmt.Println("Seeder: 9 Sensor IoT beserta Konfigurasinya berhasil disuntikkan!")
 
 	// 3. Tambahkan Data Dummy Riwayat Sensor Realistis Sesuai 4 Aturan Emas Penyimpanan
-	// - Aturan 1: Anomali (Peringatan/Kritis/Darurat) -> Disimpan langsung saat terdeteksi.
+	// - Aturan 1: Anomali (Peringatan/Kritis) -> Disimpan langsung saat terdeteksi.
 	// - Aturan 2: Kondisi Tetap Anomali -> Disimpan ulang setiap 1 menit.
 	// - Aturan 3: Kondisi Pulih Normal -> Disimpan langsung 1 baris pemulihan.
 	// - Aturan 4: Kondisi Tetap Normal -> Disimpan berkala setiap 4 jam.
 
 	type DummyPoint struct {
 		OffsetMinutes int
+		OffsetSeconds int
 		Value         float64
-		AlarmLevel    string // "Peringatan", "Kritis", "Darurat", atau "" untuk Normal
+		AlarmLevel    string // "Normal", "Peringatan", "Kritis", atau "" untuk Normal biasa tanpa alarm
 		AlarmMsg      string
 	}
 
@@ -132,246 +161,263 @@ func SeedSensors() {
 	sensorScenarios := [][]DummyPoint{
 		// 0. Suhu Ruang Server (SHU-01)
 		{
-			{0, 21.5, "", ""},       // 08:00 Normal
-			{240, 21.8, "", ""},     // 12:00 Normal (4 jam)
-			{480, 22.1, "", ""},     // 16:00 Normal (4 jam)
-			{720, 21.7, "", ""},     // 20:00 Normal (4 jam)
-			{960, 21.4, "", ""},     // 00:00 Normal (4 jam)
-			{1200, 21.2, "", ""},    // 04:00 Normal (4 jam)
-			{1440, 22.0, "", ""},    // 08:00 Normal (4 jam)
-			{1575, 27.6, "Peringatan", "Suhu Ruang Server mencapai 27.6 °C"}, // 10:15 Anomali -> langsung simpan
-			{1576, 27.9, "Peringatan", "Suhu Ruang Server mencapai 27.9 °C"}, // 10:16 Masih peringatan -> simpan 1 menit
-			{1577, 28.3, "Peringatan", "Suhu Ruang Server mencapai 28.3 °C"}, // 10:17 Masih peringatan -> simpan 1 menit
-			{1578, 30.5, "Kritis", "Suhu Ruang Server mencapai 30.5 °C"},          // 10:18 Naik ke Kritis -> langsung simpan
-			{1579, 30.8, "Kritis", "Suhu Ruang Server mencapai 30.8 °C"},          // 10:19 Masih kritis -> simpan 1 menit
-			{1585, 22.5, "", ""},    // 10:25 Pulih ke Normal -> langsung simpan pemulihan
-			{1825, 21.9, "", ""},    // 14:25 Normal berlanjut -> simpan 4 jam kemudian
-			{2065, 21.6, "", ""},    // 18:25 Normal (4 jam)
-			{2305, 21.4, "", ""},    // 22:25 Normal (4 jam)
-			{2545, 21.2, "", ""},    // 02:25 Normal (4 jam)
-			{2785, 21.5, "", ""},    // 06:25 Normal (4 jam)
-			{3025, 21.7, "", ""},    // 10:25 Normal (4 jam)
-			{3265, 21.4, "", ""},    // 14:25 Normal (4 jam)
-			{3505, 21.5, "", ""},    // 18:25 Normal (4 jam)
-			{3745, 21.3, "", ""},    // 22:25 Normal (4 jam)
-			{3985, 21.4, "", ""},    // 02:25 Normal (4 jam)
-			{4225, 21.5, "", ""},    // 06:25 Normal (4 jam)
+			{0, 0, 21.5, "Normal", "Suhu pada ruang server online"}, // 08:00 Online pertama kali
+			{240, 0, 21.8, "", ""},                                 // 12:00 Normal (4 jam)
+			{480, 0, 22.1, "", ""},                                 // 16:00 Normal (4 jam)
+			{720, 0, 21.7, "", ""},                                 // 20:00 Normal (4 jam)
+			{960, 0, 21.4, "", ""},                                 // 00:00 Normal (4 jam)
+			{1200, 0, 21.2, "", ""},                                // 04:00 Normal (4 jam)
+			{1440, 0, 22.0, "", ""},                                // 08:00 Normal (4 jam)
+			{1575, 0, 27.6, "Peringatan", "Suhu pada ruang server mencapai 27.6 °C"}, // 10:15 Anomali -> langsung simpan
+			{1576, 0, 27.9, "Peringatan", "Suhu pada ruang server mencapai 27.9 °C"}, // 10:16 Masih peringatan -> simpan 1 menit
+			{1577, 0, 28.3, "Peringatan", "Suhu pada ruang server mencapai 28.3 °C"}, // 10:17 Masih peringatan -> simpan 1 menit
+			{1578, 0, 30.5, "Kritis", "Suhu pada ruang server mencapai 30.5 °C"},     // 10:18 Naik ke Kritis -> langsung simpan
+			{1579, 0, 30.8, "Kritis", "Suhu pada ruang server mencapai 30.8 °C"},     // 10:19 Masih kritis -> simpan 1 menit
+			{1580, 0, 30.6, "Kritis", "Suhu pada ruang server mencapai 30.6 °C"},     // 10:20 Masih kritis -> simpan 1 menit
+			{1580, 15, 22.5, "Normal", "Suhu pada ruang server normal"},    // 10:20:15 Pulih ke Normal -> langsung simpan pemulihan
+			{1820, 15, 21.9, "", ""},                               // 14:20:15 Normal berlanjut -> simpan 4 jam kemudian
+			{2060, 15, 21.6, "", ""},                               // 18:20:15 Normal (4 jam)
+			{2300, 15, 21.4, "", ""},                               // 22:20:15 Normal (4 jam)
+			{2540, 15, 21.2, "", ""},                               // 02:20:15 Normal (4 jam)
+			{2780, 15, 21.5, "", ""},                               // 06:20:15 Normal (4 jam)
+			{3020, 15, 21.7, "", ""},                               // 10:20:15 Normal (4 jam)
+			{3260, 15, 21.4, "", ""},                               // 14:20:15 Normal (4 jam)
+			{3500, 15, 21.5, "", ""},                               // 18:20:15 Normal (4 jam)
+			{3740, 15, 21.3, "", ""},                               // 22:20:15 Normal (4 jam)
+			{3980, 15, 21.4, "", ""},                               // 02:20:15 Normal (4 jam)
+			{4100, 0, 0.0, "Offline", "Suhu pada ruang server offline"}, // Sempat offline
+			{4130, 0, 21.5, "Normal", "Suhu pada ruang server online"}, // Online kembali
+			{4220, 15, 21.5, "", ""},                               // 06:20:15 Normal (4 jam)
 		},
 		// 1. Suhu Rak Server (SHU-02)
 		{
-			{30, 23.2, "", ""},      // 08:30 Normal
-			{270, 23.5, "", ""},     // 12:30 Normal (4 jam)
-			{510, 23.6, "", ""},     // 16:30 Normal (4 jam)
-			{750, 23.4, "", ""},     // 20:30 Normal (4 jam)
-			{990, 23.1, "", ""},     // 00:30 Normal (4 jam)
-			{1230, 23.3, "", ""},    // 04:30 Normal (4 jam)
-			{1470, 23.5, "", ""},    // 08:30 Normal (4 jam)
-			{1890, 27.8, "Peringatan", "Suhu Rak Server mencapai 27.8 °C"}, // 15:30 Anomali -> langsung simpan
-			{1891, 28.1, "Peringatan", "Suhu Rak Server mencapai 28.1 °C"}, // 15:31 Masih peringatan -> 1 menit
-			{1892, 28.4, "Peringatan", "Suhu Rak Server mencapai 28.4 °C"}, // 15:32 Masih peringatan -> 1 menit
-			{1898, 23.4, "", ""},    // 15:38 Pulih ke Normal -> langsung simpan
-			{2138, 23.3, "", ""},    // 19:38 Normal (4 jam)
-			{2378, 23.5, "", ""},    // 23:38 Normal (4 jam)
-			{2618, 23.2, "", ""},    // 03:38 Normal (4 jam)
-			{2858, 23.4, "", ""},    // 07:38 Normal (4 jam)
-			{3098, 23.6, "", ""},    // 11:38 Normal (4 jam)
-			{3338, 23.3, "", ""},    // 15:38 Normal (4 jam)
-			{3578, 23.2, "", ""},    // 19:38 Normal (4 jam)
-			{3818, 23.5, "", ""},    // 23:38 Normal (4 jam)
-			{4058, 23.3, "", ""},    // 03:38 Normal (4 jam)
-			{4298, 23.4, "", ""},    // 07:38 Normal (4 jam)
-			{4538, 23.5, "", ""},    // 11:38 Normal (4 jam)
-			{4778, 23.3, "", ""},    // 15:38 Normal (4 jam)
-			{5018, 23.4, "", ""},    // 19:38 Normal (4 jam)
+			{30, 0, 23.2, "Normal", "Suhu pada rak server online"}, // 08:30 Online pertama kali
+			{270, 0, 23.5, "", ""},                                 // 12:30 Normal (4 jam)
+			{510, 0, 23.6, "", ""},                                 // 16:30 Normal (4 jam)
+			{750, 0, 23.4, "", ""},                                 // 20:30 Normal (4 jam)
+			{990, 0, 23.1, "", ""},                                 // 00:30 Normal (4 jam)
+			{1230, 0, 23.3, "", ""},                                // 04:30 Normal (4 jam)
+			{1470, 0, 23.5, "", ""},                                // 08:30 Normal (4 jam)
+			{1710, 0, 23.3, "", ""},                                // 12:30 Normal (4 jam)
+			{1890, 0, 27.8, "Peringatan", "Suhu pada rak server mencapai 27.8 °C"}, // 15:30 Anomali -> langsung simpan
+			{1891, 0, 28.1, "Peringatan", "Suhu pada rak server mencapai 28.1 °C"}, // 15:31 Masih peringatan -> 1 menit
+			{1892, 0, 28.4, "Peringatan", "Suhu pada rak server mencapai 28.4 °C"}, // 15:32 Masih peringatan -> 1 menit
+			{1892, 15, 23.4, "Normal", "Suhu pada rak server normal"},    // 15:32:15 Pulih ke Normal -> langsung simpan
+			{2132, 15, 23.3, "", ""},                               // 19:32:15 Normal (4 jam)
+			{2372, 15, 23.5, "", ""},                               // 23:32:15 Normal (4 jam)
+			{2612, 15, 23.2, "", ""},                               // 03:32:15 Normal (4 jam)
+			{2852, 15, 23.4, "", ""},                               // 07:32:15 Normal (4 jam)
+			{3092, 15, 23.6, "", ""},                               // 11:32:15 Normal (4 jam)
+			{3332, 15, 23.3, "", ""},                               // 15:32:15 Normal (4 jam)
+			{3572, 15, 23.2, "", ""},                               // 19:32:15 Normal (4 jam)
+			{3812, 15, 23.5, "", ""},                               // 23:32:15 Normal (4 jam)
+			{4050, 0, 0.0, "Offline", "Suhu pada rak server offline"},              // Sempat offline
+			{4080, 0, 23.4, "Normal", "Suhu pada rak server online"},       // Online kembali
+			{4320, 0, 23.3, "", ""},                                // Normal
+			{4560, 0, 23.5, "", ""},                                // Normal
+			{4800, 0, 23.4, "", ""},                                // Normal
+			{5018, 0, 0.0, "Offline", "Suhu pada rak server offline"},              // Status terkini: Offline
 		},
 		// 2. Kelembapan Ruang Server (HUM-01)
 		{
-			{0, 52.0, "", ""},       // 08:00 Normal
-			{240, 51.5, "", ""},     // 12:00 Normal (4 jam)
-			{480, 53.0, "", ""},     // 16:00 Normal (4 jam)
-			{720, 52.4, "", ""},     // 20:00 Normal (4 jam)
-			{960, 51.8, "", ""},     // 00:00 Normal (4 jam)
-			{1200, 52.2, "", ""},    // 04:00 Normal (4 jam)
-			{1440, 52.5, "", ""},    // 08:00 Normal (4 jam)
-			{1630, 63.5, "Peringatan", "Kelembapan Ruang Server mencapai 63.5 %"}, // 11:10 Anomali -> langsung simpan
-			{1631, 64.2, "Peringatan", "Kelembapan Ruang Server mencapai 64.2 %"}, // 11:11 Masih peringatan -> 1 menit
-			{1632, 72.5, "Kritis", "Kelembapan Ruang Server mencapai 72.5 %"},          // 11:12 Naik ke Kritis -> langsung simpan
-			{1633, 73.0, "Kritis", "Kelembapan Ruang Server mencapai 73.0 %"},          // 11:13 Masih kritis -> 1 menit
-			{1640, 53.2, "", ""},    // 11:20 Pulih ke Normal -> langsung simpan
-			{1880, 52.1, "", ""},    // 15:20 Normal (4 jam)
-			{2120, 51.9, "", ""},    // 19:20 Normal (4 jam)
-			{2360, 52.3, "", ""},    // 23:20 Normal (4 jam)
-			{2600, 52.0, "", ""},    // 03:20 Normal (4 jam)
-			{2840, 51.7, "", ""},    // 07:20 Normal (4 jam)
-			{3080, 52.5, "", ""},    // 11:20 Normal (4 jam)
-			{3320, 52.1, "", ""},    // 15:20 Normal (4 jam)
-			{3560, 51.8, "", ""},    // 19:20 Normal (4 jam)
-			{3800, 52.4, "", ""},    // 23:20 Normal (4 jam)
-			{4040, 52.0, "", ""},    // 03:20 Normal (4 jam)
-			{4280, 51.6, "", ""},    // 07:20 Normal (4 jam)
-			{4520, 52.2, "", ""},    // 11:20 Normal (4 jam)
+			{0, 0, 52.0, "Normal", "Kelembapan pada ruang server online"}, // 08:00 Online pertama kali
+			{240, 0, 51.5, "", ""},                                       // 12:00 Normal (4 jam)
+			{480, 0, 53.0, "", ""},                                       // 16:00 Normal (4 jam)
+			{720, 0, 52.4, "", ""},                                       // 20:00 Normal (4 jam)
+			{960, 0, 51.8, "", ""},                                       // 00:00 Normal (4 jam)
+			{1200, 0, 52.2, "", ""},                                      // 04:00 Normal (4 jam)
+			{1440, 0, 52.5, "", ""},                                      // 08:00 Normal (4 jam)
+			{1630, 0, 63.5, "Peringatan", "Kelembapan pada ruang server mencapai 63.5 %"}, // 11:10 Anomali -> langsung simpan
+			{1631, 0, 64.2, "Peringatan", "Kelembapan pada ruang server mencapai 64.2 %"}, // 11:11 Masih peringatan -> 1 menit
+			{1632, 0, 72.5, "Kritis", "Kelembapan pada ruang server mencapai 72.5 %"},     // 11:12 Naik ke Kritis -> langsung simpan
+			{1633, 0, 73.0, "Kritis", "Kelembapan pada ruang server mencapai 73.0 %"},     // 11:13 Masih kritis -> 1 menit
+			{1634, 0, 72.8, "Kritis", "Kelembapan pada ruang server mencapai 72.8 %"},     // 11:14 Masih kritis -> 1 menit
+			{1634, 15, 53.2, "Normal", "Kelembapan pada ruang server normal"},   // 11:14:15 Pulih ke Normal -> langsung simpan
+			{1874, 15, 52.1, "", ""},                                     // 15:14:15 Normal (4 jam)
+			{2114, 15, 51.9, "", ""},                                     // 19:14:15 Normal (4 jam)
+			{2354, 15, 52.3, "", ""},                                     // 23:14:15 Normal (4 jam)
+			{2594, 15, 52.0, "", ""},                                     // 03:14:15 Normal (4 jam)
+			{2834, 15, 51.7, "", ""},                                     // 07:14:15 Normal (4 jam)
+			{3074, 15, 52.5, "", ""},                                     // 11:14:15 Normal (4 jam)
+			{3314, 15, 52.1, "", ""},                                     // 15:14:15 Normal (4 jam)
+			{3554, 15, 51.8, "", ""},                                     // 19:14:15 Normal (4 jam)
+			{3794, 15, 52.4, "", ""},                                     // 23:14:15 Normal (4 jam)
+			{4034, 15, 52.0, "", ""},                                     // 03:14:15 Normal (4 jam)
+			{4150, 0, 0.0, "Offline", "Kelembapan pada ruang server offline"}, // Sempat offline
+			{4180, 0, 52.0, "Normal", "Kelembapan pada ruang server online"}, // Online kembali
+			{4274, 15, 51.6, "", ""},                                     // 07:14:15 Normal (4 jam)
+			{4514, 15, 52.2, "", ""},                                     // 11:14:15 Normal (4 jam)
 		},
 		// 3. Kelembapan Rak Server (HUM-02)
 		{
-			{15, 49.5, "", ""},      // 08:15 Normal
-			{255, 50.0, "", ""},     // 12:15 Normal (4 jam)
-			{495, 48.8, "", ""},     // 16:15 Normal (4 jam)
-			{735, 50.2, "", ""},     // 20:15 Normal (4 jam)
-			{975, 49.7, "", ""},     // 00:15 Normal (4 jam)
-			{1215, 49.2, "", ""},    // 04:15 Normal (4 jam)
-			{1455, 50.5, "", ""},    // 08:15 Normal (4 jam)
-			{1925, 36.5, "Peringatan", "Kelembapan Rak Server turun ke 36.5 %"}, // 16:05 Anomali -> langsung simpan
-			{1926, 35.8, "Peringatan", "Kelembapan Rak Server turun ke 35.8 %"}, // 16:06 Masih peringatan -> 1 menit
-			{1935, 49.0, "", ""},    // 16:15 Pulih ke Normal -> langsung simpan
-			{2175, 49.8, "", ""},    // 20:15 Normal (4 jam)
-			{2415, 49.3, "", ""},    // 00:15 Normal (4 jam)
-			{2655, 50.1, "", ""},    // 04:15 Normal (4 jam)
-			{2895, 49.6, "", ""},    // 08:15 Normal (4 jam)
-			{3135, 49.0, "", ""},    // 12:15 Normal (4 jam)
-			{3375, 50.2, "", ""},    // 16:15 Normal (4 jam)
-			{3615, 49.7, "", ""},    // 20:15 Normal (4 jam)
-			{3855, 49.1, "", ""},    // 00:15 Normal (4 jam)
-			{4095, 50.0, "", ""},    // 04:15 Normal (4 jam)
-			{4335, 49.5, "", ""},    // 08:15 Normal (4 jam)
-			{4575, 49.2, "", ""},    // 12:15 Normal (4 jam)
-			{4815, 49.8, "", ""},    // 16:15 Normal (4 jam)
-			{5055, 50.1, "", ""},    // 20:15 Normal (4 jam)
-			{5295, 49.4, "", ""},    // 00:15 Normal (4 jam)
+			{15, 0, 49.5, "Normal", "Kelembapan pada rak server online"}, // 08:15 Online pertama kali
+			{255, 0, 50.0, "", ""},                                       // 12:15 Normal (4 jam)
+			{495, 0, 48.8, "", ""},                                       // 16:15 Normal (4 jam)
+			{735, 0, 50.2, "", ""},                                       // 20:15 Normal (4 jam)
+			{975, 0, 49.7, "", ""},                                       // 00:15 Normal (4 jam)
+			{1215, 0, 49.2, "", ""},                                      // 04:15 Normal (4 jam)
+			{1455, 0, 50.5, "", ""},                                      // 08:15 Normal (4 jam)
+			{1695, 0, 49.8, "", ""},                                      // 12:15 Normal (4 jam)
+			{1925, 0, 36.5, "Peringatan", "Kelembapan pada rak server mencapai 36.5 %"}, // 16:05 Anomali -> langsung simpan
+			{1926, 0, 35.8, "Peringatan", "Kelembapan pada rak server mencapai 35.8 %"}, // 16:06 Masih peringatan -> 1 menit
+			{1927, 0, 35.2, "Peringatan", "Kelembapan pada rak server mencapai 35.2 %"}, // 16:07 Masih peringatan -> 1 menit
+			{1927, 20, 49.0, "Normal", "Kelembapan pada rak server normal"},    // 16:07:20 Pulih ke Normal -> langsung simpan
+			{2167, 20, 49.8, "", ""},                                     // 20:07:20 Normal (4 jam)
+			{2407, 20, 49.3, "", ""},                                     // 00:07:20 Normal (4 jam)
+			{2647, 20, 50.1, "", ""},                                     // 04:07:20 Normal (4 jam)
+			{2887, 20, 49.6, "", ""},                                     // 08:07:20 Normal (4 jam)
+			{3127, 20, 49.0, "", ""},                                     // 12:07:20 Normal (4 jam)
+			{3367, 20, 50.2, "", ""},                                     // 16:07:20 Normal (4 jam)
+			{3607, 20, 49.7, "", ""},                                     // 20:07:20 Normal (4 jam)
+			{3847, 20, 49.1, "", ""},                                     // 00:07:20 Normal (4 jam)
+			{4050, 0, 0.0, "Offline", "Kelembapan pada rak server offline"},             // Sempat offline
+			{4080, 0, 49.5, "Normal", "Kelembapan pada rak server online"},      // Online kembali
+			{4320, 0, 49.2, "", ""},                                      // Normal
+			{4560, 0, 49.8, "", ""},                                      // Normal
+			{4800, 0, 50.1, "", ""},                                      // Normal
+			{5018, 0, 0.0, "Offline", "Kelembapan pada rak server offline"},             // Status saat ini: Offline
 		},
 		// 4. Pintu Ruang Server (DOOR-01)
 		{
-			{0, 0.0, "", ""},
-			{240, 0.0, "", ""},
-			{480, 0.0, "", ""},
-			{720, 0.0, "", ""},
-			{960, 0.0, "", ""},
-			{1200, 0.0, "", ""},
-			{1440, 0.0, "", ""},
-			{1530, 3.0, "Peringatan", "Pintu Ruang Server terbuka lebih dari 3 menit"}, // 09:30 Peringatan -> langsung simpan
-			{1531, 4.0, "Peringatan", "Pintu Ruang Server terbuka lebih dari 4 menit"}, // 09:31 Masih peringatan -> 1 menit
-			{1532, 5.0, "Kritis", "Pintu Ruang Server terbuka melebihi batas kritis 5 menit"}, // 09:32 Naik ke Kritis -> langsung simpan
-			{1533, 6.0, "Kritis", "Pintu Ruang Server terbuka melebihi batas kritis 5 menit"}, // 09:33 Masih kritis -> 1 menit
-			{1538, 0.0, "", ""}, // 09:38 Pintu ditutup kembali -> langsung simpan pemulihan
-			{1778, 0.0, "", ""}, // 13:38 Normal (4 jam)
-			{2018, 0.0, "", ""},
-			{2258, 0.0, "", ""},
-			{2498, 0.0, "", ""},
-			{2738, 0.0, "", ""},
-			{2978, 0.0, "", ""},
-			{3218, 0.0, "", ""},
-			{3458, 0.0, "", ""},
-			{3698, 0.0, "", ""},
-			{3938, 0.0, "", ""},
-			{4178, 0.0, "", ""},
-			{4418, 0.0, "", ""},
+			{0, 0, 0.0, "Normal", "Pintu pada ruang server online"}, // 08:00 Online
+			{240, 0, 0.0, "", ""},                                  // 12:00 Normal (4 jam)
+			{480, 0, 0.0, "", ""},                                  // 16:00 Normal (4 jam)
+			{720, 0, 0.0, "", ""},                                  // 20:00 Normal (4 jam)
+			{960, 0, 0.0, "", ""},                                  // 00:00 Normal (4 jam)
+			{1200, 0, 0.0, "", ""},                                 // 04:00 Normal (4 jam)
+			{1440, 0, 0.0, "", ""},                                 // 08:00 Normal (4 jam)
+			{1530, 0, 1.0, "Peringatan", "Pintu pada ruang server kebuka"}, // 09:30 Peringatan -> langsung simpan
+			{1531, 0, 1.0, "Peringatan", "Pintu pada ruang server kebuka"}, // 09:31 Masih peringatan -> 1 menit
+			{1532, 0, 1.0, "Peringatan", "Pintu pada ruang server kebuka"}, // 09:32 Masih peringatan -> 1 menit
+			{1532, 20, 0.0, "Normal", "Pintu pada ruang server tertutup"}, // 09:32:20 Pintu ditutup -> pemulihan
+			{1772, 20, 0.0, "", ""},                                // 13:32:20 Normal (4 jam)
+			{2012, 20, 0.0, "", ""},
+			{2252, 20, 0.0, "", ""},
+			{2492, 20, 0.0, "", ""},
+			{2732, 20, 0.0, "", ""},
+			{2972, 20, 0.0, "", ""},
+			{3212, 20, 0.0, "", ""},
+			{3452, 20, 0.0, "", ""},
+			{3692, 20, 0.0, "", ""},
+			{3932, 20, 0.0, "", ""},
+			{4172, 20, 0.0, "", ""},
+			{4412, 20, 0.0, "", ""},
 		},
-		// 5. Deteksi Gerakan (MOV-01)
+		// 5. Deteksi Gerakan (MOV-01) - Pencatatan per detik saat aktif (Level: Kritis, tanpa teks durasi)
 		{
-			{0, 0.0, "", ""},
-			{240, 0.0, "", ""},
-			{480, 0.0, "", ""},
-			{720, 0.0, "", ""},
-			{960, 0.0, "", ""},
-			{1200, 0.0, "", ""},
-			{1440, 0.0, "", ""},
-			{2290, 3.0, "Peringatan", "Deteksi Gerakan: Terdeteksi pergerakan di luar jadwal kerja"}, // 22:10 Peringatan -> langsung simpan
-			{2291, 3.0, "Peringatan", "Deteksi Gerakan: Terdeteksi pergerakan di luar jadwal kerja"}, // 22:11 Masih peringatan -> 1 menit
-			{2292, 5.0, "Kritis", "Deteksi Gerakan: Pergerakan mencurigakan terus terdeteksi > 5 detik!"}, // 22:12 Naik ke Kritis -> langsung simpan
-			{2293, 5.0, "Kritis", "Deteksi Gerakan: Pergerakan mencurigakan terus terdeteksi > 5 detik!"}, // 22:13 Masih kritis -> 1 menit
-			{2300, 0.0, "", ""}, // 22:20 Ruangan tenang kembali -> langsung simpan pemulihan
-			{2540, 0.0, "", ""}, // 02:20 Normal (4 jam)
-			{2780, 0.0, "", ""},
-			{3020, 0.0, "", ""},
-			{3260, 0.0, "", ""},
-			{3500, 0.0, "", ""},
-			{3740, 0.0, "", ""},
-			{3980, 0.0, "", ""},
-			{4220, 0.0, "", ""},
-			{4460, 0.0, "", ""},
-			{4700, 0.0, "", ""},
-			{4940, 0.0, "", ""},
-			{5180, 0.0, "", ""},
+			{0, 0, 0.0, "Normal", "Deteksi gerakan pada ruang server online"}, // 08:00 Online
+			{240, 0, 0.0, "", ""},
+			{480, 0, 0.0, "", ""},
+			{720, 0, 0.0, "", ""},
+			{960, 0, 0.0, "", ""},
+			{1200, 0, 0.0, "", ""},
+			{1440, 0, 0.0, "", ""},
+			{1680, 0, 0.0, "", ""},
+			{1920, 0, 0.0, "", ""},
+			{2160, 0, 0.0, "", ""},
+			{2290, 3, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"}, // 22:10:03 Kritis
+			{2290, 4, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"}, // 22:10:04 Kritis
+			{2290, 5, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"}, // 22:10:05 Kritis
+			{2290, 6, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"}, // 22:10:06 Kritis
+			{2290, 7, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"}, // 22:10:07 Kritis
+			{2290, 15, 0.0, "Normal", "Tidak terdeteksi gerakan pada ruang server"}, // 22:10:15 Pemulihan langsung
+			{2530, 15, 0.0, "", ""}, // 02:10:15 Normal (4 jam)
+			{2770, 15, 0.0, "", ""},
+			{3010, 15, 0.0, "", ""},
+			{3250, 15, 0.0, "", ""},
+			{3490, 15, 0.0, "", ""},
+			{3730, 15, 0.0, "", ""},
+			{3970, 15, 0.0, "", ""},
+			{4210, 15, 0.0, "", ""},
+			{4450, 15, 0.0, "", ""},
+			{4690, 15, 0.0, "", ""},
+			{4930, 15, 0.0, "", ""},
+			{5170, 15, 0.0, "", ""},
 		},
-		// 6. Deteksi Getaran (VBR-01)
+		// 6. Deteksi Getaran (VBR-01) - Pencatatan saat getaran aktif (Level: Kritis, tanpa teks durasi)
 		{
-			{0, 0.0, "", ""},
-			{240, 0.0, "", ""},
-			{480, 0.0, "", ""},
-			{720, 0.0, "", ""},
-			{960, 0.0, "", ""},
-			{1200, 0.0, "", ""},
-			{1440, 0.0, "", ""},
-			{1815, 3.0, "Peringatan", "Deteksi Getaran: Terdeteksi getaran abnormal berdurasi 3 detik"}, // 14:15 Peringatan -> langsung simpan
-			{1816, 3.0, "Peringatan", "Deteksi Getaran: Terdeteksi getaran abnormal berdurasi 3 detik"}, // 14:16 Masih peringatan -> 1 menit
-			{1822, 0.0, "", ""}, // 14:22 Getaran reda -> langsung simpan pemulihan
-			{2062, 0.0, "", ""}, // 18:22 Normal (4 jam)
-			{2302, 0.0, "", ""},
-			{2542, 0.0, "", ""},
-			{2782, 0.0, "", ""},
-			{3022, 0.0, "", ""},
-			{3262, 0.0, "", ""},
-			{3502, 0.0, "", ""},
-			{3742, 0.0, "", ""},
-			{3982, 0.0, "", ""},
-			{4222, 0.0, "", ""},
-			{4462, 0.0, "", ""},
-			{4702, 0.0, "", ""},
-			{4942, 0.0, "", ""},
-			{5182, 0.0, "", ""},
+			{0, 0, 0.0, "Normal", "Deteksi getaran pada ruang server online"}, // 08:00 Online
+			{240, 0, 0.0, "", ""},
+			{480, 0, 0.0, "", ""},
+			{720, 0, 0.0, "", ""},
+			{960, 0, 0.0, "", ""},
+			{1200, 0, 0.0, "", ""},
+			{1440, 0, 0.0, "", ""},
+			{1680, 0, 0.0, "", ""},
+			{1815, 5, 1.0, "Kritis", "Terdeteksi getaran pada ruang server"}, // 14:15:05 Kritis
+			{1815, 6, 1.0, "Kritis", "Terdeteksi getaran pada ruang server"}, // 14:15:06 Kritis
+			{1815, 7, 1.0, "Kritis", "Terdeteksi getaran pada ruang server"}, // 14:15:07 Kritis
+			{1815, 15, 0.0, "Normal", "Tidak terdeteksi getaran pada ruang server"}, // 14:15:15 Pemulihan langsung
+			{2055, 15, 0.0, "", ""}, // 18:15:15 Normal (4 jam)
+			{2295, 15, 0.0, "", ""},
+			{2535, 15, 0.0, "", ""},
+			{2775, 15, 0.0, "", ""},
+			{3015, 15, 0.0, "", ""},
+			{3255, 15, 0.0, "", ""},
+			{3495, 15, 0.0, "", ""},
+			{3735, 15, 0.0, "", ""},
+			{3975, 15, 0.0, "", ""},
+			{4215, 15, 0.0, "", ""},
+			{4455, 15, 0.0, "", ""},
+			{4695, 15, 0.0, "", ""},
+			{4935, 15, 0.0, "", ""},
+			{5175, 15, 0.0, "", ""},
 		},
 		// 7. Deteksi Asap (SMK-01)
 		{
-			{0, 0.0, "", ""},
-			{240, 0.0, "", ""},
-			{480, 0.0, "", ""},
-			{720, 0.0, "", ""},
-			{960, 0.0, "", ""},
-			{1200, 0.0, "", ""},
-			{1440, 0.0, "", ""},
-			{1780, 1.0, "Darurat", "Deteksi Asap: Indikasi asap terdeteksi di ruang server!"}, // 13:40 Darurat -> langsung simpan
-			{1781, 1.0, "Darurat", "Deteksi Asap: Indikasi asap terdeteksi di ruang server!"}, // 13:41 Masih darurat -> 1 menit
-			{1782, 1.0, "Darurat", "Deteksi Asap: Indikasi asap terdeteksi di ruang server!"}, // 13:42 Masih darurat -> 1 menit
-			{1788, 0.0, "", ""}, // 13:48 Asap reda -> langsung simpan pemulihan
-			{2028, 0.0, "", ""}, // 17:48 Normal (4 jam)
-			{2268, 0.0, "", ""},
-			{2508, 0.0, "", ""},
-			{2748, 0.0, "", ""},
-			{2988, 0.0, "", ""},
-			{3228, 0.0, "", ""},
-			{3468, 0.0, "", ""},
-			{3708, 0.0, "", ""},
-			{3948, 0.0, "", ""},
-			{4188, 0.0, "", ""},
-			{4428, 0.0, "", ""},
-			{4668, 0.0, "", ""},
-			{4908, 0.0, "", ""},
+			{0, 0, 0.0, "Normal", "Deteksi asap pada ruang server online"}, // 08:00 Online
+			{240, 0, 0.0, "", ""},
+			{480, 0, 0.0, "", ""},
+			{720, 0, 0.0, "", ""},
+			{960, 0, 0.0, "", ""},
+			{1200, 0, 0.0, "", ""},
+			{1440, 0, 0.0, "", ""},
+			{1680, 0, 0.0, "", ""},
+			{1780, 0, 1.0, "Kritis", "Terdeteksi asap pada ruang server"}, // 13:40 Kritis -> langsung simpan
+			{1781, 0, 1.0, "Kritis", "Terdeteksi asap pada ruang server"}, // 13:41 Masih kritis -> 1 menit
+			{1782, 0, 1.0, "Kritis", "Terdeteksi asap pada ruang server"}, // 13:42 Masih kritis -> 1 menit
+			{1782, 25, 0.0, "Normal", "Tidak terdeteksi asap pada ruang server"}, // 13:42:25 Asap reda -> langsung simpan pemulihan
+			{2022, 25, 0.0, "", ""}, // 17:42:25 Normal (4 jam)
+			{2262, 25, 0.0, "", ""},
+			{2502, 25, 0.0, "", ""},
+			{2742, 25, 0.0, "", ""},
+			{2982, 25, 0.0, "", ""},
+			{3222, 25, 0.0, "", ""},
+			{3462, 25, 0.0, "", ""},
+			{3702, 25, 0.0, "", ""},
+			{3942, 25, 0.0, "", ""},
+			{4182, 25, 0.0, "", ""},
+			{4422, 25, 0.0, "", ""},
+			{4662, 25, 0.0, "", ""},
+			{4902, 25, 0.0, "", ""},
 		},
 		// 8. Deteksi Kebocoran Air (LEAK-01)
 		{
-			{0, 0.0, "", ""},
-			{240, 0.0, "", ""},
-			{480, 0.0, "", ""},
-			{720, 0.0, "", ""},
-			{960, 0.0, "", ""},
-			{1200, 0.0, "", ""},
-			{1425, 1.0, "Darurat", "Deteksi Kebocoran Air: Terdeteksi genangan air di lantai!"}, // 07:45 Darurat -> langsung simpan
-			{1426, 1.0, "Darurat", "Deteksi Kebocoran Air: Terdeteksi genangan air di lantai!"}, // 07:46 Masih darurat -> 1 menit
-			{1435, 0.0, "", ""}, // 07:55 Area dikeringkan -> langsung simpan pemulihan
-			{1675, 0.0, "", ""}, // 11:55 Normal (4 jam)
-			{1915, 0.0, "", ""},
-			{2155, 0.0, "", ""},
-			{2395, 0.0, "", ""},
-			{2635, 0.0, "", ""},
-			{2875, 0.0, "", ""},
-			{3115, 0.0, "", ""},
-			{3355, 0.0, "", ""},
-			{3595, 0.0, "", ""},
-			{3835, 0.0, "", ""},
-			{4075, 0.0, "", ""},
-			{4315, 0.0, "", ""},
-			{4555, 0.0, "", ""},
-			{4795, 0.0, "", ""},
-			{5035, 0.0, "", ""},
+			{0, 0, 0.0, "Normal", "Deteksi kebocoran air pada ruang server online"}, // 08:00 Online
+			{240, 0, 0.0, "", ""},
+			{480, 0, 0.0, "", ""},
+			{720, 0, 0.0, "", ""},
+			{960, 0, 0.0, "", ""},
+			{1200, 0, 0.0, "", ""},
+			{1425, 0, 1.0, "Kritis", "Terdeteksi kebocoran air pada ruang server"}, // 07:45 Kritis -> langsung simpan
+			{1426, 0, 1.0, "Kritis", "Terdeteksi kebocoran air pada ruang server"}, // 07:46 Masih kritis -> 1 menit
+			{1427, 0, 1.0, "Kritis", "Terdeteksi kebocoran air pada ruang server"}, // 07:47 Masih kritis -> 1 menit
+			{1427, 20, 0.0, "Normal", "Tidak terdeteksi kebocoran air pada ruang server"}, // 07:47:20 Area dikeringkan -> langsung simpan pemulihan
+			{1667, 20, 0.0, "", ""}, // 11:47:20 Normal (4 jam)
+			{1907, 20, 0.0, "", ""},
+			{2147, 20, 0.0, "", ""},
+			{2387, 20, 0.0, "", ""},
+			{2627, 20, 0.0, "", ""},
+			{2867, 20, 0.0, "", ""},
+			{3107, 20, 0.0, "", ""},
+			{3347, 20, 0.0, "", ""},
+			{3587, 20, 0.0, "", ""},
+			{3827, 20, 0.0, "", ""},
+			{4067, 20, 0.0, "", ""},
+			{4307, 20, 0.0, "", ""},
+			{4547, 20, 0.0, "", ""},
+			{4787, 20, 0.0, "", ""},
+			{5027, 20, 0.0, "", ""},
 		},
 	}
 
@@ -385,7 +431,7 @@ func SeedSensors() {
 		sID := sensors[sIdx].ID
 
 		for _, pt := range pts {
-			t := baseTime.Add(time.Duration(pt.OffsetMinutes) * time.Minute)
+			t := baseTime.Add(time.Duration(pt.OffsetMinutes)*time.Minute + time.Duration(pt.OffsetSeconds)*time.Second)
 			telID := uuid.New()
 
 			tel := model.SensorTelemetry{
@@ -398,16 +444,25 @@ func SeedSensors() {
 			totalTelemetries++
 
 			if pt.AlarmLevel != "" {
-				resolvedTime := t.Add(10 * time.Minute)
+				var resolvedTime *time.Time
+				status := "Selesai"
+				if pt.AlarmLevel == "Offline" && pt.OffsetMinutes >= 5000 {
+					status = "Aktif"
+					resolvedTime = nil
+				} else {
+					rt := t.Add(10 * time.Minute)
+					resolvedTime = &rt
+				}
+
 				alarm := model.Alarm{
 					ID:                uuid.New(),
 					SensorID:          sID,
 					SensorTelemetryID: telID,
 					AlarmLevel:        pt.AlarmLevel,
 					Message:           pt.AlarmMsg,
-					Status:            "Selesai",
+					Status:            status,
 					TriggeredAt:       t,
-					ResolvedAt:        &resolvedTime,
+					ResolvedAt:        resolvedTime,
 				}
 				DB.Create(&alarm)
 				totalAlarms++

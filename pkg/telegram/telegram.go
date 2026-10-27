@@ -66,8 +66,6 @@ func SendRawMessage(chatID, text string) error {
 func BuildAlertMessage(sensorName string, value float64, unit string, severity string, minVal, maxVal float64, ticketNumber string, eventTime time.Time, isReminder bool, customTitle ...string) string {
 	var bannerTitle string
 	switch severity {
-	case "Darurat":
-		bannerTitle = "🔥 <b>NOTIFIKASI ALARM DARURAT</b>"
 	case "Kritis":
 		bannerTitle = "🚨 <b>NOTIFIKASI ALARM KRITIS</b>"
 	case "Peringatan":

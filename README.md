@@ -24,10 +24,10 @@ Dibangun menggunakan bahasa pemrograman **Golang**, framework **Gin**, ORM **GOR
      - Deteksi Kebocoran Air (Boolean)
      - Deteksi Gerakan (Boolean)
    - **Mekanisme Time View (Jadwal 6x4):** Telemetri rutin disimpan per interval 4 jam untuk menghemat kapasitas database.
-   - **Emergency Bypass:** Kondisi abnormal yang melanggar ambang batas (Peringatan, Kritis, Darurat) otomatis langsung dicatat detik itu juga dan memicu sistem Alarm & Notifikasi.
+   - **Emergency Bypass:** Kondisi abnormal yang melanggar ambang batas (Peringatan, Kritis) otomatis langsung dicatat detik itu juga dan memicu sistem Alarm & Notifikasi.
 
 3. **Notifikasi Telegram Bot Real-Time (`@citrahusada_iot_bot`):**
-   - **Peringatan Anomali Sensor:** Mengirim notifikasi otomatis saat terjadi bahaya level `Peringatan`, `Kritis`, dan `Darurat`.
+   - **Peringatan Anomali Sensor:** Mengirim notifikasi otomatis saat terjadi bahaya level `Peringatan` dan `Kritis`.
    - **Format HTML Elegan & Estetik:** Tata letak rapi, sejajar, menggunakan ikon IoT intuitif (`📟`, `⚡`, `📊`, `🎯`, `🕒`, `🎫`) tanpa adanya informasi yang duplikat.
    - **Perintah Interaktif Bot (Long Polling):**
      - `/status` — Memeriksa status real-time seluruh sensor di ruang server.
@@ -36,7 +36,7 @@ Dibangun menggunakan bahasa pemrograman **Golang**, framework **Gin**, ORM **GOR
    - **Anti-Spam Cooldown:** Penahanan notifikasi selama 5 menit per sensor untuk mencegah spam.
 
 4. **Otomatisasi Tiket Helpdesk:**
-   - **Auto-Ticket Generation:** Anomali level `Kritis` dan `Darurat` otomatis membuat tiket Helpdesk baru (`#HD-YYYYMMDDHHMMSS`) di PostgreSQL.
+   - **Auto-Ticket Generation:** Anomali level `Kritis` otomatis membuat tiket Helpdesk baru (`#HD-YYYYMMDDHHMMSS`) di PostgreSQL.
    - **Integrasi Langsung:** Nomor tiket otomatis dicantumkan pada notifikasi Telegram tanpa keterangan status berlebih.
    - Level `Peringatan` dikirim ke Telegram sebagai peringatan dini tanpa membuat tiket Helpdesk agar antrean helpdesk tetap efisien.
 
@@ -218,7 +218,7 @@ Base URL: `http://localhost:8080`
   }
   ```
 - **Logika Ingestion & Penyimpanan ke Database:**
-  - **Kondisi SELAIN Normal (Peringatan / Kritis / Darurat):** Selalu disimpan ke database setiap kali paket data diterima dari perangkat IoT (real-time stream).
+  - **Kondisi SELAIN Normal (Peringatan / Kritis):** Selalu disimpan ke database setiap kali paket data diterima dari perangkat IoT (real-time stream).
   - **Transisi Pulih ke Normal (Recovery Checkpoint):** Begitu status pulih kembali Normal, langsung disimpan 1 kali seketika ke database sebagai penanda pemulihan, dan mereset titik awal 4 jam berikutnya.
   - **Kondisi Terus-menerus Normal:** Hanya disimpan 1 kali setiap interval 4 jam (Time View 6x4) untuk efisiensi penyimpanan database.
 
@@ -322,7 +322,7 @@ Base URL: `http://localhost:8080`
 - **Query Parameter (Opsional):**
   - `search` / `q` : Filter pencarian (berdasarkan nama sensor, sensor ID, atau kondisi)
   - `sensor_type` / `type` : Filter jenis sensor (`Suhu`, `Kelembapan`, `Asap`, `Pintu`, `Getaran`, `Kebocoran Air`, `Gerakan`)
-  - `status` : Filter status (`Online`, `Offline`, `Normal`, `Peringatan`, `Kritis`, `Darurat`)
+  - `status` : Filter status (`Online`, `Offline`, `Normal`, `Peringatan`, `Kritis`)
 - **Format Respons JSON:**
   ```json
   {

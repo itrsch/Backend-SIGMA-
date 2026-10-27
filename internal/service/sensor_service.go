@@ -93,25 +93,20 @@ func (s *SensorService) TriggerDetection(sensorName string, now time.Time) {
 	// Evaluasi ambang batas
 	if sensorName == "Pintu Ruang Server" {
 		if dur >= 300.0 {
+			reading.LatchedStatus = "Peringatan"
+		} else {
+			reading.LatchedStatus = "Normal"
+		}
+	} else if sensorName == "Deteksi Getaran" {
+		// Normal < 5s, Kritis >= 5s
+		if dur >= 5.0 {
 			reading.LatchedStatus = "Kritis"
-		} else if dur >= 180.0 {
-			if reading.LatchedStatus != "Kritis" {
-				reading.LatchedStatus = "Peringatan"
-			}
 		} else {
 			reading.LatchedStatus = "Normal"
 		}
 	} else {
-		// Normal < 3s, Peringatan 3-4s, Kritis >= 5s (Getaran & Gerakan)
-		if dur >= 5.0 {
-			reading.LatchedStatus = "Kritis"
-		} else if dur >= 3.0 {
-			if reading.LatchedStatus != "Kritis" {
-				reading.LatchedStatus = "Peringatan"
-			}
-		} else {
-			reading.LatchedStatus = "Normal"
-		}
+		// Gerakan: Kritis saat terdeteksi
+		reading.LatchedStatus = "Kritis"
 	}
 
 	s.liveData[sensorName] = reading
@@ -136,24 +131,18 @@ func (s *SensorService) EndDetection(sensorName string, now time.Time) {
 
 	if sensorName == "Pintu Ruang Server" {
 		if dur >= 300.0 {
+			reading.LatchedStatus = "Peringatan"
+		} else {
+			reading.LatchedStatus = "Normal"
+		}
+	} else if sensorName == "Deteksi Getaran" {
+		if dur >= 5.0 {
 			reading.LatchedStatus = "Kritis"
-		} else if dur >= 180.0 {
-			if reading.LatchedStatus != "Kritis" {
-				reading.LatchedStatus = "Peringatan"
-			}
 		} else {
 			reading.LatchedStatus = "Normal"
 		}
 	} else {
-		if dur >= 5.0 {
-			reading.LatchedStatus = "Kritis"
-		} else if dur >= 3.0 {
-			if reading.LatchedStatus != "Kritis" {
-				reading.LatchedStatus = "Peringatan"
-			}
-		} else {
-			reading.LatchedStatus = "Normal"
-		}
+		reading.LatchedStatus = "Kritis"
 	}
 	// Tetap bernilai 1.0 selama masa hold-time 20 detik jika selain Normal
 	if reading.LatchedStatus != "Normal" {
@@ -214,41 +203,33 @@ func (s *SensorService) EvaluateDurationSensor(sensorName string, now time.Time)
 		reading.ActiveDuration = dur
 
 		if sensorName == "Pintu Ruang Server" {
-			// Threshold Pintu: Terbuka >= 5 Menit (300s) = Kritis, Terbuka >= 3 Menit (180s) = Peringatan, < 3 Menit = Normal
+			// Threshold Pintu: Terbuka >= 5 Menit (300s) = Peringatan, < 5 Menit = Normal
 			if dur >= 300.0 {
-				reading.LatchedStatus = "Kritis"
-				reading.LatchedUntil = now.Add(20 * time.Second)
-				reading.LatchedValue = 1.0
-				currentVal = 1.0
-			} else if dur >= 180.0 {
-				if reading.LatchedStatus != "Kritis" {
-					reading.LatchedStatus = "Peringatan"
-				}
+				reading.LatchedStatus = "Peringatan"
 				reading.LatchedUntil = now.Add(20 * time.Second)
 				reading.LatchedValue = 1.0
 				currentVal = 1.0
 			} else {
 				reading.LatchedStatus = "Normal"
-				currentVal = 1.0 // Pintu terbuka tapi belum lewat ambang 3 menit
+				currentVal = 1.0 // Pintu terbuka tapi belum lewat ambang 5 menit
 			}
-		} else {
-			// Threshold Getaran & Gerakan: Terdeteksi >= 5 Detik = Kritis, Terdeteksi >= 3 Detik = Peringatan, < 3 Detik = Normal
+		} else if sensorName == "Deteksi Getaran" {
+			// Threshold Getaran: Terdeteksi >= 5 Detik = Kritis, < 5 Detik = Normal
 			if dur >= 5.0 {
 				reading.LatchedStatus = "Kritis"
 				reading.LatchedUntil = now.Add(20 * time.Second)
 				reading.LatchedValue = 1.0
 				currentVal = 1.0
-			} else if dur >= 3.0 {
-				if reading.LatchedStatus != "Kritis" {
-					reading.LatchedStatus = "Peringatan"
-				}
-				reading.LatchedUntil = now.Add(20 * time.Second)
-				reading.LatchedValue = 1.0
-				currentVal = 1.0
 			} else {
 				reading.LatchedStatus = "Normal"
-				currentVal = 0.0 // Noise getaran/gerakan di bawah 3s dianggap Normal / Tidak Terdeteksi
+				currentVal = 0.0 // Noise getaran di bawah 5s dianggap Normal / Tidak Terdeteksi
 			}
+		} else {
+			// Threshold Gerakan: Normal: Tidak terdeteksi, Kritis: Terdeteksi
+			reading.LatchedStatus = "Kritis"
+			reading.LatchedUntil = now.Add(20 * time.Second)
+			reading.LatchedValue = 1.0
+			currentVal = 1.0
 		}
 	} else {
 		// Sensor fisik saat ini diam, cek apakah masih dalam masa hold-time 20 detik
@@ -301,7 +282,7 @@ func (s *SensorService) UpdateLiveReading(sensorName string, val float64, t time
 		if sensorName == "Deteksi Asap" || sensorName == "Deteksi Kebocoran Air" {
 			latchedUntil = t.Add(20 * time.Second)
 			latchedValue = 1.0
-			latchedStatus = "Darurat"
+			latchedStatus = "Kritis"
 		}
 	} else {
 		// val == 0: Jika masih dalam masa hold-time 20 detik, pertahankan status aktif
@@ -363,7 +344,7 @@ type DashboardSensorResponse struct {
 	SensorName   string   `json:"sensor_name"`
 	Unit         string   `json:"unit"`
 	CurrentValue *float64 `json:"current_value"`
-	Status       string   `json:"status"` // Normal, Peringatan, Kritis, Darurat, Offline
+	Status       string   `json:"status"` // Normal, Peringatan, Kritis, Offline
 	MinThreshold float64  `json:"min_threshold"`
 	MaxThreshold float64  `json:"max_threshold"`
 }
@@ -382,7 +363,6 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 		"Normal":     0,
 		"Peringatan": 1,
 		"Kritis":     2,
-		"Darurat":    3,
 	}
 
 	// 2. Loop setiap sensor untuk menyusun data dashboard
@@ -571,8 +551,9 @@ type SensorHistoryHeader struct {
 
 type SensorHistoryItem struct {
 	ID          string    `json:"id"`
-	SensorValue float64   `json:"sensor_value"`
-	Kondisi     string    `json:"kondisi"`
+	SensorValue *float64  `json:"sensor_value"`
+	Status      string    `json:"status"`
+	Kondisi     *string   `json:"kondisi"`
 	Keterangan  string    `json:"keterangan"`
 	RecordedAt  time.Time `json:"recorded_at"`
 }
@@ -740,9 +721,15 @@ func (s *SensorService) GetSensorHistoryData(sensorIDQuery string, startDateStr,
 	for _, tel := range telemetries {
 		val := tel.SensorValue
 		kondisi := "Normal"
+		status := "Online"
 
 		if alarmLevel, exists := alarmMap[tel.ID]; exists && alarmLevel != "" {
-			kondisi = alarmLevel
+			if alarmLevel == "Offline" {
+				status = "Offline"
+				kondisi = "-"
+			} else {
+				kondisi = alarmLevel
+			}
 		} else {
 			switch targetSensor.SensorType {
 			case "Suhu":
@@ -763,7 +750,25 @@ func (s *SensorService) GetSensorHistoryData(sensorIDQuery string, startDateStr,
 				}
 			case "Asap", "Kebocoran Air":
 				if val > 0 {
-					kondisi = "Darurat"
+					kondisi = "Kritis"
+				} else {
+					kondisi = "Normal"
+				}
+			case "Pintu":
+				if val >= 5.0 {
+					kondisi = "Peringatan"
+				} else {
+					kondisi = "Normal"
+				}
+			case "Getaran":
+				if val >= 5.0 {
+					kondisi = "Kritis"
+				} else {
+					kondisi = "Normal"
+				}
+			case "Gerakan":
+				if val > 0 {
+					kondisi = "Kritis"
 				} else {
 					kondisi = "Normal"
 				}
@@ -776,17 +781,33 @@ func (s *SensorService) GetSensorHistoryData(sensorIDQuery string, startDateStr,
 			}
 		}
 
-		keterangan := "Data diterima"
+		keterangan := utils.GetNormalTelemetryMessage(targetSensor.SensorName, false)
 		if msg, ok := alarmMsgMap[tel.ID]; ok && msg != "" {
 			keterangan = msg
-		} else if kondisi != "Normal" {
-			keterangan = "Ambang batas terlampaui"
+		} else if status == "Offline" {
+			keterangan = utils.GetDeviceStatusTelemetryMessage(targetSensor.SensorName, "Offline", false)
+		} else if kondisi != "Normal" && kondisi != "-" {
+			keterangan = utils.GenerateTelemetryMessage(targetSensor.SensorName, targetSensor.SensorType, val, 0)
+		}
+
+		var valPtr *float64
+		var kondisiPtr *string
+
+		if status == "Offline" {
+			valPtr = nil
+			kondisiPtr = nil
+		} else {
+			valCopy := val
+			valPtr = &valCopy
+			kondisiCopy := kondisi
+			kondisiPtr = &kondisiCopy
 		}
 
 		items = append(items, SensorHistoryItem{
 			ID:          tel.ID.String(),
-			SensorValue: val,
-			Kondisi:     kondisi,
+			SensorValue: valPtr,
+			Status:      status,
+			Kondisi:     kondisiPtr,
 			Keterangan:  keterangan,
 			RecordedAt:  tel.RecordedAt,
 		})
@@ -894,49 +915,46 @@ func formatSensorThreshold(sensorName string) []SensorThresholdItem {
 	switch sensorName {
 	case "Suhu Ruang Server", "Suhu Rak Server":
 		return []SensorThresholdItem{
-			{Level: "Normal", Label: "Normal: ≤26 °C"},
-			{Level: "Peringatan", Label: "Peringatan: 27 - 29 °C"},
+			{Level: "Normal", Label: "Normal: ≥ 0 °C"},
+			{Level: "Peringatan", Label: "Peringatan: ≥ 27 °C"},
 			{Level: "Kritis", Label: "Kritis: ≥ 30 °C"},
 		}
 
 	case "Kelembapan Ruang Server", "Kelembapan Rak Server":
 		return []SensorThresholdItem{
-			{Level: "Normal", Label: "Normal: 40-60 %"},
-			{Level: "Peringatan", Label: "Peringatan: 30 - 39% & 61 - 70 %"},
-			{Level: "Kritis", Label: "Kritis: ≤29 & ≥71 %"},
+			{Level: "Normal", Label: "Normal: ≥ 40 %"},
+			{Level: "Peringatan", Label: "Peringatan: ≥ 30 % & ≥ 61 %"},
+			{Level: "Kritis", Label: "Kritis: ≤ 29 & ≥ 71 %"},
 		}
 
 	case "Deteksi Asap":
 		return []SensorThresholdItem{
 			{Level: "Normal", Label: "Normal: Tidak Terdeteksi"},
-			{Level: "Darurat", Label: "Darurat: Terdeteksi"},
+			{Level: "Kritis", Label: "Kritis: Terdeteksi"},
 		}
 
 	case "Pintu Ruang Server":
 		return []SensorThresholdItem{
 			{Level: "Normal", Label: "Normal: Tertutup"},
-			{Level: "Peringatan", Label: "Peringatan: Terbuka ≥ 3 Menit"},
-			{Level: "Kritis", Label: "Kritis: Terbuka ≥ 5 Menit"},
+			{Level: "Peringatan", Label: "Peringatan: Terbuka ≥ 5 Menit"},
 		}
 
 	case "Deteksi Getaran":
 		return []SensorThresholdItem{
 			{Level: "Normal", Label: "Normal: Tidak terdeteksi"},
-			{Level: "Peringatan", Label: "Peringatan: Terdeteksi ≥ 3 Detik"},
 			{Level: "Kritis", Label: "Kritis: Terdeteksi ≥ 5 detik"},
 		}
 
 	case "Deteksi Kebocoran Air":
 		return []SensorThresholdItem{
 			{Level: "Normal", Label: "Normal: Tidak Terdeteksi"},
-			{Level: "Darurat", Label: "Darurat: Terdeteksi"},
+			{Level: "Kritis", Label: "Kritis: Terdeteksi"},
 		}
 
 	case "Deteksi Gerakan":
 		return []SensorThresholdItem{
 			{Level: "Normal", Label: "Normal: Tidak terdeteksi"},
-			{Level: "Peringatan", Label: "Peringatan: Terdeteksi ≥ 3 Detik"},
-			{Level: "Kritis", Label: "Kritis: Terdeteksi ≥ 5 detik"},
+			{Level: "Kritis", Label: "Kritis: Terdeteksi"},
 		}
 
 	default:
@@ -1071,7 +1089,7 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 				}
 			case "Asap", "Kebocoran Air":
 				if currentVal > 0 {
-					status = "Darurat"
+					status = "Kritis"
 				} else {
 					status = "Normal"
 				}

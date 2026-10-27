@@ -259,7 +259,7 @@ type OpenTicketReminderData struct {
 	Value        float64   `gorm:"column:value"`
 }
 
-// Ambil tiket Terbuka dengan level Kritis atau Darurat
+// Ambil tiket Terbuka dengan level Kritis
 func (r *SensorRepository) GetOpenHighSeverityTickets() ([]OpenTicketReminderData, error) {
 	var results []OpenTicketReminderData
 	err := r.db.Table("helpdesk_tickets").
@@ -278,7 +278,7 @@ func (r *SensorRepository) GetOpenHighSeverityTickets() ([]OpenTicketReminderDat
 		Joins("JOIN alarms ON alarms.id = helpdesk_tickets.alarm_id").
 		Joins("JOIN sensors ON sensors.id = alarms.sensor_id").
 		Joins("LEFT JOIN sensor_telemetries ON sensor_telemetries.id = alarms.sensor_telemetry_id").
-		Where("helpdesk_tickets.status = 'Terbuka' AND alarms.alarm_level IN ('Kritis', 'Darurat')").
+		Where("helpdesk_tickets.status = 'Terbuka' AND alarms.alarm_level = 'Kritis'").
 		Order("helpdesk_tickets.created_at asc").
 		Scan(&results).Error
 	return results, err
@@ -289,6 +289,15 @@ func (r *SensorRepository) IsTicketStillOpen(ticketNumber string) (bool, error) 
 	var count int64
 	err := r.db.Model(&model.HelpdeskTicket{}).
 		Where("ticket_number = ? AND status = 'Terbuka'", ticketNumber).
+		Count(&count).Error
+	return count > 0, err
+}
+
+// CheckTelemetryExists memeriksa apakah telemetri sensor pada timestamp tertentu sudah ada
+func (r *SensorRepository) CheckTelemetryExists(sensorID uuid.UUID, recordedAt time.Time) (bool, error) {
+	var count int64
+	err := r.db.Model(&model.SensorTelemetry{}).
+		Where("sensor_id = ? AND recorded_at = ?", sensorID, recordedAt).
 		Count(&count).Error
 	return count > 0, err
 }

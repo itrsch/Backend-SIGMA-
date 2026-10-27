@@ -161,12 +161,7 @@ func SetupRouter(
 					"message": "Pengaturan bot Telegram berhasil disimpan",
 				})
 			})
-			sensorAdmin.POST("/import", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Import riwayat data sensor berhasil diproses",
-				})
-			})
+			sensorAdmin.POST("/import", sensorHandler.ImportSensorHistory)
 		}
 
 		// c. Melakukan Export Riwayat Sensor:

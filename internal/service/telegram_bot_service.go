@@ -131,8 +131,6 @@ func formatStatusRow(name, status string) (string, string) {
 		return "⚠️", "Peringatan"
 	case "Kritis":
 		return "🚨", "Kritis"
-	case "Darurat":
-		return "🔥", "Darurat"
 	default:
 		if isAnalog {
 			return "✅", "Normal"
@@ -154,8 +152,6 @@ func formatDataSensorRow(name string, valPtr *float64, status string, _ string) 
 		icon = "⚠️"
 	case "Kritis":
 		icon = "🚨"
-	case "Darurat":
-		icon = "🔥"
 	default:
 		icon = "✅"
 	}
@@ -179,7 +175,7 @@ func formatDataSensorRow(name string, valPtr *float64, status string, _ string) 
 		return "✅", "Tertutup"
 
 	case "Deteksi Getaran", "Deteksi Gerakan", "Deteksi Asap", "Deteksi Kebocoran Air":
-		if status == "Peringatan" || status == "Kritis" || status == "Darurat" || val >= 1.0 {
+		if status == "Peringatan" || status == "Kritis" || val >= 1.0 {
 			return icon, "Terdeteksi"
 		}
 		return "✅", "Tidak Terdeteksi"
@@ -196,8 +192,6 @@ func getStatusLabel(status string) string {
 		return "Peringatan ⚠️"
 	case "Kritis":
 		return "Kritis 🚨"
-	case "Darurat":
-		return "Darurat 🔥"
 	case "Offline":
 		return "Offline ❌"
 	default:
@@ -325,7 +319,6 @@ func (s *TelegramBotService) handleCommand(text, chatID string) {
 		normalCount := 0
 		warningCount := 0
 		criticalCount := 0
-		emergencyCount := 0
 		offlineCount := 0
 
 		for _, d := range data {
@@ -334,8 +327,6 @@ func (s *TelegramBotService) handleCommand(text, chatID string) {
 				warningCount++
 			case "Kritis":
 				criticalCount++
-			case "Darurat":
-				emergencyCount++
 			case "Offline":
 				offlineCount++
 			default:
@@ -351,7 +342,6 @@ func (s *TelegramBotService) handleCommand(text, chatID string) {
 		sb.WriteString("Ringkasan:\n")
 		sb.WriteString(fmt.Sprintf("❌ Offline: %d    | ✅ Normal: %d\n", offlineCount, normalCount))
 		sb.WriteString(fmt.Sprintf("⚠️ Peringatan: %d | 🚨 Kritis: %d\n", warningCount, criticalCount))
-		sb.WriteString(fmt.Sprintf("🔥 Darurat: %d\n", emergencyCount))
 		sb.WriteString(dataDivider + "\n")
 
 		for _, d := range data {
@@ -412,9 +402,6 @@ func (s *TelegramBotService) handleCommand(text, chatID string) {
 			if strings.HasPrefix(rawTitle, "[Kritis]") {
 				statusStr = fmt.Sprintf("🚨 Kritis (%s)", t.Status)
 				rawTitle = strings.TrimSpace(strings.TrimPrefix(rawTitle, "[Kritis]"))
-			} else if strings.HasPrefix(rawTitle, "[Darurat]") {
-				statusStr = fmt.Sprintf("🔥 Darurat (%s)", t.Status)
-				rawTitle = strings.TrimSpace(strings.TrimPrefix(rawTitle, "[Darurat]"))
 			} else if strings.HasPrefix(rawTitle, "[Peringatan]") {
 				statusStr = fmt.Sprintf("⚠️ Peringatan (%s)", t.Status)
 				rawTitle = strings.TrimSpace(strings.TrimPrefix(rawTitle, "[Peringatan]"))

@@ -53,7 +53,7 @@ func NewTelegramReminderService(sensorRepo *repository.SensorRepository, sensorS
 
 // Registrasi tiket untuk pengingat berkala
 func (s *TelegramReminderService) RegisterActiveTicket(ticketNumber, sensorName string, value float64, unit string, severity string, minVal, maxVal float64, triggeredAt time.Time) {
-	if (severity != "Kritis" && severity != "Darurat") || ticketNumber == "" {
+	if severity != "Kritis" || ticketNumber == "" {
 		return
 	}
 	s.lastSentMu.Lock()
