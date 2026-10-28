@@ -2,9 +2,10 @@ package service
 
 import (
 	"errors"
+	"time"
+
 	"server-room-auth/internal/model"
 	"server-room-auth/internal/repository"
-	"time"
 
 	"github.com/google/uuid"
 )
@@ -17,7 +18,7 @@ func NewAccessLogService(repo *repository.AccessLogRepository) *AccessLogService
 	return &AccessLogService{accessLogRepo: repo}
 }
 
-// Proses data akses pintu
+// Catat data akses pintu
 func (s *AccessLogService) RecordAccess(sensorIDStr string, userIDStr string, direction string, verificationMode string) error {
 	sensorID, err := uuid.Parse(sensorIDStr)
 	if err != nil {
@@ -29,7 +30,7 @@ func (s *AccessLogService) RecordAccess(sensorIDStr string, userIDStr string, di
 		AccessTime:       time.Now(),
 		AccessDirection:  direction,
 		VerificationMode: verificationMode,
-		Status:           "Success",
+		Status:           model.AccessStatusBerhasil,
 	}
 
 	// Jika tombol exit ditekan, kaitkan dengan user yang masuk terakhir
@@ -50,8 +51,12 @@ func (s *AccessLogService) RecordAccess(sensorIDStr string, userIDStr string, di
 	return s.accessLogRepo.Create(newLog)
 }
 
-// Mengambil daftar rekaman akses pintu
+// Ambil daftar rekaman akses pintu
 func (s *AccessLogService) GetAccessLogs(limit int) ([]model.AccessLog, error) {
 	return s.accessLogRepo.GetAll(limit)
 }
 
+// Ambil daftar audit log aktivitas sistem
+func (s *AccessLogService) GetAuditLogs(limit int) ([]model.AuditLog, error) {
+	return s.accessLogRepo.GetAuditLogs(limit)
+}

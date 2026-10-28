@@ -9,22 +9,20 @@ import (
 )
 
 type Config struct {
-	AppPort            string
-	DBHost             string
-	DBUser             string
-	DBPassword         string
-	DBName             string
-	DBPort             string
-	JWTSecret          string
-	MQTTBroker         string
-	MQTTClientID       string
-	MQTTUser           string
-	MQTTPassword       string
-	MQTTTopicTelemetry string
-	MQTTTopicAlert     string
-	TelegramBotToken   string
-	TelegramDevMode                 bool
-	TelegramDevChatID               string
+	AppPort                         string
+	DBHost                          string
+	DBUser                          string
+	DBPassword                      string
+	DBName                          string
+	DBPort                          string
+	JWTSecret                       string
+	MQTTBroker                      string
+	MQTTClientID                    string
+	MQTTUser                        string
+	MQTTPassword                    string
+	MQTTTopicTelemetry              string
+	MQTTTopicAlert                  string
+	TelegramBotToken                string
 	TelegramReminderIntervalMinutes int
 }
 
@@ -58,8 +56,6 @@ func LoadConfig() {
 		MQTTTopicTelemetry:              getEnv("MQTT_TOPIC_TELEMETRY", "server_room/telemetry"),
 		MQTTTopicAlert:                  getEnv("MQTT_TOPIC_ALERT", "server_room/alerts"),
 		TelegramBotToken:                getEnv("TELEGRAM_BOT_TOKEN", "8937590247:AAFghcbeSxhfRKH5FnD4TgN2CaCyLu31yEQ"),
-		TelegramDevMode:                 getEnv("TELEGRAM_DEV_MODE", "true") == "true",
-		TelegramDevChatID:               getEnv("TELEGRAM_DEV_CHAT_ID", "5398922591"),
 		TelegramReminderIntervalMinutes: intervalMin,
 	}
 }

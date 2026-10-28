@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"server-room-auth/internal/service"
+	"server-room-auth/pkg/response"
 
 	"github.com/gin-gonic/gin"
 )
@@ -17,15 +18,20 @@ func NewUserHandler(userService *service.UserService) *UserHandler {
 	return &UserHandler{userService: userService}
 }
 
-// GetUsers mengambil daftar seluruh pengguna beserta ringkasan KPI dan filter (Super Admin & IT Support)
+// Ambil daftar seluruh pengguna dengan ringkasan KPI dan paginasi
 func (h *UserHandler) GetUsers(c *gin.Context) {
 	if h.userService == nil {
 		c.JSON(http.StatusOK, gin.H{
-			"success":    true,
-			"message":    "Data seluruh pengguna berhasil dimuat",
-			"summary":    gin.H{"total_users": 0, "active_users": 0, "roles_count": 0},
-			"pagination": gin.H{"page": 1, "limit": 10, "total_rows": 0, "total_pages": 0},
-			"data":       []any{},
+			"success": true,
+			"message": "Data seluruh pengguna berhasil dimuat",
+			"summary": gin.H{"total_users": 0, "active_users": 0, "roles_count": 0},
+			"pagination": response.PaginationMeta{
+				CurrentPage:  1,
+				PerPage:      10,
+				TotalRecords: 0,
+				TotalPages:   0,
+			},
+			"data": []any{},
 		})
 		return
 	}
@@ -42,10 +48,7 @@ func (h *UserHandler) GetUsers(c *gin.Context) {
 
 	res, err := h.userService.GetAllUsers(search, role, status, page, limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"success": false,
-			"error":   "Gagal memuat data pengguna: " + err.Error(),
-		})
+		response.Error(c, http.StatusInternalServerError, "Gagal memuat data pengguna", "ERR_FETCH_USERS", err.Error())
 		return
 	}
 
@@ -58,114 +61,72 @@ func (h *UserHandler) GetUsers(c *gin.Context) {
 	})
 }
 
-// CreateUser membuat pengguna baru dengan validasi ketat (Super Admin ONLY)
+// Buat pengguna baru
 func (h *UserHandler) CreateUser(c *gin.Context) {
 	if h.userService == nil {
-		c.JSON(http.StatusCreated, gin.H{
-			"success": true,
-			"message": "Pengguna baru berhasil dibuat",
-			"data":    gin.H{},
-		})
+		response.Success(c, http.StatusCreated, "Pengguna baru berhasil dibuat", gin.H{})
 		return
 	}
 
 	var req service.CreateUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   "Format request tidak valid atau data wajib belum lengkap",
-		})
+		response.Error(c, http.StatusBadRequest, "Format request tidak valid atau data wajib belum lengkap", "ERR_INVALID_PAYLOAD", "")
 		return
 	}
 
 	createdUser, err := h.userService.CreateUser(req)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   err.Error(),
-		})
+		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_CREATE_USER", "")
 		return
 	}
 
-	c.JSON(http.StatusCreated, gin.H{
-		"success": true,
-		"message": "Pengguna baru berhasil dibuat",
-		"data":    createdUser,
-	})
+	response.Success(c, http.StatusCreated, "Pengguna baru berhasil dibuat", createdUser)
 }
 
-// GetUserDetail mengambil detail profil lengkap pengguna (Super Admin & IT Support)
+// Ambil detail profil pengguna
 func (h *UserHandler) GetUserDetail(c *gin.Context) {
 	if h.userService == nil {
-		c.JSON(http.StatusOK, gin.H{
-			"success": true,
-			"message": "Detail pengguna berhasil dimuat",
-			"data":    gin.H{},
-		})
+		response.Success(c, http.StatusOK, "Detail pengguna berhasil dimuat", gin.H{})
 		return
 	}
 
 	id := c.Param("id")
 	user, err := h.userService.GetUserByID(id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{
-			"success": false,
-			"error":   err.Error(),
-		})
+		response.Error(c, http.StatusNotFound, err.Error(), "ERR_USER_NOT_FOUND", "")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "Detail pengguna berhasil dimuat",
-		"data":    user,
-	})
+	response.Success(c, http.StatusOK, "Detail pengguna berhasil dimuat", user)
 }
 
-// UpdateUser memperbarui data pengguna (Super Admin ONLY)
+// Perbarui data pengguna
 func (h *UserHandler) UpdateUser(c *gin.Context) {
 	if h.userService == nil {
-		c.JSON(http.StatusOK, gin.H{
-			"success": true,
-			"message": "Data pengguna berhasil diperbarui",
-			"data":    gin.H{},
-		})
+		response.Success(c, http.StatusOK, "Data pengguna berhasil diperbarui", gin.H{})
 		return
 	}
 
 	id := c.Param("id")
 	var req service.UpdateUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   "Format request tidak valid",
-		})
+		response.Error(c, http.StatusBadRequest, "Format request tidak valid", "ERR_INVALID_PAYLOAD", "")
 		return
 	}
 
 	updatedUser, err := h.userService.UpdateUser(id, req)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   err.Error(),
-		})
+		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_UPDATE_USER", "")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "Data pengguna berhasil diperbarui",
-		"data":    updatedUser,
-	})
+	response.Success(c, http.StatusOK, "Data pengguna berhasil diperbarui", updatedUser)
 }
 
-// DeleteUser menghapus pengguna dari sistem (Super Admin ONLY)
+// Hapus data pengguna
 func (h *UserHandler) DeleteUser(c *gin.Context) {
 	if h.userService == nil {
-		c.JSON(http.StatusOK, gin.H{
-			"success": true,
-			"message": "Pengguna berhasil dihapus",
-		})
+		response.Success(c, http.StatusOK, "Pengguna berhasil dihapus", nil)
 		return
 	}
 
@@ -173,15 +134,9 @@ func (h *UserHandler) DeleteUser(c *gin.Context) {
 	currentAdminNIK := c.GetString("nik")
 
 	if err := h.userService.DeleteUser(id, currentAdminNIK); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   err.Error(),
-		})
+		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_DELETE_USER", "")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "Pengguna berhasil dihapus",
-	})
+	response.Success(c, http.StatusOK, "Pengguna berhasil dihapus", nil)
 }

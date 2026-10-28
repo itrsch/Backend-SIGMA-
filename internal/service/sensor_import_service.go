@@ -21,11 +21,11 @@ import (
 
 // SensorImportResult merepresentasikan hasil akhir operasi import riwayat sensor
 type SensorImportResult struct {
-	TotalRows    int                      `json:"total_rows"`
-	ImportedRows int                      `json:"imported_rows"`
-	SkippedRows  int                      `json:"skipped_rows"`
-	Format       string                   `json:"format"`
-	Details      []ImportedSensorSummary  `json:"details,omitempty"`
+	TotalRows    int                     `json:"total_rows"`
+	ImportedRows int                     `json:"imported_rows"`
+	SkippedRows  int                     `json:"skipped_rows"`
+	Format       string                  `json:"format"`
+	Details      []ImportedSensorSummary `json:"details,omitempty"`
 }
 
 type ImportedSensorSummary struct {

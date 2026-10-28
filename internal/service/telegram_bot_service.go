@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"server-room-auth/internal/config"
+	"server-room-auth/internal/model"
 	"server-room-auth/internal/repository"
 	"server-room-auth/pkg/telegram"
 )
@@ -32,12 +33,14 @@ type updateResponse struct {
 type TelegramBotService struct {
 	sensorService *SensorService
 	sensorRepo    *repository.SensorRepository
+	stopChan      chan struct{}
 }
 
 func NewTelegramBotService(sensorService *SensorService, sensorRepo *repository.SensorRepository) *TelegramBotService {
 	return &TelegramBotService{
 		sensorService: sensorService,
 		sensorRepo:    sensorRepo,
+		stopChan:      make(chan struct{}),
 	}
 }
 
@@ -54,6 +57,12 @@ func (s *TelegramBotService) StartBotListener() {
 		log.Println("[TELEGRAM BOT] Memulai listener command bot (Long Polling)...")
 
 		for {
+			select {
+			case <-s.stopChan:
+				return
+			default:
+			}
+
 			url := fmt.Sprintf("https://api.telegram.org/bot%s/getUpdates?offset=%d&timeout=30", token, lastUpdateID+1)
 			resp, err := client.Get(url)
 			if err != nil {
@@ -75,6 +84,15 @@ func (s *TelegramBotService) StartBotListener() {
 			time.Sleep(1 * time.Second)
 		}
 	}()
+}
+
+// Hentikan listener bot dengan aman
+func (s *TelegramBotService) Stop() {
+	select {
+	case <-s.stopChan:
+	default:
+		close(s.stopChan)
+	}
 }
 
 // Padding nama sensor
@@ -125,11 +143,11 @@ func formatStatusRow(name, status string) (string, string) {
 		name == "Kelembapan Ruang Server" || name == "Kelembapan Rak Server"
 
 	switch status {
-	case "Offline":
+	case model.DeviceStatusOffline:
 		return "❌", "Offline"
-	case "Peringatan":
+	case model.SeverityPeringatan:
 		return "⚠️", "Peringatan"
-	case "Kritis":
+	case model.SeverityKritis:
 		return "🚨", "Kritis"
 	default:
 		if isAnalog {
@@ -141,16 +159,16 @@ func formatStatusRow(name, status string) (string, string) {
 
 // Format baris /datasensor
 func formatDataSensorRow(name string, valPtr *float64, status string, _ string) (string, string) {
-	if status == "Offline" || valPtr == nil {
+	if status == model.DeviceStatusOffline || valPtr == nil {
 		return "❌", "-"
 	}
 	val := *valPtr
 
 	icon := "✅"
 	switch status {
-	case "Peringatan":
+	case model.SeverityPeringatan:
 		icon = "⚠️"
-	case "Kritis":
+	case model.SeverityKritis:
 		icon = "🚨"
 	default:
 		icon = "✅"
@@ -169,13 +187,13 @@ func formatDataSensorRow(name string, valPtr *float64, status string, _ string) 
 		return icon, valStr + "%"
 
 	case "Pintu Ruang Server":
-		if status == "Peringatan" || status == "Kritis" || val >= 1.0 {
+		if status == model.SeverityPeringatan || status == model.SeverityKritis || val >= 1.0 {
 			return "⚠️", "Terbuka"
 		}
 		return "✅", "Tertutup"
 
 	case "Deteksi Getaran", "Deteksi Gerakan", "Deteksi Asap", "Deteksi Kebocoran Air":
-		if status == "Peringatan" || status == "Kritis" || val >= 1.0 {
+		if status == model.SeverityPeringatan || status == model.SeverityKritis || val >= 1.0 {
 			return icon, "Terdeteksi"
 		}
 		return "✅", "Tidak Terdeteksi"
@@ -188,11 +206,11 @@ func formatDataSensorRow(name string, valPtr *float64, status string, _ string) 
 // Label dan ikon status
 func getStatusLabel(status string) string {
 	switch status {
-	case "Peringatan":
+	case model.SeverityPeringatan:
 		return "Peringatan ⚠️"
-	case "Kritis":
+	case model.SeverityKritis:
 		return "Kritis 🚨"
-	case "Offline":
+	case model.DeviceStatusOffline:
 		return "Offline ❌"
 	default:
 		return "Normal ✅"
@@ -282,7 +300,7 @@ func (s *TelegramBotService) handleCommand(text, chatID string) {
 		offlineCount := 0
 
 		for _, d := range data {
-			if d.Status == "Offline" {
+			if d.Status == model.DeviceStatusOffline {
 				offlineCount++
 			} else {
 				onlineCount++
@@ -323,11 +341,11 @@ func (s *TelegramBotService) handleCommand(text, chatID string) {
 
 		for _, d := range data {
 			switch d.Status {
-			case "Peringatan":
+			case model.SeverityPeringatan:
 				warningCount++
-			case "Kritis":
+			case model.SeverityKritis:
 				criticalCount++
-			case "Offline":
+			case model.DeviceStatusOffline:
 				offlineCount++
 			default:
 				normalCount++
@@ -397,14 +415,20 @@ func (s *TelegramBotService) handleCommand(text, chatID string) {
 
 			rawTitle := strings.TrimSpace(t.Title)
 			rawTitle = strings.TrimSuffix(rawTitle, " - Segera Lakukan Pengecekan!")
+			rawTitle = strings.TrimSpace(strings.TrimPrefix(rawTitle, "[Kritis]"))
+			rawTitle = strings.TrimSpace(strings.TrimPrefix(rawTitle, "[Peringatan]"))
+
+			// Ambil severity dari relasi Alarm atau kolom Severity
+			severity := t.Severity
+			if t.Alarm != nil && t.Alarm.AlarmLevel != "" {
+				severity = t.Alarm.AlarmLevel
+			}
 
 			statusStr := fmt.Sprintf("⏳ %s", t.Status)
-			if strings.HasPrefix(rawTitle, "[Kritis]") {
+			if severity == model.SeverityKritis {
 				statusStr = fmt.Sprintf("🚨 Kritis (%s)", t.Status)
-				rawTitle = strings.TrimSpace(strings.TrimPrefix(rawTitle, "[Kritis]"))
-			} else if strings.HasPrefix(rawTitle, "[Peringatan]") {
+			} else if severity == model.SeverityPeringatan {
 				statusStr = fmt.Sprintf("⚠️ Peringatan (%s)", t.Status)
-				rawTitle = strings.TrimSpace(strings.TrimPrefix(rawTitle, "[Peringatan]"))
 			}
 
 			safeTitle := html.EscapeString(rawTitle)

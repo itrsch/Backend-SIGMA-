@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -10,6 +11,7 @@ import (
 
 	"server-room-auth/internal/model"
 	"server-room-auth/internal/repository"
+	"server-room-auth/pkg/response"
 	"server-room-auth/pkg/utils"
 
 	"github.com/google/uuid"
@@ -37,6 +39,179 @@ func NewSensorService(repo *repository.SensorRepository) *SensorService {
 	return &SensorService{
 		sensorRepo: repo,
 		liveData:   make(map[string]LiveSensorReading),
+	}
+}
+
+// Evaluasi status sensor berdasarkan konfigurasi database atau aturan standar
+func EvaluateSensorWithConfigs(sensorType string, val float64, durSec float64, configs []model.SensorConfiguration) (string, float64, float64) {
+	// Jika ada konfigurasi dari database, gunakan konfigurasi tersebut
+	if len(configs) > 0 {
+		checkVal := val
+		if sensorType == "Pintu" {
+			if val <= 0 {
+				return model.SeverityNormal, 0.0, 4.0
+			}
+			if durSec > 0 {
+				checkVal = durSec / 60.0
+			}
+		} else if sensorType == "Getaran" {
+			if val <= 0 {
+				return model.SeverityNormal, 0.0, 4.0
+			}
+			if durSec > 0 {
+				checkVal = durSec
+			}
+		}
+
+		// Evaluasi presisi untuk Sensor Suhu (batas satu sisi: Normal -> Peringatan -> Kritis)
+		if sensorType == "Suhu" {
+			var normCfg, warnCfg, critCfg model.SensorConfiguration
+			var hasNorm, hasWarn, hasCrit bool
+			for _, c := range configs {
+				switch c.SeverityLevel {
+				case model.SeverityNormal:
+					normCfg = c
+					hasNorm = true
+				case model.SeverityPeringatan:
+					warnCfg = c
+					hasWarn = true
+				case model.SeverityKritis:
+					critCfg = c
+					hasCrit = true
+				}
+			}
+			if hasCrit && checkVal >= critCfg.MinThreshold {
+				return model.SeverityKritis, critCfg.MinThreshold, critCfg.MaxThreshold
+			}
+			if hasWarn && checkVal >= warnCfg.MinThreshold {
+				return model.SeverityPeringatan, warnCfg.MinThreshold, warnCfg.MaxThreshold
+			}
+			if hasNorm {
+				return model.SeverityNormal, normCfg.MinThreshold, normCfg.MaxThreshold
+			}
+		}
+
+		// Evaluasi presisi untuk Sensor Kelembapan (batas dua sisi: bawah & atas)
+		if sensorType == "Kelembapan" {
+			sorted := make([]model.SensorConfiguration, len(configs))
+			copy(sorted, configs)
+			sort.Slice(sorted, func(i, j int) bool {
+				return sorted[i].MinThreshold < sorted[j].MinThreshold
+			})
+
+			var kritisList, warnList []model.SensorConfiguration
+			var normCfg model.SensorConfiguration
+			hasNorm := false
+			for _, c := range sorted {
+				switch c.SeverityLevel {
+				case model.SeverityKritis:
+					kritisList = append(kritisList, c)
+				case model.SeverityPeringatan:
+					warnList = append(warnList, c)
+				case model.SeverityNormal:
+					normCfg = c
+					hasNorm = true
+				}
+			}
+
+			if len(kritisList) >= 2 && len(warnList) >= 2 && hasNorm {
+				critLow := kritisList[0]
+				critHigh := kritisList[len(kritisList)-1]
+				warnLow := warnList[0]
+				warnHigh := warnList[len(warnList)-1]
+
+				if checkVal < warnLow.MinThreshold {
+					return model.SeverityKritis, critLow.MinThreshold, critLow.MaxThreshold
+				}
+				if checkVal >= critHigh.MinThreshold {
+					return model.SeverityKritis, critHigh.MinThreshold, critHigh.MaxThreshold
+				}
+				if checkVal >= warnLow.MinThreshold && checkVal < normCfg.MinThreshold {
+					return model.SeverityPeringatan, warnLow.MinThreshold, warnLow.MaxThreshold
+				}
+				if checkVal >= warnHigh.MinThreshold && checkVal < critHigh.MinThreshold {
+					return model.SeverityPeringatan, warnHigh.MinThreshold, warnHigh.MaxThreshold
+				}
+				return model.SeverityNormal, normCfg.MinThreshold, normCfg.MaxThreshold
+			}
+		}
+
+		// Evaluasi umum untuk sensor lainnya
+		// 1. Cek rentang Kritis
+		for _, c := range configs {
+			if c.SeverityLevel == model.SeverityKritis {
+				if (checkVal >= c.MinThreshold && checkVal <= c.MaxThreshold) || (c.MaxThreshold >= 100.0 && checkVal >= c.MinThreshold) {
+					return model.SeverityKritis, c.MinThreshold, c.MaxThreshold
+				}
+			}
+		}
+		// 2. Cek rentang Peringatan
+		for _, c := range configs {
+			if c.SeverityLevel == model.SeverityPeringatan {
+				if (checkVal >= c.MinThreshold && checkVal <= c.MaxThreshold) || (c.MaxThreshold >= 100.0 && checkVal >= c.MinThreshold) {
+					return model.SeverityPeringatan, c.MinThreshold, c.MaxThreshold
+				}
+			}
+		}
+		// 3. Cek rentang Normal
+		for _, c := range configs {
+			if c.SeverityLevel == model.SeverityNormal {
+				if checkVal >= c.MinThreshold && checkVal <= c.MaxThreshold {
+					return model.SeverityNormal, c.MinThreshold, c.MaxThreshold
+				}
+			}
+		}
+	}
+
+	// Fallback ke aturan standar
+	switch sensorType {
+	case "Suhu":
+		if val >= 30.0 {
+			return model.SeverityKritis, 30.0, 100.0
+		} else if val > 26.0 {
+			return model.SeverityPeringatan, 27.0, 29.0
+		}
+		return model.SeverityNormal, 0.0, 26.0
+
+	case "Kelembapan":
+		if val <= 29.0 {
+			return model.SeverityKritis, 0.0, 29.0
+		} else if val >= 71.0 {
+			return model.SeverityKritis, 71.0, 100.0
+		} else if val >= 30.0 && val < 40.0 {
+			return model.SeverityPeringatan, 30.0, 39.0
+		} else if val > 60.0 && val <= 70.0 {
+			return model.SeverityPeringatan, 61.0, 70.0
+		}
+		return model.SeverityNormal, 40.0, 60.0
+
+	case "Asap", "Kebocoran Air", "Gerakan":
+		if val >= 1.0 {
+			return model.SeverityKritis, 1.0, 1.0
+		}
+		return model.SeverityNormal, 0.0, 0.0
+
+	case "Pintu":
+		if val >= 1.0 {
+			if durSec >= 300.0 || (durSec == 0 && val >= 5.0) {
+				return model.SeverityPeringatan, 5.0, 100.0
+			}
+		}
+		return model.SeverityNormal, 0.0, 4.0
+
+	case "Getaran":
+		if val >= 1.0 {
+			if durSec >= 5.0 || (durSec == 0 && val >= 5.0) {
+				return model.SeverityKritis, 5.0, 100.0
+			}
+		}
+		return model.SeverityNormal, 0.0, 4.0
+
+	default:
+		if val > 0 {
+			return model.SeverityPeringatan, 1.0, 100.0
+		}
+		return model.SeverityNormal, 0.0, 100.0
 	}
 }
 
@@ -75,7 +250,6 @@ func (s *SensorService) TriggerDetection(sensorName string, now time.Time) {
 
 	reading, exists := s.liveData[sensorName]
 	if !exists || reading.ActiveSince == nil || now.Sub(reading.LastActive) > windowTimeout {
-		// Sesi baru
 		reading.ActiveSince = &now
 	}
 
@@ -90,30 +264,51 @@ func (s *SensorService) TriggerDetection(sensorName string, now time.Time) {
 	reading.LatchedUntil = now.Add(20 * time.Second)
 	reading.LatchedValue = 1.0
 
-	// Evaluasi ambang batas
 	if sensorName == "Pintu Ruang Server" {
 		if dur >= 300.0 {
-			reading.LatchedStatus = "Peringatan"
+			reading.LatchedStatus = model.SeverityPeringatan
 		} else {
-			reading.LatchedStatus = "Normal"
+			reading.LatchedStatus = model.SeverityNormal
 		}
 	} else if sensorName == "Deteksi Getaran" {
-		// Normal < 5s, Kritis >= 5s
 		if dur >= 5.0 {
-			reading.LatchedStatus = "Kritis"
+			reading.LatchedStatus = model.SeverityKritis
 		} else {
-			reading.LatchedStatus = "Normal"
+			reading.LatchedStatus = model.SeverityNormal
 		}
 	} else {
-		// Gerakan: Kritis saat terdeteksi
-		reading.LatchedStatus = "Kritis"
+		reading.LatchedStatus = model.SeverityKritis
 	}
 
 	s.liveData[sensorName] = reading
 }
 
+// Ambil batas durasi sensor (dalam detik) dari konfigurasi database
+func (s *SensorService) getDurationThresholdSeconds(sensorName string) float64 {
+	if s.sensorRepo != nil {
+		if sensor, err := s.sensorRepo.GetSensorByName(sensorName); err == nil && sensor != nil {
+			if configs, err := s.sensorRepo.GetConfigurationsBySensorID(sensor.ID.String()); err == nil {
+				for _, c := range configs {
+					if sensorName == "Pintu Ruang Server" && c.SeverityLevel == model.SeverityPeringatan && c.MinThreshold > 0 {
+						return c.MinThreshold * 60.0
+					}
+					if sensorName == "Deteksi Getaran" && c.SeverityLevel == model.SeverityKritis && c.MinThreshold > 0 {
+						return c.MinThreshold
+					}
+				}
+			}
+		}
+	}
+	if sensorName == "Pintu Ruang Server" {
+		return 300.0
+	}
+	return 5.0
+}
+
 // Akhiri deteksi fisik dengan hold-time 20 detik
 func (s *SensorService) EndDetection(sensorName string, now time.Time) {
+	thresholdSec := s.getDurationThresholdSeconds(sensorName)
+
 	s.liveMu.Lock()
 	defer s.liveMu.Unlock()
 	if s.liveData == nil {
@@ -130,22 +325,22 @@ func (s *SensorService) EndDetection(sensorName string, now time.Time) {
 	reading.LatchedValue = 1.0
 
 	if sensorName == "Pintu Ruang Server" {
-		if dur >= 300.0 {
-			reading.LatchedStatus = "Peringatan"
+		if dur >= thresholdSec {
+			reading.LatchedStatus = model.SeverityPeringatan
 		} else {
-			reading.LatchedStatus = "Normal"
+			reading.LatchedStatus = model.SeverityNormal
 		}
 	} else if sensorName == "Deteksi Getaran" {
-		if dur >= 5.0 {
-			reading.LatchedStatus = "Kritis"
+		if dur >= thresholdSec {
+			reading.LatchedStatus = model.SeverityKritis
 		} else {
-			reading.LatchedStatus = "Normal"
+			reading.LatchedStatus = model.SeverityNormal
 		}
 	} else {
-		reading.LatchedStatus = "Kritis"
+		reading.LatchedStatus = model.SeverityKritis
 	}
-	// Tetap bernilai 1.0 selama masa hold-time 20 detik jika selain Normal
-	if reading.LatchedStatus != "Normal" {
+
+	if reading.LatchedStatus != model.SeverityNormal {
 		reading.Value = 1.0
 	} else {
 		reading.Value = 0.0
@@ -176,15 +371,17 @@ func (s *SensorService) TriggerEventSensor(sensorName string, severity string, n
 
 // Evaluasi nilai dan status sensor durasi
 func (s *SensorService) EvaluateDurationSensor(sensorName string, now time.Time) (float64, string) {
+	thresholdSec := s.getDurationThresholdSeconds(sensorName)
+
 	s.liveMu.Lock()
 	defer s.liveMu.Unlock()
 	if s.liveData == nil {
-		return 0.0, "Normal"
+		return 0.0, model.SeverityNormal
 	}
 
 	reading, exists := s.liveData[sensorName]
 	if !exists {
-		return 0.0, "Normal"
+		return 0.0, model.SeverityNormal
 	}
 
 	windowTimeout := 3 * time.Second
@@ -203,36 +400,32 @@ func (s *SensorService) EvaluateDurationSensor(sensorName string, now time.Time)
 		reading.ActiveDuration = dur
 
 		if sensorName == "Pintu Ruang Server" {
-			// Threshold Pintu: Terbuka >= 5 Menit (300s) = Peringatan, < 5 Menit = Normal
-			if dur >= 300.0 {
-				reading.LatchedStatus = "Peringatan"
+			if dur >= thresholdSec {
+				reading.LatchedStatus = model.SeverityPeringatan
 				reading.LatchedUntil = now.Add(20 * time.Second)
 				reading.LatchedValue = 1.0
 				currentVal = 1.0
 			} else {
-				reading.LatchedStatus = "Normal"
-				currentVal = 1.0 // Pintu terbuka tapi belum lewat ambang 5 menit
+				reading.LatchedStatus = model.SeverityNormal
+				currentVal = 1.0
 			}
 		} else if sensorName == "Deteksi Getaran" {
-			// Threshold Getaran: Terdeteksi >= 5 Detik = Kritis, < 5 Detik = Normal
-			if dur >= 5.0 {
-				reading.LatchedStatus = "Kritis"
+			if dur >= thresholdSec {
+				reading.LatchedStatus = model.SeverityKritis
 				reading.LatchedUntil = now.Add(20 * time.Second)
 				reading.LatchedValue = 1.0
 				currentVal = 1.0
 			} else {
-				reading.LatchedStatus = "Normal"
-				currentVal = 0.0 // Noise getaran di bawah 5s dianggap Normal / Tidak Terdeteksi
+				reading.LatchedStatus = model.SeverityNormal
+				currentVal = 0.0
 			}
 		} else {
-			// Threshold Gerakan: Normal: Tidak terdeteksi, Kritis: Terdeteksi
-			reading.LatchedStatus = "Kritis"
+			reading.LatchedStatus = model.SeverityKritis
 			reading.LatchedUntil = now.Add(20 * time.Second)
 			reading.LatchedValue = 1.0
 			currentVal = 1.0
 		}
 	} else {
-		// Sensor fisik saat ini diam, cek apakah masih dalam masa hold-time 20 detik
 		if now.Before(reading.LatchedUntil) && reading.LatchedStatus != "" {
 			currentVal = 1.0
 		} else {
@@ -244,7 +437,7 @@ func (s *SensorService) EvaluateDurationSensor(sensorName string, now time.Time)
 		}
 	}
 
-	status := "Normal"
+	status := model.SeverityNormal
 	if now.Before(reading.LatchedUntil) && reading.LatchedStatus != "" {
 		status = reading.LatchedStatus
 	}
@@ -278,14 +471,12 @@ func (s *SensorService) UpdateLiveReading(sensorName string, val float64, t time
 			activeDuration = 0.0
 		}
 
-		// Jika sensor event (Asap, Kebocoran Air) terdeteksi, aktifkan hold-time 20 detik
 		if sensorName == "Deteksi Asap" || sensorName == "Deteksi Kebocoran Air" {
 			latchedUntil = t.Add(20 * time.Second)
 			latchedValue = 1.0
-			latchedStatus = "Kritis"
+			latchedStatus = model.SeverityKritis
 		}
 	} else {
-		// val == 0: Jika masih dalam masa hold-time 20 detik, pertahankan status aktif
 		if t.Before(latchedUntil) && latchedStatus != "" {
 			val = latchedValue
 			if val == 0 {
@@ -344,28 +535,20 @@ type DashboardSensorResponse struct {
 	SensorName   string   `json:"sensor_name"`
 	Unit         string   `json:"unit"`
 	CurrentValue *float64 `json:"current_value"`
-	Status       string   `json:"status"` // Normal, Peringatan, Kritis, Offline
+	Status       string   `json:"status"`
 	MinThreshold float64  `json:"min_threshold"`
 	MaxThreshold float64  `json:"max_threshold"`
 }
 
 func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
-	// 1. Ambil semua sensor
 	sensors, err := s.sensorRepo.GetAllSensorsWithConfig()
 	if err != nil {
 		return nil, err
 	}
+	allConfigsMap, _ := s.sensorRepo.GetAllActiveConfigurations()
 
-	var response []DashboardSensorResponse
+	var result []DashboardSensorResponse
 
-	severityRank := map[string]int{
-		"Offline":    -1,
-		"Normal":     0,
-		"Peringatan": 1,
-		"Kritis":     2,
-	}
-
-	// 2. Loop setiap sensor untuk menyusun data dashboard
 	for _, sensor := range sensors {
 		sensorIDStr := sensor.ID.String()
 
@@ -378,7 +561,6 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 
 		deviceOnline := s.IsDeviceOnline(now)
 
-		// Cek apakah ada data real-time di Live Cache (RAM)
 		if sensor.SensorType == "Getaran" {
 			v, stat := s.EvaluateDurationSensor(sensor.SensorName, now)
 			currentVal = v
@@ -387,7 +569,6 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 				lastUpdate = live.UpdatedAt
 				hasData = true
 			} else if deviceOnline {
-				// SW-420 terpasang fisik di Pin 1 ESP32 dan berstatus standby saat perangkat aktif
 				lastUpdate = s.lastDeviceHeartbeat
 				hasData = true
 			}
@@ -404,7 +585,6 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 			lastUpdate = live.UpdatedAt
 			hasData = true
 
-			// Evaluasi hold-time 20 detik untuk sensor event (Asap, Kebocoran Air, dll.)
 			if now.Before(live.LatchedUntil) && live.LatchedStatus != "" {
 				currentVal = live.LatchedValue
 				if currentVal == 0 {
@@ -413,7 +593,6 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 				durationStatus = live.LatchedStatus
 			}
 		} else {
-			// Fallback: Ambil telemetry terbaru dari database jika belum ada data di RAM
 			telemetry, _ := s.sensorRepo.GetLatestTelemetry(sensorIDStr)
 			if telemetry != nil {
 				currentVal = telemetry.SensorValue
@@ -422,32 +601,25 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 			}
 		}
 
-		// Evaluasi apakah sensor offline:
-		// Sensor berstatus OFFLINE jika:
-		// 1. Perangkat IoT mati / tidak online (!deviceOnline)
-		// 2. Sensor belum pernah mengirim data telemetri (!hasData, misalnya alat belum terhubung fisik)
-		// 3. Data terakhir sensor sudah lebih dari 5 menit yang lalu (timeout)
 		isOffline := false
 		if !deviceOnline || !hasData || now.Sub(lastUpdate) > 5*time.Minute {
 			isOffline = true
 		}
 
-		status := "Normal"
+		status := model.SeverityNormal
 		if isOffline {
-			status = "Offline"
+			status = model.DeviceStatusOffline
 		}
 
-		// Ambil konfigurasi (threshold)
-		configs, _ := s.sensorRepo.GetConfigurationsBySensorID(sensorIDStr)
+		configs := allConfigsMap[sensorIDStr]
 		var activeMin, activeMax float64
 
-		// 1. Tentukan acuan ambang batas normal untuk dashboard (prioritaskan level Normal)
 		for _, config := range configs {
-			if config.SeverityLevel == "Normal" {
+			if config.SeverityLevel == model.SeverityNormal {
 				activeMin = config.MinThreshold
 				activeMax = config.MaxThreshold
 				break
-			} else if config.SeverityLevel == "Peringatan" && activeMin == 0 && activeMax == 0 {
+			} else if config.SeverityLevel == model.SeverityPeringatan && activeMin == 0 && activeMax == 0 {
 				activeMin = config.MinThreshold
 				activeMax = config.MaxThreshold
 			}
@@ -457,55 +629,14 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 			activeMax = configs[0].MaxThreshold
 		}
 
-		// 2. Evaluasi status keparahan jika sensor tidak offline
 		if !isOffline {
-			switch sensor.SensorType {
-			case "Suhu":
-				// Sesuai UI:
-				// Normal: 0 - 26 °C
-				// Peringatan: 27 - 29 °C
-				// Kritis: 30 - 100 °C
-				if currentVal >= 30.0 {
-					status = "Kritis"
-				} else if currentVal > 26.0 {
-					status = "Peringatan"
-				} else {
-					status = "Normal"
-				}
-			case "Kelembapan":
-				// Sesuai UI:
-				// Kritis bawah: <= 29 %RH
-				// Peringatan bawah: 30 - 39 %RH
-				// Normal: 40 - 60 %RH
-				// Peringatan atas: 61 - 70 %RH
-				// Kritis atas: >= 71 %RH
-				if currentVal <= 29.0 || currentVal >= 71.0 {
-					status = "Kritis"
-				} else if (currentVal >= 30.0 && currentVal < 40.0) || (currentVal > 60.0 && currentVal <= 70.0) {
-					status = "Peringatan"
-				} else {
-					status = "Normal"
-				}
-			case "Getaran", "Gerakan", "Pintu":
-				if durationStatus != "" {
-					status = durationStatus
-				}
-			default:
-				if durationStatus != "" {
-					status = durationStatus
-				} else {
-					for _, config := range configs {
-						if currentVal > config.MaxThreshold {
-							if severityRank[config.SeverityLevel] > severityRank[status] {
-								status = config.SeverityLevel
-							}
-						}
-					}
-				}
+			if durationStatus != "" && (sensor.SensorType == "Getaran" || sensor.SensorType == "Gerakan" || sensor.SensorType == "Pintu") {
+				status = durationStatus
+			} else {
+				status, _, _ = EvaluateSensorWithConfigs(sensor.SensorType, currentVal, 0, configs)
 			}
 		}
 
-		// 3. Susun ke dalam format respons (jika offline, current_value bernilai null)
 		var currentValPtr *float64
 		if !isOffline {
 			valCopy := currentVal
@@ -521,13 +652,12 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 			MinThreshold: activeMin,
 			MaxThreshold: activeMax,
 		}
-		response = append(response, card)
+		result = append(result, card)
 	}
 
-	// Sort berdasarkan urutan standar sensorOrderMap
-	sort.Slice(response, func(i, j int) bool {
-		orderI := sensorOrderMap[response[i].SensorName]
-		orderJ := sensorOrderMap[response[j].SensorName]
+	sort.Slice(result, func(i, j int) bool {
+		orderI := sensorOrderMap[result[i].SensorName]
+		orderJ := sensorOrderMap[result[j].SensorName]
 		if orderI == 0 {
 			orderI = 99
 		}
@@ -537,10 +667,10 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 		return orderI < orderJ
 	})
 
-	return response, nil
+	return result, nil
 }
 
-// DTO Riwayat Sensor (Detail Status Perangkat -> Tab Riwayat)
+// Data riwayat sensor
 type SensorHistoryHeader struct {
 	SensorID   string `json:"sensor_id"`
 	SensorCode string `json:"sensor_code"`
@@ -558,17 +688,9 @@ type SensorHistoryItem struct {
 	RecordedAt  time.Time `json:"recorded_at"`
 }
 
-type SensorHistoryPagination struct {
-	CurrentPage int   `json:"current_page"`
-	Limit       int   `json:"limit"`
-	TotalRows   int64 `json:"total_rows"`
-	TotalPages  int   `json:"total_pages"`
-}
-
 type SensorHistoryResponse struct {
 	Sensor     SensorHistoryHeader     `json:"sensor"`
-	Pagination SensorHistoryPagination `json:"pagination"`
-	Total      int64                   `json:"total"`
+	Pagination response.PaginationMeta `json:"pagination"`
 	Data       []SensorHistoryItem     `json:"data"`
 }
 
@@ -584,14 +706,13 @@ var CodeToSensorNameMap = map[string]string{
 	"MOV-01":  "Deteksi Gerakan",
 }
 
-// Ambil riwayat telemetri sensor (versi lama untuk backward compatibility)
+// Ambil riwayat telemetri sensor
 func (s *SensorService) GetSensorHistory(sensorID string, limit int) ([]model.SensorTelemetry, error) {
 	return s.sensorRepo.GetTelemetryHistory(sensorID, limit)
 }
 
-// Ambil riwayat telemetri sensor terstruktur (pagination, date-range, evaluasi kondisi, tanpa pemborosan JSON)
+// Ambil riwayat telemetri sensor dengan paginasi dan filter tanggal
 func (s *SensorService) GetSensorHistoryData(sensorIDQuery string, startDateStr, endDateStr string, page, limit int) (*SensorHistoryResponse, error) {
-	// 1. Tentukan target sensor
 	var targetSensor *model.Sensor
 	sensorIDQuery = strings.TrimSpace(sensorIDQuery)
 
@@ -615,7 +736,6 @@ func (s *SensorService) GetSensorHistoryData(sensorIDQuery string, startDateStr,
 		}
 	}
 
-	// Default ke Suhu Ruang Server jika tidak ada parameter sensor_id yang spesifik
 	if targetSensor == nil {
 		sensor, _ := s.sensorRepo.GetSensorByName("Suhu Ruang Server")
 		if sensor != nil {
@@ -628,15 +748,21 @@ func (s *SensorService) GetSensorHistoryData(sensorIDQuery string, startDateStr,
 		}
 	}
 
+	if page < 1 {
+		page = 1
+	}
+	if limit <= 0 {
+		limit = 8
+	}
+
 	if targetSensor == nil {
 		return &SensorHistoryResponse{
-			Sensor:     SensorHistoryHeader{SensorID: "-", SensorCode: "-", SensorName: "-", Unit: "-", Status: "Offline"},
-			Pagination: SensorHistoryPagination{CurrentPage: page, Limit: limit, TotalRows: 0, TotalPages: 0},
+			Sensor:     SensorHistoryHeader{SensorID: "-", SensorCode: "-", SensorName: "-", Unit: "-", Status: model.DeviceStatusOffline},
+			Pagination: response.PaginationMeta{CurrentPage: page, PerPage: limit, TotalRecords: 0, TotalPages: 0},
 			Data:       []SensorHistoryItem{},
 		}, nil
 	}
 
-	// 2. Parse rentang tanggal (jika disediakan oleh date picker frontend)
 	var startDate, endDate *time.Time
 	if startDateStr != "" {
 		if t, err := time.Parse("2006-01-02", startDateStr); err == nil {
@@ -654,25 +780,16 @@ func (s *SensorService) GetSensorHistoryData(sensorIDQuery string, startDateStr,
 		}
 	}
 
-	// 3. Query telemetri dengan pagination
 	telemetries, totalRows, err := s.sensorRepo.GetTelemetryHistoryPaged(targetSensor.ID.String(), startDate, endDate, page, limit)
 	if err != nil {
 		return nil, err
 	}
 
-	// 4. Hitung pagination
-	if page < 1 {
-		page = 1
-	}
-	if limit <= 0 {
-		limit = 8
-	}
 	totalPages := 0
 	if totalRows > 0 {
 		totalPages = int(math.Ceil(float64(totalRows) / float64(limit)))
 	}
 
-	// 5. Cek status online sensor
 	now := time.Now()
 	isOnline := s.IsDeviceOnline(now)
 	if live, exists := s.GetLiveReading(targetSensor.SensorName); exists {
@@ -687,9 +804,9 @@ func (s *SensorService) GetSensorHistoryData(sensorIDQuery string, startDateStr,
 		isOnline = false
 	}
 
-	sensorStatus := "Offline"
+	sensorStatus := model.DeviceStatusOffline
 	if isOnline {
-		sensorStatus = "Online"
+		sensorStatus = model.DeviceStatusOnline
 	}
 
 	sensorCode := SensorCodeMap[targetSensor.SensorName]
@@ -697,7 +814,6 @@ func (s *SensorService) GetSensorHistoryData(sensorIDQuery string, startDateStr,
 		sensorCode = "-"
 	}
 
-	// 6. Ambil referensi alarm untuk setiap telemetry (jika ada) untuk menentukan level kondisi akurat
 	telemetryIDs := make([]uuid.UUID, 0, len(telemetries))
 	for _, tel := range telemetries {
 		telemetryIDs = append(telemetryIDs, tel.ID)
@@ -716,84 +832,38 @@ func (s *SensorService) GetSensorHistoryData(sensorIDQuery string, startDateStr,
 		}
 	}
 
-	// 7. Mapping item riwayat dengan evaluasi status kondisi
+	configs, _ := s.sensorRepo.GetConfigurationsBySensorID(targetSensor.ID.String())
+
 	var items []SensorHistoryItem
 	for _, tel := range telemetries {
 		val := tel.SensorValue
-		kondisi := "Normal"
-		status := "Online"
+		kondisi := model.SeverityNormal
+		status := model.DeviceStatusOnline
 
 		if alarmLevel, exists := alarmMap[tel.ID]; exists && alarmLevel != "" {
-			if alarmLevel == "Offline" {
-				status = "Offline"
+			if alarmLevel == model.DeviceStatusOffline {
+				status = model.DeviceStatusOffline
 				kondisi = "-"
 			} else {
 				kondisi = alarmLevel
 			}
 		} else {
-			switch targetSensor.SensorType {
-			case "Suhu":
-				if val >= 30.0 {
-					kondisi = "Kritis"
-				} else if val > 26.0 {
-					kondisi = "Peringatan"
-				} else {
-					kondisi = "Normal"
-				}
-			case "Kelembapan":
-				if val <= 29.0 || val >= 71.0 {
-					kondisi = "Kritis"
-				} else if (val >= 30.0 && val < 40.0) || (val > 60.0 && val <= 70.0) {
-					kondisi = "Peringatan"
-				} else {
-					kondisi = "Normal"
-				}
-			case "Asap", "Kebocoran Air":
-				if val > 0 {
-					kondisi = "Kritis"
-				} else {
-					kondisi = "Normal"
-				}
-			case "Pintu":
-				if val >= 5.0 {
-					kondisi = "Peringatan"
-				} else {
-					kondisi = "Normal"
-				}
-			case "Getaran":
-				if val >= 5.0 {
-					kondisi = "Kritis"
-				} else {
-					kondisi = "Normal"
-				}
-			case "Gerakan":
-				if val > 0 {
-					kondisi = "Kritis"
-				} else {
-					kondisi = "Normal"
-				}
-			default:
-				if val > 0 {
-					kondisi = "Peringatan"
-				} else {
-					kondisi = "Normal"
-				}
-			}
+			kondisi, _, _ = EvaluateSensorWithConfigs(targetSensor.SensorType, val, 0, configs)
 		}
 
 		keterangan := utils.GetNormalTelemetryMessage(targetSensor.SensorName, false)
 		if msg, ok := alarmMsgMap[tel.ID]; ok && msg != "" {
 			keterangan = msg
-		} else if status == "Offline" {
-			keterangan = utils.GetDeviceStatusTelemetryMessage(targetSensor.SensorName, "Offline", false)
-		} else if kondisi != "Normal" && kondisi != "-" {
+		} else if status == model.DeviceStatusOffline {
+			keterangan = utils.GetDeviceStatusTelemetryMessage(targetSensor.SensorName, model.DeviceStatusOffline, false)
+		} else if kondisi != model.SeverityNormal && kondisi != "-" {
 			keterangan = utils.GenerateTelemetryMessage(targetSensor.SensorName, targetSensor.SensorType, val, 0)
 		}
 
 		var valPtr *float64
 		var kondisiPtr *string
 
-		if status == "Offline" {
+		if status == model.DeviceStatusOffline {
 			valPtr = nil
 			kondisiPtr = nil
 		} else {
@@ -821,14 +891,13 @@ func (s *SensorService) GetSensorHistoryData(sensorIDQuery string, startDateStr,
 			Unit:       targetSensor.Unit,
 			Status:     sensorStatus,
 		},
-		Pagination: SensorHistoryPagination{
-			CurrentPage: page,
-			Limit:       limit,
-			TotalRows:   totalRows,
-			TotalPages:  totalPages,
+		Pagination: response.PaginationMeta{
+			CurrentPage:  page,
+			PerPage:      limit,
+			TotalRecords: totalRows,
+			TotalPages:   totalPages,
 		},
-		Total: totalRows,
-		Data:  items,
+		Data: items,
 	}, nil
 }
 
@@ -839,7 +908,6 @@ func (s *SensorService) GetAlarms(status string, limit int) ([]model.Alarm, erro
 		return nil, err
 	}
 
-	// Format pesan sistem telemetri alami jika belum tersimpan di database
 	for i := range alarms {
 		if alarms[i].Message == "" {
 			sensorName := ""
@@ -859,21 +927,459 @@ func (s *SensorService) GetAlarms(status string, limit int) ([]model.Alarm, erro
 	return alarms, nil
 }
 
-// DTO untuk Manajemen Sensor
-type SensorThresholdItem struct {
-	Level string `json:"level"`
-	Label string `json:"label"`
+// Request pembaruan threshold sensor
+type ThresholdConfigInput struct {
+	SeverityLevel string   `json:"severity_level" binding:"required"`
+	Value         *float64 `json:"value"`
+	MinThreshold  float64  `json:"min_threshold"`
+	MaxThreshold  float64  `json:"max_threshold"`
 }
 
+type UpdateSensorThresholdRequest struct {
+	SensorID   string                 `json:"sensor_id"`
+	SensorName string                 `json:"sensor_name"`
+	Thresholds []ThresholdConfigInput `json:"thresholds" binding:"required"`
+}
+
+// Detail konfigurasi per baris pada modal Pengaturan Threshold
+type SensorThresholdDetail struct {
+	SeverityLevel string  `json:"severity_level"`
+	Operator      string  `json:"operator"`
+	Value         float64 `json:"value"`
+	MinThreshold  float64 `json:"min_threshold"`
+	MaxThreshold  float64 `json:"max_threshold"`
+	IsEditable    bool    `json:"is_editable"`
+}
+
+// Respons detail konfigurasi threshold per sensor
+type SensorThresholdResponse struct {
+	SensorID   string                  `json:"sensor_id"`
+	SensorCode string                  `json:"sensor_code"`
+	SensorName string                  `json:"sensor_name"`
+	SensorType string                  `json:"sensor_type"`
+	Status     string                  `json:"status"`
+	Unit       string                  `json:"unit"`
+	IsEditable bool                    `json:"is_editable"`
+	Thresholds []SensorThresholdDetail `json:"thresholds"`
+}
+
+// Cek apakah sensor memiliki ambang batas yang dapat diubah oleh pengguna
+func isSensorEditable(sensorType string) bool {
+	switch sensorType {
+	case "Suhu", "Kelembapan", "Pintu", "Getaran":
+		return true
+	default:
+		return false
+	}
+}
+
+// Cari entitas sensor berdasarkan ID UUID, kode pendek (SHU-01, HUM-01), atau nama
+func (s *SensorService) resolveSensor(sensorIDOrCode, sensorName string) (*model.Sensor, error) {
+	var targetSensor *model.Sensor
+	query := strings.TrimSpace(sensorIDOrCode)
+	if query != "" {
+		if mappedName, exists := CodeToSensorNameMap[strings.ToUpper(query)]; exists {
+			targetSensor, _ = s.sensorRepo.GetSensorByName(mappedName)
+		} else {
+			sensors, _ := s.sensorRepo.GetAllSensorsWithConfig()
+			for _, sn := range sensors {
+				if sn.ID.String() == query || strings.EqualFold(sn.SensorName, query) {
+					sCopy := sn
+					targetSensor = &sCopy
+					break
+				}
+			}
+		}
+	}
+	if targetSensor == nil && strings.TrimSpace(sensorName) != "" {
+		nameQuery := strings.TrimSpace(sensorName)
+		if mappedName, exists := CodeToSensorNameMap[strings.ToUpper(nameQuery)]; exists {
+			targetSensor, _ = s.sensorRepo.GetSensorByName(mappedName)
+		} else {
+			targetSensor, _ = s.sensorRepo.GetSensorByName(nameQuery)
+		}
+	}
+	if targetSensor == nil {
+		return nil, errors.New("sensor tidak ditemukan")
+	}
+	return targetSensor, nil
+}
+
+// Ambil konfigurasi threshold sensor saat ini untuk modal Pengaturan Threshold
+func (s *SensorService) GetSensorThreshold(sensorQuery string) (*SensorThresholdResponse, error) {
+	targetSensor, err := s.resolveSensor(sensorQuery, "")
+	if err != nil {
+		return nil, err
+	}
+
+	sensorIDStr := targetSensor.ID.String()
+	configs, _ := s.sensorRepo.GetConfigurationsBySensorID(sensorIDStr)
+
+	now := time.Now()
+	deviceOnline := s.IsDeviceOnline(now)
+	hasData := false
+	lastUpdate := targetSensor.UpdatedAt
+
+	if live, exists := s.GetLiveReading(targetSensor.SensorName); exists {
+		lastUpdate = live.UpdatedAt
+		hasData = true
+	} else if tel, _ := s.sensorRepo.GetLatestTelemetry(sensorIDStr); tel != nil {
+		lastUpdate = tel.RecordedAt
+		hasData = true
+	}
+
+	onlineStatus := model.DeviceStatusOnline
+	if !deviceOnline || !hasData || now.Sub(lastUpdate) > 5*time.Minute {
+		onlineStatus = model.DeviceStatusOffline
+	}
+
+	shortCode := SensorCodeMap[targetSensor.SensorName]
+	if shortCode == "" {
+		shortCode = "-"
+	}
+
+	return &SensorThresholdResponse{
+		SensorID:   sensorIDStr,
+		SensorCode: shortCode,
+		SensorName: targetSensor.SensorName,
+		SensorType: targetSensor.SensorType,
+		Status:     onlineStatus,
+		Unit:       targetSensor.Unit,
+		IsEditable: isSensorEditable(targetSensor.SensorType),
+		Thresholds: buildSensorThresholdDetails(targetSensor.SensorName, targetSensor.SensorType, configs),
+	}, nil
+}
+
+// Perbarui konfigurasi ambang batas sensor di database
+func (s *SensorService) UpdateSensorThresholds(req UpdateSensorThresholdRequest, updatedBy uuid.UUID) (*SensorThresholdResponse, error) {
+	if len(req.Thresholds) == 0 {
+		return nil, errors.New("daftar ambang batas (thresholds) tidak boleh kosong")
+	}
+
+	targetSensor, err := s.resolveSensor(req.SensorID, req.SensorName)
+	if err != nil {
+		return nil, err
+	}
+
+	// Tolak perubahan jika sensor bersifat read-only (Asap, Kebocoran Air, Gerakan)
+	if !isSensorEditable(targetSensor.SensorType) {
+		return nil, fmt.Errorf("ambang batas untuk sensor %s bersifat tetap (read-only) dan tidak dapat diubah", targetSensor.SensorName)
+	}
+
+	for _, t := range req.Thresholds {
+		if t.SeverityLevel != model.SeverityNormal && t.SeverityLevel != model.SeverityPeringatan && t.SeverityLevel != model.SeverityKritis {
+			return nil, fmt.Errorf("severity_level tidak valid: %s (gunakan Normal, Peringatan, atau Kritis)", t.SeverityLevel)
+		}
+	}
+
+	var newConfigs []model.SensorConfiguration
+
+	switch targetSensor.SensorType {
+	case "Suhu":
+		// Validasi & kalkulasi untuk Sensor Suhu (SHU-01 & SHU-02: Normal, Peringatan, Kritis)
+		var normMin, warnMin, critMin float64
+		var hasNorm, hasWarn, hasCrit bool
+		for _, t := range req.Thresholds {
+			val := t.MinThreshold
+			if t.Value != nil {
+				val = *t.Value
+			}
+			switch t.SeverityLevel {
+			case model.SeverityNormal:
+				normMin = val
+				hasNorm = true
+			case model.SeverityPeringatan:
+				warnMin = val
+				hasWarn = true
+			case model.SeverityKritis:
+				critMin = val
+				hasCrit = true
+			}
+		}
+		if !hasNorm || !hasWarn || !hasCrit {
+			return nil, errors.New("pengaturan threshold suhu wajib mencakup level Normal, Peringatan, dan Kritis")
+		}
+		if normMin < 0 {
+			return nil, errors.New("nilai normal suhu tidak boleh negatif")
+		}
+		if warnMin <= normMin {
+			return nil, errors.New("batas peringatan suhu harus lebih besar dari nilai normal")
+		}
+		if critMin <= warnMin {
+			return nil, errors.New("batas kritis suhu harus lebih besar dari batas peringatan")
+		}
+		if critMin > 100 {
+			return nil, errors.New("batas kritis suhu tidak boleh melebihi 100 °C")
+		}
+
+		newConfigs = []model.SensorConfiguration{
+			{
+				SensorID:      targetSensor.ID,
+				SeverityLevel: model.SeverityNormal,
+				MinThreshold:  normMin,
+				MaxThreshold:  math.Max(normMin, warnMin-1),
+				IsActive:      true,
+				UpdatedBy:     updatedBy,
+			},
+			{
+				SensorID:      targetSensor.ID,
+				SeverityLevel: model.SeverityPeringatan,
+				MinThreshold:  warnMin,
+				MaxThreshold:  math.Max(warnMin, critMin-1),
+				IsActive:      true,
+				UpdatedBy:     updatedBy,
+			},
+			{
+				SensorID:      targetSensor.ID,
+				SeverityLevel: model.SeverityKritis,
+				MinThreshold:  critMin,
+				MaxThreshold:  100,
+				IsActive:      true,
+				UpdatedBy:     updatedBy,
+			},
+		}
+
+	case "Kelembapan":
+		// Validasi & kalkulasi untuk Sensor Kelembapan (HUM-01 & HUM-02: 5 batas rentang bawah & atas)
+		var critInputs, warnInputs []ThresholdConfigInput
+		var normInput *ThresholdConfigInput
+		for i := range req.Thresholds {
+			t := req.Thresholds[i]
+			switch t.SeverityLevel {
+			case model.SeverityKritis:
+				critInputs = append(critInputs, t)
+			case model.SeverityPeringatan:
+				warnInputs = append(warnInputs, t)
+			case model.SeverityNormal:
+				tCopy := t
+				normInput = &tCopy
+			}
+		}
+		if len(critInputs) < 2 || len(warnInputs) < 2 || normInput == nil {
+			return nil, errors.New("pengaturan threshold kelembapan wajib mencakup 5 batas: Kritis Bawah, Peringatan Bawah, Normal, Peringatan Atas, dan Kritis Atas")
+		}
+
+		// Ambil angka batas bawah kritis
+		critLowMax := critInputs[0].MaxThreshold
+		if critInputs[0].Value != nil {
+			critLowMax = *critInputs[0].Value
+		} else if critLowMax == 0 && critInputs[0].MinThreshold > 0 {
+			critLowMax = critInputs[0].MinThreshold
+		}
+
+		// Ambil angka batas bawah peringatan
+		warnLowMin := warnInputs[0].MinThreshold
+		if warnInputs[0].Value != nil {
+			warnLowMin = *warnInputs[0].Value
+		}
+
+		// Ambil angka nilai normal
+		normMin := normInput.MinThreshold
+		if normInput.Value != nil {
+			normMin = *normInput.Value
+		}
+
+		// Ambil angka batas atas peringatan
+		warnHighMin := warnInputs[1].MinThreshold
+		if warnInputs[1].Value != nil {
+			warnHighMin = *warnInputs[1].Value
+		}
+
+		// Ambil angka batas atas kritis
+		critHighMin := critInputs[1].MinThreshold
+		if critInputs[1].Value != nil {
+			critHighMin = *critInputs[1].Value
+		}
+
+		// Pastikan urutan bawah ke atas apabila input dikirim tidak berurutan
+		if critLowMax > critHighMin {
+			critLowMax, critHighMin = critHighMin, critLowMax
+		}
+		if warnLowMin > warnHighMin {
+			warnLowMin, warnHighMin = warnHighMin, warnLowMin
+		}
+
+		if critLowMax < 0 {
+			return nil, errors.New("batas bawah kritis kelembapan tidak boleh negatif")
+		}
+		if warnLowMin <= critLowMax {
+			return nil, errors.New("batas bawah peringatan harus lebih besar dari batas bawah kritis")
+		}
+		if normMin <= warnLowMin {
+			return nil, errors.New("nilai normal harus lebih besar dari batas bawah peringatan")
+		}
+		if warnHighMin <= normMin {
+			return nil, errors.New("batas atas peringatan harus lebih besar dari nilai normal")
+		}
+		if critHighMin <= warnHighMin {
+			return nil, errors.New("batas atas kritis harus lebih besar dari batas atas peringatan")
+		}
+		if critHighMin > 100 {
+			return nil, errors.New("batas atas kritis kelembapan tidak boleh melebihi 100 %")
+		}
+
+		newConfigs = []model.SensorConfiguration{
+			{
+				SensorID:      targetSensor.ID,
+				SeverityLevel: model.SeverityKritis,
+				MinThreshold:  0,
+				MaxThreshold:  critLowMax,
+				IsActive:      true,
+				UpdatedBy:     updatedBy,
+			},
+			{
+				SensorID:      targetSensor.ID,
+				SeverityLevel: model.SeverityPeringatan,
+				MinThreshold:  warnLowMin,
+				MaxThreshold:  math.Max(warnLowMin, normMin-1),
+				IsActive:      true,
+				UpdatedBy:     updatedBy,
+			},
+			{
+				SensorID:      targetSensor.ID,
+				SeverityLevel: model.SeverityNormal,
+				MinThreshold:  normMin,
+				MaxThreshold:  math.Max(normMin, warnHighMin-1),
+				IsActive:      true,
+				UpdatedBy:     updatedBy,
+			},
+			{
+				SensorID:      targetSensor.ID,
+				SeverityLevel: model.SeverityPeringatan,
+				MinThreshold:  warnHighMin,
+				MaxThreshold:  math.Max(warnHighMin, critHighMin-1),
+				IsActive:      true,
+				UpdatedBy:     updatedBy,
+			},
+			{
+				SensorID:      targetSensor.ID,
+				SeverityLevel: model.SeverityKritis,
+				MinThreshold:  critHighMin,
+				MaxThreshold:  100,
+				IsActive:      true,
+				UpdatedBy:     updatedBy,
+			},
+		}
+
+	case "Pintu":
+		// Validasi & kalkulasi untuk Sensor Pintu (DOOR-01: Normal dikunci di 0/Tertutup, hanya Peringatan yang dapat diubah)
+		var warnMin float64
+		hasWarn := false
+		for _, t := range req.Thresholds {
+			val := t.MinThreshold
+			if t.Value != nil {
+				val = *t.Value
+			}
+			switch t.SeverityLevel {
+			case model.SeverityNormal:
+				if val != 0 {
+					return nil, errors.New("ambang batas normal pada sensor pintu bersifat tetap (Tertutup) dan tidak dapat diubah")
+				}
+			case model.SeverityPeringatan:
+				warnMin = val
+				hasWarn = true
+			case model.SeverityKritis:
+				return nil, errors.New("sensor pintu hanya memiliki ambang batas Normal dan Peringatan")
+			}
+		}
+		if !hasWarn {
+			return nil, errors.New("pengaturan threshold pintu wajib menyertakan batas Peringatan")
+		}
+		if warnMin < 1 {
+			return nil, errors.New("batas peringatan durasi pintu terbuka minimal 1 menit")
+		}
+		if warnMin > 1440 {
+			return nil, errors.New("batas peringatan durasi pintu terbuka maksimal 1440 menit")
+		}
+
+		newConfigs = []model.SensorConfiguration{
+			{
+				SensorID:      targetSensor.ID,
+				SeverityLevel: model.SeverityNormal,
+				MinThreshold:  0,
+				MaxThreshold:  math.Max(0, warnMin-1),
+				IsActive:      true,
+				UpdatedBy:     updatedBy,
+			},
+			{
+				SensorID:      targetSensor.ID,
+				SeverityLevel: model.SeverityPeringatan,
+				MinThreshold:  warnMin,
+				MaxThreshold:  100,
+				IsActive:      true,
+				UpdatedBy:     updatedBy,
+			},
+		}
+
+	case "Getaran":
+		// Validasi & kalkulasi untuk Sensor Getaran (VBR-01: Normal dikunci di 0/Tidak terdeteksi, hanya Kritis yang dapat diubah)
+		var critMin float64
+		hasCrit := false
+		for _, t := range req.Thresholds {
+			val := t.MinThreshold
+			if t.Value != nil {
+				val = *t.Value
+			}
+			switch t.SeverityLevel {
+			case model.SeverityNormal:
+				if val != 0 {
+					return nil, errors.New("ambang batas normal pada sensor getaran bersifat tetap (Tidak terdeteksi) dan tidak dapat diubah")
+				}
+			case model.SeverityKritis:
+				critMin = val
+				hasCrit = true
+			case model.SeverityPeringatan:
+				return nil, errors.New("sensor getaran hanya memiliki ambang batas Normal dan Kritis")
+			}
+		}
+		if !hasCrit {
+			return nil, errors.New("pengaturan threshold getaran wajib menyertakan batas Kritis")
+		}
+		if critMin < 1 {
+			return nil, errors.New("batas kritis durasi getaran minimal 1 detik")
+		}
+		if critMin > 3600 {
+			return nil, errors.New("batas kritis durasi getaran maksimal 3600 detik")
+		}
+
+		newConfigs = []model.SensorConfiguration{
+			{
+				SensorID:      targetSensor.ID,
+				SeverityLevel: model.SeverityNormal,
+				MinThreshold:  0,
+				MaxThreshold:  math.Max(0, critMin-1),
+				IsActive:      true,
+				UpdatedBy:     updatedBy,
+			},
+			{
+				SensorID:      targetSensor.ID,
+				SeverityLevel: model.SeverityKritis,
+				MinThreshold:  critMin,
+				MaxThreshold:  100,
+				IsActive:      true,
+				UpdatedBy:     updatedBy,
+			},
+		}
+	}
+
+	if err := s.sensorRepo.UpdateSensorConfigurations(targetSensor.ID, newConfigs); err != nil {
+		return nil, err
+	}
+
+	return s.GetSensorThreshold(targetSensor.ID.String())
+}
+
+// Data untuk halaman Manajemen Sensor
 type SensorManagementItem struct {
-	SensorID      string                `json:"sensor_id"`
-	SensorCode    string                `json:"sensor_code"`
-	SensorName    string                `json:"sensor_name"`
-	Unit          string                `json:"unit"`
-	CurrentValue  *float64              `json:"current_value"`
-	Status        string                `json:"status"`
-	ThresholdList []SensorThresholdItem `json:"threshold_list"`
-	sensorType    string
+	SensorID     string                  `json:"sensor_id"`
+	SensorCode   string                  `json:"sensor_code"`
+	SensorName   string                  `json:"sensor_name"`
+	Unit         string                  `json:"unit"`
+	CurrentValue *float64                `json:"current_value"`
+	Status       string                  `json:"status"`
+	IsEditable   bool                    `json:"is_editable"`
+	Thresholds   []SensorThresholdDetail `json:"thresholds"`
+	sensorType   string
 }
 
 type SensorManagementSummary struct {
@@ -911,87 +1417,229 @@ var sensorOrderMap = map[string]int{
 	"Deteksi Kebocoran Air":   9,
 }
 
-func formatSensorThreshold(sensorName string) []SensorThresholdItem {
-	switch sensorName {
-	case "Suhu Ruang Server", "Suhu Rak Server":
-		return []SensorThresholdItem{
-			{Level: "Normal", Label: "Normal: ≥ 0 °C"},
-			{Level: "Peringatan", Label: "Peringatan: ≥ 27 °C"},
-			{Level: "Kritis", Label: "Kritis: ≥ 30 °C"},
-		}
-
-	case "Kelembapan Ruang Server", "Kelembapan Rak Server":
-		return []SensorThresholdItem{
-			{Level: "Normal", Label: "Normal: ≥ 40 %"},
-			{Level: "Peringatan", Label: "Peringatan: ≥ 30 % & ≥ 61 %"},
-			{Level: "Kritis", Label: "Kritis: ≤ 29 & ≥ 71 %"},
-		}
-
-	case "Deteksi Asap":
-		return []SensorThresholdItem{
-			{Level: "Normal", Label: "Normal: Tidak Terdeteksi"},
-			{Level: "Kritis", Label: "Kritis: Terdeteksi"},
-		}
-
-	case "Pintu Ruang Server":
-		return []SensorThresholdItem{
-			{Level: "Normal", Label: "Normal: Tertutup"},
-			{Level: "Peringatan", Label: "Peringatan: Terbuka ≥ 5 Menit"},
-		}
-
-	case "Deteksi Getaran":
-		return []SensorThresholdItem{
-			{Level: "Normal", Label: "Normal: Tidak terdeteksi"},
-			{Level: "Kritis", Label: "Kritis: Terdeteksi ≥ 5 detik"},
-		}
-
-	case "Deteksi Kebocoran Air":
-		return []SensorThresholdItem{
-			{Level: "Normal", Label: "Normal: Tidak Terdeteksi"},
-			{Level: "Kritis", Label: "Kritis: Terdeteksi"},
-		}
-
-	case "Deteksi Gerakan":
-		return []SensorThresholdItem{
-			{Level: "Normal", Label: "Normal: Tidak terdeteksi"},
-			{Level: "Kritis", Label: "Kritis: Terdeteksi"},
-		}
-
-	default:
-		return []SensorThresholdItem{}
-	}
-}
-
-func formatKondisi(_, sensorType string, val float64, isOffline bool) string {
-	if isOffline {
-		return "-"
-	}
-
+// Bangun struktur data threshold numerik murni secara dinamis dari konfigurasi database
+func buildSensorThresholdDetails(sensorName, sensorType string, configs []model.SensorConfiguration) []SensorThresholdDetail {
 	switch sensorType {
 	case "Suhu":
-		return fmt.Sprintf("%.1f °C", val)
+		normMin, normMax := 0.0, 26.0
+		warnMin, warnMax := 27.0, 29.0
+		critMin, critMax := 30.0, 100.0
+		for _, c := range configs {
+			switch c.SeverityLevel {
+			case model.SeverityNormal:
+				normMin, normMax = c.MinThreshold, c.MaxThreshold
+			case model.SeverityPeringatan:
+				warnMin, warnMax = c.MinThreshold, c.MaxThreshold
+			case model.SeverityKritis:
+				critMin, critMax = c.MinThreshold, c.MaxThreshold
+			}
+		}
+		return []SensorThresholdDetail{
+			{
+				SeverityLevel: model.SeverityNormal,
+				Operator:      ">=",
+				Value:         normMin,
+				MinThreshold:  normMin,
+				MaxThreshold:  normMax,
+				IsEditable:    true,
+			},
+			{
+				SeverityLevel: model.SeverityPeringatan,
+				Operator:      ">=",
+				Value:         warnMin,
+				MinThreshold:  warnMin,
+				MaxThreshold:  warnMax,
+				IsEditable:    true,
+			},
+			{
+				SeverityLevel: model.SeverityKritis,
+				Operator:      ">=",
+				Value:         critMin,
+				MinThreshold:  critMin,
+				MaxThreshold:  critMax,
+				IsEditable:    true,
+			},
+		}
+
 	case "Kelembapan":
-		return fmt.Sprintf("%.1f %%", val)
+		critLowMin, critLowMax := 0.0, 29.0
+		warnLowMin, warnLowMax := 30.0, 39.0
+		normMin, normMax := 40.0, 60.0
+		warnHighMin, warnHighMax := 61.0, 70.0
+		critHighMin, critHighMax := 71.0, 100.0
+
+		if len(configs) > 0 {
+			sorted := make([]model.SensorConfiguration, len(configs))
+			copy(sorted, configs)
+			sort.Slice(sorted, func(i, j int) bool {
+				return sorted[i].MinThreshold < sorted[j].MinThreshold
+			})
+
+			var kritisList, warnList []model.SensorConfiguration
+			for _, c := range sorted {
+				switch c.SeverityLevel {
+				case model.SeverityKritis:
+					kritisList = append(kritisList, c)
+				case model.SeverityPeringatan:
+					warnList = append(warnList, c)
+				case model.SeverityNormal:
+					normMin, normMax = c.MinThreshold, c.MaxThreshold
+				}
+			}
+			if len(kritisList) >= 2 {
+				critLowMin, critLowMax = kritisList[0].MinThreshold, kritisList[0].MaxThreshold
+				critHighMin, critHighMax = kritisList[len(kritisList)-1].MinThreshold, kritisList[len(kritisList)-1].MaxThreshold
+			}
+			if len(warnList) >= 2 {
+				warnLowMin, warnLowMax = warnList[0].MinThreshold, warnList[0].MaxThreshold
+				warnHighMin, warnHighMax = warnList[len(warnList)-1].MinThreshold, warnList[len(warnList)-1].MaxThreshold
+			}
+		}
+
+		return []SensorThresholdDetail{
+			{
+				SeverityLevel: model.SeverityKritis,
+				Operator:      "<=",
+				Value:         critLowMax,
+				MinThreshold:  critLowMin,
+				MaxThreshold:  critLowMax,
+				IsEditable:    true,
+			},
+			{
+				SeverityLevel: model.SeverityPeringatan,
+				Operator:      ">=",
+				Value:         warnLowMin,
+				MinThreshold:  warnLowMin,
+				MaxThreshold:  warnLowMax,
+				IsEditable:    true,
+			},
+			{
+				SeverityLevel: model.SeverityNormal,
+				Operator:      ">=",
+				Value:         normMin,
+				MinThreshold:  normMin,
+				MaxThreshold:  normMax,
+				IsEditable:    true,
+			},
+			{
+				SeverityLevel: model.SeverityPeringatan,
+				Operator:      ">=",
+				Value:         warnHighMin,
+				MinThreshold:  warnHighMin,
+				MaxThreshold:  warnHighMax,
+				IsEditable:    true,
+			},
+			{
+				SeverityLevel: model.SeverityKritis,
+				Operator:      ">=",
+				Value:         critHighMin,
+				MinThreshold:  critHighMin,
+				MaxThreshold:  critHighMax,
+				IsEditable:    true,
+			},
+		}
+
 	case "Pintu":
-		if val > 0 {
-			return "Terbuka"
+		warnMin, warnMax := 5.0, 100.0
+		for _, c := range configs {
+			if c.SeverityLevel == model.SeverityPeringatan && c.MinThreshold > 0 {
+				warnMin, warnMax = c.MinThreshold, c.MaxThreshold
+			}
 		}
-		return "Tertutup"
+		return []SensorThresholdDetail{
+			{
+				SeverityLevel: model.SeverityNormal,
+				Operator:      "=",
+				Value:         0,
+				MinThreshold:  0,
+				MaxThreshold:  math.Max(0, warnMin-1),
+				IsEditable:    false,
+			},
+			{
+				SeverityLevel: model.SeverityPeringatan,
+				Operator:      ">=",
+				Value:         warnMin,
+				MinThreshold:  warnMin,
+				MaxThreshold:  warnMax,
+				IsEditable:    true,
+			},
+		}
+
+	case "Getaran":
+		critMin, critMax := 5.0, 100.0
+		for _, c := range configs {
+			if c.SeverityLevel == model.SeverityKritis && c.MinThreshold > 0 {
+				critMin, critMax = c.MinThreshold, c.MaxThreshold
+			}
+		}
+		return []SensorThresholdDetail{
+			{
+				SeverityLevel: model.SeverityNormal,
+				Operator:      "=",
+				Value:         0,
+				MinThreshold:  0,
+				MaxThreshold:  math.Max(0, critMin-1),
+				IsEditable:    false,
+			},
+			{
+				SeverityLevel: model.SeverityKritis,
+				Operator:      ">=",
+				Value:         critMin,
+				MinThreshold:  critMin,
+				MaxThreshold:  critMax,
+				IsEditable:    true,
+			},
+		}
+
+	case "Kebocoran Air":
+		return []SensorThresholdDetail{
+			{
+				SeverityLevel: model.SeverityNormal,
+				Operator:      "=",
+				Value:         0,
+				MinThreshold:  0,
+				MaxThreshold:  0,
+				IsEditable:    false,
+			},
+			{
+				SeverityLevel: model.SeverityKritis,
+				Operator:      ">=",
+				Value:         1,
+				MinThreshold:  1,
+				MaxThreshold:  1,
+				IsEditable:    false,
+			},
+		}
+
 	default:
-		// Alert / boolean sensors: Asap, Getaran, Kebocoran Air, Gerakan
-		if val > 0 {
-			return "Terdeteksi"
+		return []SensorThresholdDetail{
+			{
+				SeverityLevel: model.SeverityNormal,
+				Operator:      "=",
+				Value:         0,
+				MinThreshold:  0,
+				MaxThreshold:  0,
+				IsEditable:    false,
+			},
+			{
+				SeverityLevel: model.SeverityKritis,
+				Operator:      ">=",
+				Value:         1,
+				MinThreshold:  1,
+				MaxThreshold:  1,
+				IsEditable:    false,
+			},
 		}
-		return "Tidak Terdeteksi"
 	}
 }
 
-// Ambil data tabel Manajemen Sensor (lengkap dengan 9 sensor dan threshold terstandarisasi)
+// Ambil data tabel Manajemen Sensor
 func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, statusFilter string) (*SensorManagementResponse, error) {
 	sensors, err := s.sensorRepo.GetAllSensorsWithConfig()
 	if err != nil {
 		return nil, err
 	}
+	allConfigsMap, _ := s.sensorRepo.GetAllActiveConfigurations()
 
 	now := time.Now()
 	deviceOnline := s.IsDeviceOnline(now)
@@ -1002,6 +1650,7 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 
 	for _, sensor := range sensors {
 		sensorIDStr := sensor.ID.String()
+		configs := allConfigsMap[sensorIDStr]
 		currentVal := 0.0
 		lastUpdate := sensor.UpdatedAt
 		hasData := false
@@ -1052,58 +1701,16 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 			isOffline = true
 		}
 
-		status := "Normal"
+		status := model.SeverityNormal
 		if isOffline {
-			status = "Offline"
+			status = model.DeviceStatusOffline
 			offlineCount++
 		} else {
 			onlineCount++
-			switch sensor.SensorType {
-			case "Suhu":
-				if currentVal >= 30.0 {
-					status = "Kritis"
-				} else if currentVal > 26.0 {
-					status = "Peringatan"
-				} else {
-					status = "Normal"
-				}
-			case "Kelembapan":
-				if currentVal <= 29.0 || currentVal >= 71.0 {
-					status = "Kritis"
-				} else if (currentVal >= 30.0 && currentVal < 40.0) || (currentVal > 60.0 && currentVal <= 70.0) {
-					status = "Peringatan"
-				} else {
-					status = "Normal"
-				}
-			case "Getaran", "Gerakan":
-				if durationStatus != "" {
-					status = durationStatus
-				}
-			case "Pintu":
-				if durationStatus != "" {
-					status = durationStatus
-				} else if currentVal > 0 {
-					status = "Peringatan"
-				} else {
-					status = "Normal"
-				}
-			case "Asap", "Kebocoran Air":
-				if currentVal > 0 {
-					status = "Kritis"
-				} else {
-					status = "Normal"
-				}
-			default:
-				if durationStatus != "" {
-					status = durationStatus
-				} else {
-					configs, _ := s.sensorRepo.GetConfigurationsBySensorID(sensorIDStr)
-					for _, config := range configs {
-						if currentVal > config.MaxThreshold {
-							status = config.SeverityLevel
-						}
-					}
-				}
+			if durationStatus != "" && (sensor.SensorType == "Getaran" || sensor.SensorType == "Gerakan" || sensor.SensorType == "Pintu") {
+				status = durationStatus
+			} else {
+				status, _, _ = EvaluateSensorWithConfigs(sensor.SensorType, currentVal, 0, configs)
 			}
 		}
 
@@ -1112,7 +1719,7 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 			shortCode = "-"
 		}
 
-		thresholdList := formatSensorThreshold(sensor.SensorName)
+		thresholds := buildSensorThresholdDetails(sensor.SensorName, sensor.SensorType, configs)
 
 		var currentValPtr *float64
 		if !isOffline {
@@ -1121,20 +1728,21 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 		}
 
 		item := SensorManagementItem{
-			SensorID:      sensorIDStr,
-			SensorCode:    shortCode,
-			SensorName:    sensor.SensorName,
-			Unit:          sensor.Unit,
-			CurrentValue:  currentValPtr,
-			Status:        status,
-			ThresholdList: thresholdList,
-			sensorType:    sensor.SensorType,
+			SensorID:     sensorIDStr,
+			SensorCode:   shortCode,
+			SensorName:   sensor.SensorName,
+			Unit:         sensor.Unit,
+			CurrentValue: currentValPtr,
+			Status:       status,
+			IsEditable:   isSensorEditable(sensor.SensorType),
+			Thresholds:   thresholds,
+			sensorType:   sensor.SensorType,
 		}
 
 		allItems = append(allItems, item)
 	}
 
-	// Filter pencarian dan dropdown
+	// Filter pencarian dan tipe sensor
 	search = strings.ToLower(strings.TrimSpace(search))
 	sensorTypeFilter = strings.ToUpper(strings.TrimSpace(sensorTypeFilter))
 	statusFilter = strings.ToUpper(strings.TrimSpace(statusFilter))
@@ -1142,41 +1750,19 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 	var filtered []SensorManagementItem
 	for _, item := range allItems {
 		if sensorTypeFilter != "" && sensorTypeFilter != "ALL" && sensorTypeFilter != "SEMUA" {
-			matchType := strings.EqualFold(item.sensorType, sensorTypeFilter)
-			if (sensorTypeFilter == "TEMP" || sensorTypeFilter == "TEMPERATURE") && item.sensorType == "Suhu" {
-				matchType = true
-			}
-			if (sensorTypeFilter == "HUM" || sensorTypeFilter == "HUMIDITY") && item.sensorType == "Kelembapan" {
-				matchType = true
-			}
-			if sensorTypeFilter == "SMOKE" && item.sensorType == "Asap" {
-				matchType = true
-			}
-			if sensorTypeFilter == "DOOR" && item.sensorType == "Pintu" {
-				matchType = true
-			}
-			if (sensorTypeFilter == "VIB" || sensorTypeFilter == "VIBRATION") && item.sensorType == "Getaran" {
-				matchType = true
-			}
-			if (sensorTypeFilter == "WATER" || sensorTypeFilter == "WATER_LEAK") && item.sensorType == "Kebocoran Air" {
-				matchType = true
-			}
-			if (sensorTypeFilter == "MOTION") && item.sensorType == "Gerakan" {
-				matchType = true
-			}
-			if !matchType {
+			if !strings.EqualFold(item.sensorType, sensorTypeFilter) {
 				continue
 			}
 		}
 
 		if statusFilter != "" && statusFilter != "ALL" && statusFilter != "SEMUA" {
-			if strings.EqualFold(statusFilter, "ONLINE") && strings.EqualFold(item.Status, "OFFLINE") {
+			if strings.EqualFold(statusFilter, model.DeviceStatusOnline) && strings.EqualFold(item.Status, model.DeviceStatusOffline) {
 				continue
 			}
-			if strings.EqualFold(statusFilter, "OFFLINE") && !strings.EqualFold(item.Status, "OFFLINE") {
+			if strings.EqualFold(statusFilter, model.DeviceStatusOffline) && !strings.EqualFold(item.Status, model.DeviceStatusOffline) {
 				continue
 			}
-			if !strings.EqualFold(statusFilter, "ONLINE") && !strings.EqualFold(statusFilter, "OFFLINE") {
+			if !strings.EqualFold(statusFilter, model.DeviceStatusOnline) && !strings.EqualFold(statusFilter, model.DeviceStatusOffline) {
 				if !strings.EqualFold(item.Status, statusFilter) {
 					continue
 				}
@@ -1194,7 +1780,6 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 		filtered = append(filtered, item)
 	}
 
-	// Sort berdasarkan urutan standar sensorOrderMap
 	sort.Slice(filtered, func(i, j int) bool {
 		orderI := sensorOrderMap[filtered[i].SensorName]
 		orderJ := sensorOrderMap[filtered[j].SensorName]
@@ -1216,4 +1801,3 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 		Data: filtered,
 	}, nil
 }
-

@@ -7,9 +7,12 @@ import (
 	"strconv"
 	"strings"
 
+	"server-room-auth/internal/model"
 	"server-room-auth/internal/service"
+	"server-room-auth/pkg/response"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 type SensorHandler struct {
@@ -20,34 +23,23 @@ func NewSensorHandler(service *service.SensorService) *SensorHandler {
 	return &SensorHandler{sensorService: service}
 }
 
-// Mengembalikan data sensor dashboard
+// Ambil data sensor dashboard
 func (h *SensorHandler) GetDashboardSensors(c *gin.Context) {
 	if h.sensorService == nil {
-		c.JSON(http.StatusOK, gin.H{
-			"success": true,
-			"message": "Berhasil mengambil data dashboard",
-			"data":    []any{},
-		})
+		response.Success(c, http.StatusOK, "Berhasil mengambil data dashboard", []any{})
 		return
 	}
 
 	data, err := h.sensorService.GetDashboardData()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"success": false,
-			"error":   "Gagal mengambil data sensor dashboard",
-		})
+		response.Error(c, http.StatusInternalServerError, "Gagal mengambil data sensor dashboard", "ERR_FETCH_DASHBOARD", err.Error())
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "Berhasil mengambil data dashboard",
-		"data":    data,
-	})
+	response.Success(c, http.StatusOK, "Berhasil mengambil data dashboard", data)
 }
 
-// Mengembalikan riwayat telemetri sensor (Detail Status Perangkat -> Tab Riwayat)
+// Ambil riwayat telemetri sensor
 func (h *SensorHandler) GetSensorHistory(c *gin.Context) {
 	if h.sensorService == nil {
 		c.JSON(http.StatusOK, gin.H{
@@ -58,13 +50,13 @@ func (h *SensorHandler) GetSensorHistory(c *gin.Context) {
 				"sensor_code": "-",
 				"sensor_name": "-",
 				"unit":        "-",
-				"status":      "Offline",
+				"status":      model.DeviceStatusOffline,
 			},
-			"pagination": gin.H{
-				"current_page": 1,
-				"limit":        8,
-				"total_rows":   0,
-				"total_pages":  0,
+			"pagination": response.PaginationMeta{
+				CurrentPage:  1,
+				PerPage:      8,
+				TotalRecords: 0,
+				TotalPages:   0,
 			},
 			"data": []any{},
 		})
@@ -82,10 +74,7 @@ func (h *SensorHandler) GetSensorHistory(c *gin.Context) {
 
 	res, err := h.sensorService.GetSensorHistoryData(sensorID, startDate, endDate, page, limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"success": false,
-			"error":   "Gagal mengambil riwayat sensor: " + err.Error(),
-		})
+		response.Error(c, http.StatusInternalServerError, "Gagal mengambil riwayat sensor", "ERR_FETCH_SENSOR_HISTORY", err.Error())
 		return
 	}
 
@@ -94,18 +83,78 @@ func (h *SensorHandler) GetSensorHistory(c *gin.Context) {
 		"message":    "Riwayat data sensor berhasil dimuat",
 		"sensor":     res.Sensor,
 		"pagination": res.Pagination,
-		"total":      res.Total,
 		"data":       res.Data,
 	})
+}
+
+// Ambil konfigurasi ambang batas sensor saat ini
+func (h *SensorHandler) GetSensorThreshold(c *gin.Context) {
+	if h.sensorService == nil {
+		response.Success(c, http.StatusOK, "Data konfigurasi threshold sensor berhasil dimuat", nil)
+		return
+	}
+
+	sensorQuery := c.Param("id")
+	if sensorQuery == "" {
+		sensorQuery = c.Query("sensor_id")
+	}
+	if sensorQuery == "" {
+		sensorQuery = c.Query("sensor_code")
+	}
+	if sensorQuery == "" {
+		sensorQuery = c.Query("sensor_name")
+	}
+	if strings.TrimSpace(sensorQuery) == "" {
+		response.Error(c, http.StatusBadRequest, "Parameter sensor_id atau sensor_code wajib diisi", "ERR_MISSING_SENSOR_ID", "")
+		return
+	}
+
+	res, err := h.sensorService.GetSensorThreshold(sensorQuery)
+	if err != nil {
+		response.Error(c, http.StatusNotFound, err.Error(), "ERR_SENSOR_NOT_FOUND", "")
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Data konfigurasi threshold sensor berhasil dimuat", res)
+}
+
+// Perbarui konfigurasi ambang batas sensor
+func (h *SensorHandler) UpdateSensorThreshold(c *gin.Context) {
+	if h.sensorService == nil {
+		response.Success(c, http.StatusOK, "Threshold ambang batas sensor berhasil diperbarui", nil)
+		return
+	}
+
+	var req service.UpdateSensorThresholdRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, http.StatusBadRequest, "Format request threshold tidak valid", "ERR_INVALID_PAYLOAD", err.Error())
+		return
+	}
+
+	if strings.TrimSpace(req.SensorID) == "" && c.Param("id") != "" {
+		req.SensorID = c.Param("id")
+	}
+
+	var updatedBy uuid.UUID
+	if uidStr := c.GetString("user_id"); uidStr != "" {
+		if parsed, err := uuid.Parse(uidStr); err == nil {
+			updatedBy = parsed
+		}
+	}
+
+	res, err := h.sensorService.UpdateSensorThresholds(req, updatedBy)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_UPDATE_THRESHOLD", "")
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Threshold ambang batas sensor berhasil diperbarui", res)
 }
 
 // Export riwayat sensor ke format Excel (.xlsx) atau PDF (.pdf)
 func (h *SensorHandler) ExportSensorHistory(c *gin.Context) {
 	if h.sensorService == nil {
-		c.JSON(http.StatusOK, gin.H{
-			"success": true,
-			"message": "Export riwayat data sensor berhasil digenerate",
-		})
+		response.Success(c, http.StatusOK, "Export riwayat data sensor berhasil digenerate", nil)
 		return
 	}
 
@@ -123,10 +172,7 @@ func (h *SensorHandler) ExportSensorHistory(c *gin.Context) {
 
 	fileBytes, fileName, contentType, err := h.sensorService.ExportSensorHistory(sensorQuery, startDate, endDate, format)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"success": false,
-			"error":   "Gagal mengekspor riwayat sensor: " + err.Error(),
-		})
+		response.Error(c, http.StatusInternalServerError, "Gagal mengekspor riwayat sensor", "ERR_EXPORT_SENSOR", err.Error())
 		return
 	}
 
@@ -139,84 +185,57 @@ func (h *SensorHandler) ExportSensorHistory(c *gin.Context) {
 	c.Data(http.StatusOK, contentType, fileBytes)
 }
 
-// ImportSensorHistory menangani upload file riwayat sensor (.xlsx atau .pdf)
+// Import riwayat sensor dari file (.xlsx atau .pdf)
 func (h *SensorHandler) ImportSensorHistory(c *gin.Context) {
 	if h.sensorService == nil {
-		c.JSON(http.StatusOK, gin.H{
-			"success": true,
-			"message": "Import riwayat data sensor berhasil diproses",
-		})
+		response.Success(c, http.StatusOK, "Import riwayat data sensor berhasil diproses", nil)
 		return
 	}
 
 	file, fileHeader, err := c.Request.FormFile("file")
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   "File tidak ditemukan dalam request. Pastikan field form 'file' telah disertakan.",
-		})
+		response.Error(c, http.StatusBadRequest, "File tidak ditemukan dalam request. Pastikan field form 'file' telah disertakan.", "ERR_MISSING_FILE", "")
 		return
 	}
 	defer file.Close()
 
 	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
 	if ext != ".xlsx" && ext != ".pdf" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   "Format file tidak didukung. Format yang didukung: .xlsx, .pdf",
-		})
+		response.Error(c, http.StatusBadRequest, "Format file tidak didukung. Format yang didukung: .xlsx, .pdf", "ERR_UNSUPPORTED_FILE_FORMAT", "")
 		return
 	}
 
 	result, err := h.sensorService.ImportSensorHistory(file, fileHeader.Filename)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   err.Error(),
-		})
+		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_IMPORT_SENSOR", "")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": fmt.Sprintf("Berhasil mengimpor %d baris data riwayat sensor (%d data baru disimpan, %d data duplikat dilewati)",
-			result.TotalRows, result.ImportedRows, result.SkippedRows),
-		"data": result,
-	})
+	msg := fmt.Sprintf("Berhasil mengimpor %d baris data riwayat sensor (%d data baru disimpan, %d data duplikat dilewati)",
+		result.TotalRows, result.ImportedRows, result.SkippedRows)
+	response.Success(c, http.StatusOK, msg, result)
 }
 
-// Mengembalikan daftar alarm
+// Ambil daftar alarm
 func (h *SensorHandler) GetAlarms(c *gin.Context) {
 	if h.sensorService == nil {
-		c.JSON(http.StatusOK, gin.H{
-			"success": true,
-			"message": "Daftar alarm/peringatan berhasil dimuat",
-			"data":    []any{},
-		})
+		response.Success(c, http.StatusOK, "Daftar alarm/peringatan berhasil dimuat", []any{})
 		return
 	}
 
 	status := c.Query("status")
-	limitStr := c.DefaultQuery("limit", "50")
-	limit, _ := strconv.Atoi(limitStr)
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
 
 	alarms, err := h.sensorService.GetAlarms(status, limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"success": false,
-			"error":   "Gagal mengambil daftar alarm",
-		})
+		response.Error(c, http.StatusInternalServerError, "Gagal mengambil daftar alarm", "ERR_FETCH_ALARMS", err.Error())
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "Daftar alarm/peringatan berhasil dimuat",
-		"data":    alarms,
-	})
+	response.Success(c, http.StatusOK, "Daftar alarm/peringatan berhasil dimuat", alarms)
 }
 
-// Mengembalikan data tabel Manajemen Sensor (tabel 9 sensor + KPI summary)
+// Ambil data tabel Manajemen Sensor
 func (h *SensorHandler) GetSensorManagement(c *gin.Context) {
 	if h.sensorService == nil {
 		c.JSON(http.StatusOK, gin.H{
@@ -244,10 +263,7 @@ func (h *SensorHandler) GetSensorManagement(c *gin.Context) {
 
 	res, err := h.sensorService.GetSensorManagementData(search, sensorType, status)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"success": false,
-			"message": "Gagal memuat data manajemen sensor: " + err.Error(),
-		})
+		response.Error(c, http.StatusInternalServerError, "Gagal memuat data manajemen sensor", "ERR_FETCH_SENSOR_MANAGEMENT", err.Error())
 		return
 	}
 
@@ -258,4 +274,3 @@ func (h *SensorHandler) GetSensorManagement(c *gin.Context) {
 		"data":    res.Data,
 	})
 }
-

@@ -1,7 +1,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"server-room-auth/internal/config"
 	"server-room-auth/internal/handler"
@@ -14,15 +21,15 @@ import (
 )
 
 func main() {
-	// 1. Load Konfigurasi
+	// 1. Load konfigurasi
 	config.LoadConfig()
 
-	// 2. Init Utilitas & Database
+	// 2. Inisialisasi utilitas dan database
 	jwt.InitJWTSecret(config.AppConfig.JWTSecret)
 	database.InitDB()
-	
-	// AutoMigrate untuk memastikan struktur tabel terbaru
-	database.DB.AutoMigrate(
+
+	// AutoMigrate struktur tabel
+	if err := database.DB.AutoMigrate(
 		&model.User{},
 		&model.Sensor{},
 		&model.SensorConfiguration{},
@@ -32,13 +39,15 @@ func main() {
 		&model.HelpdeskTicket{},
 		&model.AuditLog{},
 		&model.AccessLog{},
-	)
-	
-	// Jalankan Seeder
+	); err != nil {
+		log.Fatalf("Gagal migrasi skema database: %v", err)
+	}
+
+	// Jalankan seeder awal
 	database.SeedUsers()
 	database.SeedSensors()
 
-	// 3. Init Dependency Injection
+	// 3. Inisialisasi dependency injection
 	userRepo := repository.NewUserRepository()
 	authService := service.NewAuthService(userRepo)
 	authHandler := handler.NewAuthHandler(authService)
@@ -51,26 +60,55 @@ func main() {
 	accessLogService := service.NewAccessLogService(accessLogRepo)
 	accessLogHandler := handler.NewAccessLogHandler(accessLogService)
 
-	// Mulai Layanan Pengingat Berkala Tiket Open (Critical & Emergency) ke Telegram
-	telegramReminder := service.NewTelegramReminderService(sensorRepo, sensorService)
-	telegramReminder.Start()
-
-	// Mulai MQTT Subscriber untuk menangkap data sensor real-time (ESP32)
-	mqttSubscriber := service.NewMQTTSubscriber(sensorRepo, sensorService)
-	mqttSubscriber.Start()
-
-	// Mulai Telegram Bot Listener
-	telegramBot := service.NewTelegramBotService(sensorService, sensorRepo)
-	telegramBot.StartBotListener()
+	helpdeskRepo := repository.NewHelpdeskRepository(database.DB)
+	helpdeskService := service.NewHelpdeskService(helpdeskRepo)
+	helpdeskHandler := handler.NewHelpdeskHandler(helpdeskService)
 
 	userService := service.NewUserService(userRepo)
 	userHandler := handler.NewUserHandler(userService)
 
-	// 4. Setup Router
-	r := router.SetupRouter(authHandler, sensorHandler, accessLogHandler, userHandler)
+	// Mulai worker pengingat berkala tiket terbuka
+	telegramReminder := service.NewTelegramReminderService(sensorRepo, sensorService)
+	telegramReminder.Start()
 
-	// 5. Jalankan Server
+	// Mulai MQTT subscriber untuk menangkap telemetri sensor
+	mqttSubscriber := service.NewMQTTSubscriber(sensorRepo, sensorService)
+	mqttSubscriber.Start()
+
+	// Mulai listener bot Telegram
+	telegramBot := service.NewTelegramBotService(sensorService, sensorRepo)
+	telegramBot.StartBotListener()
+
+	// 4. Setup router dan HTTP server
+	r := router.SetupRouter(authHandler, sensorHandler, accessLogHandler, userHandler, helpdeskHandler)
+
 	port := config.AppConfig.AppPort
-	fmt.Printf("Server IoT Backend berjalan di http://localhost:%s\n", port)
-	r.Run(":" + port)
+	srv := &http.Server{
+		Addr:    ":" + port,
+		Handler: r,
+	}
+
+	// 5. Jalankan server dengan graceful shutdown
+	go func() {
+		fmt.Printf("Server IoT Backend berjalan di http://localhost:%s\n", port)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("Gagal menjalankan HTTP server: %v", err)
+		}
+	}()
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+
+	log.Println("Mematikan server secara aman (graceful shutdown)...")
+	mqttSubscriber.Stop()
+	telegramBot.Stop()
+	telegramReminder.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		log.Printf("Peringatan saat menutup HTTP server: %v", err)
+	}
+	log.Println("Server berhenti dengan aman.")
 }

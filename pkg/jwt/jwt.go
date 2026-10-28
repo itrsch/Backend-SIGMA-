@@ -12,28 +12,30 @@ var JWTSecret []byte
 
 const (
 	TokenIssuer   = "iot-monitor-rs-citra-husada"
-	TokenDuration = 24 * time.Hour // Token berlaku 24 jam
+	TokenDuration = 24 * time.Hour
 )
 
-// Inisialisasi JWT secret
+// Inisialisasi secret JWT
 func InitJWTSecret(secret string) {
 	JWTSecret = []byte(secret)
 }
 
-// Generate JWT token
-func GenerateJWT(nik, role string) (string, error) {
+// Buat token JWT
+func GenerateJWT(nik, role string, userID ...string) (string, error) {
 	now := time.Now()
 	claims := jwt.MapClaims{
-		// Standard Claims
-		"iss": TokenIssuer,                          // Issuer: siapa yang mengeluarkan token
-		"jti": uuid.New().String(),                  // JWT ID: unik untuk setiap token (mencegah replay attack)
-		"iat": now.Unix(),                           // Issued At: waktu token dibuat
-		"exp": now.Add(TokenDuration).Unix(),        // Expiry: kapan token kadaluarsa
-		"nbf": now.Unix(),                           // Not Before: token tidak valid sebelum waktu ini
-
-		// Custom Claims (data aplikasi)
+		"iss":  TokenIssuer,
+		"jti":  uuid.New().String(),
+		"iat":  now.Unix(),
+		"exp":  now.Add(TokenDuration).Unix(),
+		"nbf":  now.Unix(),
 		"nik":  nik,
 		"role": role,
+	}
+
+	if len(userID) > 0 && userID[0] != "" {
+		claims["sub"] = userID[0]
+		claims["user_id"] = userID[0]
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -43,7 +45,6 @@ func GenerateJWT(nik, role string) (string, error) {
 // Verifikasi dan parse token JWT
 func ParseAndVerify(tokenString string) (jwt.MapClaims, error) {
 	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
-		// Validasi algoritma signing
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("metode penandatanganan tidak valid: %v", token.Header["alg"])
 		}

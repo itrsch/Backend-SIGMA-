@@ -14,8 +14,8 @@ type AccessLog struct {
 	UserID           *uuid.UUID `gorm:"type:uuid;index" json:"user_id"` // Opsional (Pointer) agar bisa bernilai NULL saat ditekan via tombol exit
 	User             *User      `gorm:"foreignKey:UserID" json:"user,omitempty"`
 	AccessTime       time.Time  `gorm:"not null;index" json:"access_time"`
-	AccessDirection  string     `gorm:"type:varchar(20);not null" json:"access_direction"` // In / Out
-	VerificationMode string     `gorm:"type:varchar(50);not null" json:"verification_mode"` // Fingerprint / Exit Button
+	AccessDirection  string     `gorm:"type:varchar(20);not null" json:"access_direction"`         // In / Out
+	VerificationMode string     `gorm:"type:varchar(50);not null" json:"verification_mode"`        // Fingerprint / Exit Button
 	Status           string     `gorm:"type:varchar(20);not null;default:'Success'" json:"status"` // Success / Denied
 	CreatedAt        time.Time  `json:"created_at"`
 }

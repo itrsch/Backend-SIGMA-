@@ -11,10 +11,10 @@ import (
 	"server-room-auth/internal/model"
 	"server-room-auth/pkg/utils"
 
+	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
-	"github.com/google/uuid"
 )
 
 var DB *gorm.DB
@@ -162,32 +162,32 @@ func SeedSensors() {
 		// 0. Suhu Ruang Server (SHU-01)
 		{
 			{0, 0, 21.5, "Normal", "Suhu pada ruang server online"}, // 08:00 Online pertama kali
-			{240, 0, 21.8, "", ""},                                 // 12:00 Normal (4 jam)
-			{480, 0, 22.1, "", ""},                                 // 16:00 Normal (4 jam)
-			{720, 0, 21.7, "", ""},                                 // 20:00 Normal (4 jam)
-			{960, 0, 21.4, "", ""},                                 // 00:00 Normal (4 jam)
-			{1200, 0, 21.2, "", ""},                                // 04:00 Normal (4 jam)
-			{1440, 0, 22.0, "", ""},                                // 08:00 Normal (4 jam)
+			{240, 0, 21.8, "", ""},  // 12:00 Normal (4 jam)
+			{480, 0, 22.1, "", ""},  // 16:00 Normal (4 jam)
+			{720, 0, 21.7, "", ""},  // 20:00 Normal (4 jam)
+			{960, 0, 21.4, "", ""},  // 00:00 Normal (4 jam)
+			{1200, 0, 21.2, "", ""}, // 04:00 Normal (4 jam)
+			{1440, 0, 22.0, "", ""}, // 08:00 Normal (4 jam)
 			{1575, 0, 27.6, "Peringatan", "Suhu pada ruang server mencapai 27.6 °C"}, // 10:15 Anomali -> langsung simpan
 			{1576, 0, 27.9, "Peringatan", "Suhu pada ruang server mencapai 27.9 °C"}, // 10:16 Masih peringatan -> simpan 1 menit
 			{1577, 0, 28.3, "Peringatan", "Suhu pada ruang server mencapai 28.3 °C"}, // 10:17 Masih peringatan -> simpan 1 menit
 			{1578, 0, 30.5, "Kritis", "Suhu pada ruang server mencapai 30.5 °C"},     // 10:18 Naik ke Kritis -> langsung simpan
 			{1579, 0, 30.8, "Kritis", "Suhu pada ruang server mencapai 30.8 °C"},     // 10:19 Masih kritis -> simpan 1 menit
 			{1580, 0, 30.6, "Kritis", "Suhu pada ruang server mencapai 30.6 °C"},     // 10:20 Masih kritis -> simpan 1 menit
-			{1580, 15, 22.5, "Normal", "Suhu pada ruang server normal"},    // 10:20:15 Pulih ke Normal -> langsung simpan pemulihan
-			{1820, 15, 21.9, "", ""},                               // 14:20:15 Normal berlanjut -> simpan 4 jam kemudian
-			{2060, 15, 21.6, "", ""},                               // 18:20:15 Normal (4 jam)
-			{2300, 15, 21.4, "", ""},                               // 22:20:15 Normal (4 jam)
-			{2540, 15, 21.2, "", ""},                               // 02:20:15 Normal (4 jam)
-			{2780, 15, 21.5, "", ""},                               // 06:20:15 Normal (4 jam)
-			{3020, 15, 21.7, "", ""},                               // 10:20:15 Normal (4 jam)
-			{3260, 15, 21.4, "", ""},                               // 14:20:15 Normal (4 jam)
-			{3500, 15, 21.5, "", ""},                               // 18:20:15 Normal (4 jam)
-			{3740, 15, 21.3, "", ""},                               // 22:20:15 Normal (4 jam)
-			{3980, 15, 21.4, "", ""},                               // 02:20:15 Normal (4 jam)
+			{1580, 15, 22.5, "Normal", "Suhu pada ruang server normal"},              // 10:20:15 Pulih ke Normal -> langsung simpan pemulihan
+			{1820, 15, 21.9, "", ""},                                    // 14:20:15 Normal berlanjut -> simpan 4 jam kemudian
+			{2060, 15, 21.6, "", ""},                                    // 18:20:15 Normal (4 jam)
+			{2300, 15, 21.4, "", ""},                                    // 22:20:15 Normal (4 jam)
+			{2540, 15, 21.2, "", ""},                                    // 02:20:15 Normal (4 jam)
+			{2780, 15, 21.5, "", ""},                                    // 06:20:15 Normal (4 jam)
+			{3020, 15, 21.7, "", ""},                                    // 10:20:15 Normal (4 jam)
+			{3260, 15, 21.4, "", ""},                                    // 14:20:15 Normal (4 jam)
+			{3500, 15, 21.5, "", ""},                                    // 18:20:15 Normal (4 jam)
+			{3740, 15, 21.3, "", ""},                                    // 22:20:15 Normal (4 jam)
+			{3980, 15, 21.4, "", ""},                                    // 02:20:15 Normal (4 jam)
 			{4100, 0, 0.0, "Offline", "Suhu pada ruang server offline"}, // Sempat offline
-			{4130, 0, 21.5, "Normal", "Suhu pada ruang server online"}, // Online kembali
-			{4220, 15, 21.5, "", ""},                               // 06:20:15 Normal (4 jam)
+			{4130, 0, 21.5, "Normal", "Suhu pada ruang server online"},  // Online kembali
+			{4220, 15, 21.5, "", ""},                                    // 06:20:15 Normal (4 jam)
 		},
 		// 1. Suhu Rak Server (SHU-02)
 		{
@@ -202,95 +202,95 @@ func SeedSensors() {
 			{1890, 0, 27.8, "Peringatan", "Suhu pada rak server mencapai 27.8 °C"}, // 15:30 Anomali -> langsung simpan
 			{1891, 0, 28.1, "Peringatan", "Suhu pada rak server mencapai 28.1 °C"}, // 15:31 Masih peringatan -> 1 menit
 			{1892, 0, 28.4, "Peringatan", "Suhu pada rak server mencapai 28.4 °C"}, // 15:32 Masih peringatan -> 1 menit
-			{1892, 15, 23.4, "Normal", "Suhu pada rak server normal"},    // 15:32:15 Pulih ke Normal -> langsung simpan
-			{2132, 15, 23.3, "", ""},                               // 19:32:15 Normal (4 jam)
-			{2372, 15, 23.5, "", ""},                               // 23:32:15 Normal (4 jam)
-			{2612, 15, 23.2, "", ""},                               // 03:32:15 Normal (4 jam)
-			{2852, 15, 23.4, "", ""},                               // 07:32:15 Normal (4 jam)
-			{3092, 15, 23.6, "", ""},                               // 11:32:15 Normal (4 jam)
-			{3332, 15, 23.3, "", ""},                               // 15:32:15 Normal (4 jam)
-			{3572, 15, 23.2, "", ""},                               // 19:32:15 Normal (4 jam)
-			{3812, 15, 23.5, "", ""},                               // 23:32:15 Normal (4 jam)
-			{4050, 0, 0.0, "Offline", "Suhu pada rak server offline"},              // Sempat offline
-			{4080, 0, 23.4, "Normal", "Suhu pada rak server online"},       // Online kembali
-			{4320, 0, 23.3, "", ""},                                // Normal
-			{4560, 0, 23.5, "", ""},                                // Normal
-			{4800, 0, 23.4, "", ""},                                // Normal
-			{5018, 0, 0.0, "Offline", "Suhu pada rak server offline"},              // Status terkini: Offline
+			{1892, 15, 23.4, "Normal", "Suhu pada rak server normal"},              // 15:32:15 Pulih ke Normal -> langsung simpan
+			{2132, 15, 23.3, "", ""},                                  // 19:32:15 Normal (4 jam)
+			{2372, 15, 23.5, "", ""},                                  // 23:32:15 Normal (4 jam)
+			{2612, 15, 23.2, "", ""},                                  // 03:32:15 Normal (4 jam)
+			{2852, 15, 23.4, "", ""},                                  // 07:32:15 Normal (4 jam)
+			{3092, 15, 23.6, "", ""},                                  // 11:32:15 Normal (4 jam)
+			{3332, 15, 23.3, "", ""},                                  // 15:32:15 Normal (4 jam)
+			{3572, 15, 23.2, "", ""},                                  // 19:32:15 Normal (4 jam)
+			{3812, 15, 23.5, "", ""},                                  // 23:32:15 Normal (4 jam)
+			{4050, 0, 0.0, "Offline", "Suhu pada rak server offline"}, // Sempat offline
+			{4080, 0, 23.4, "Normal", "Suhu pada rak server online"},  // Online kembali
+			{4320, 0, 23.3, "", ""},                                   // Normal
+			{4560, 0, 23.5, "", ""},                                   // Normal
+			{4800, 0, 23.4, "", ""},                                   // Normal
+			{5018, 0, 0.0, "Offline", "Suhu pada rak server offline"}, // Status terkini: Offline
 		},
 		// 2. Kelembapan Ruang Server (HUM-01)
 		{
 			{0, 0, 52.0, "Normal", "Kelembapan pada ruang server online"}, // 08:00 Online pertama kali
-			{240, 0, 51.5, "", ""},                                       // 12:00 Normal (4 jam)
-			{480, 0, 53.0, "", ""},                                       // 16:00 Normal (4 jam)
-			{720, 0, 52.4, "", ""},                                       // 20:00 Normal (4 jam)
-			{960, 0, 51.8, "", ""},                                       // 00:00 Normal (4 jam)
-			{1200, 0, 52.2, "", ""},                                      // 04:00 Normal (4 jam)
-			{1440, 0, 52.5, "", ""},                                      // 08:00 Normal (4 jam)
+			{240, 0, 51.5, "", ""},  // 12:00 Normal (4 jam)
+			{480, 0, 53.0, "", ""},  // 16:00 Normal (4 jam)
+			{720, 0, 52.4, "", ""},  // 20:00 Normal (4 jam)
+			{960, 0, 51.8, "", ""},  // 00:00 Normal (4 jam)
+			{1200, 0, 52.2, "", ""}, // 04:00 Normal (4 jam)
+			{1440, 0, 52.5, "", ""}, // 08:00 Normal (4 jam)
 			{1630, 0, 63.5, "Peringatan", "Kelembapan pada ruang server mencapai 63.5 %"}, // 11:10 Anomali -> langsung simpan
 			{1631, 0, 64.2, "Peringatan", "Kelembapan pada ruang server mencapai 64.2 %"}, // 11:11 Masih peringatan -> 1 menit
 			{1632, 0, 72.5, "Kritis", "Kelembapan pada ruang server mencapai 72.5 %"},     // 11:12 Naik ke Kritis -> langsung simpan
 			{1633, 0, 73.0, "Kritis", "Kelembapan pada ruang server mencapai 73.0 %"},     // 11:13 Masih kritis -> 1 menit
 			{1634, 0, 72.8, "Kritis", "Kelembapan pada ruang server mencapai 72.8 %"},     // 11:14 Masih kritis -> 1 menit
-			{1634, 15, 53.2, "Normal", "Kelembapan pada ruang server normal"},   // 11:14:15 Pulih ke Normal -> langsung simpan
-			{1874, 15, 52.1, "", ""},                                     // 15:14:15 Normal (4 jam)
-			{2114, 15, 51.9, "", ""},                                     // 19:14:15 Normal (4 jam)
-			{2354, 15, 52.3, "", ""},                                     // 23:14:15 Normal (4 jam)
-			{2594, 15, 52.0, "", ""},                                     // 03:14:15 Normal (4 jam)
-			{2834, 15, 51.7, "", ""},                                     // 07:14:15 Normal (4 jam)
-			{3074, 15, 52.5, "", ""},                                     // 11:14:15 Normal (4 jam)
-			{3314, 15, 52.1, "", ""},                                     // 15:14:15 Normal (4 jam)
-			{3554, 15, 51.8, "", ""},                                     // 19:14:15 Normal (4 jam)
-			{3794, 15, 52.4, "", ""},                                     // 23:14:15 Normal (4 jam)
-			{4034, 15, 52.0, "", ""},                                     // 03:14:15 Normal (4 jam)
+			{1634, 15, 53.2, "Normal", "Kelembapan pada ruang server normal"},             // 11:14:15 Pulih ke Normal -> langsung simpan
+			{1874, 15, 52.1, "", ""}, // 15:14:15 Normal (4 jam)
+			{2114, 15, 51.9, "", ""}, // 19:14:15 Normal (4 jam)
+			{2354, 15, 52.3, "", ""}, // 23:14:15 Normal (4 jam)
+			{2594, 15, 52.0, "", ""}, // 03:14:15 Normal (4 jam)
+			{2834, 15, 51.7, "", ""}, // 07:14:15 Normal (4 jam)
+			{3074, 15, 52.5, "", ""}, // 11:14:15 Normal (4 jam)
+			{3314, 15, 52.1, "", ""}, // 15:14:15 Normal (4 jam)
+			{3554, 15, 51.8, "", ""}, // 19:14:15 Normal (4 jam)
+			{3794, 15, 52.4, "", ""}, // 23:14:15 Normal (4 jam)
+			{4034, 15, 52.0, "", ""}, // 03:14:15 Normal (4 jam)
 			{4150, 0, 0.0, "Offline", "Kelembapan pada ruang server offline"}, // Sempat offline
-			{4180, 0, 52.0, "Normal", "Kelembapan pada ruang server online"}, // Online kembali
-			{4274, 15, 51.6, "", ""},                                     // 07:14:15 Normal (4 jam)
-			{4514, 15, 52.2, "", ""},                                     // 11:14:15 Normal (4 jam)
+			{4180, 0, 52.0, "Normal", "Kelembapan pada ruang server online"},  // Online kembali
+			{4274, 15, 51.6, "", ""}, // 07:14:15 Normal (4 jam)
+			{4514, 15, 52.2, "", ""}, // 11:14:15 Normal (4 jam)
 		},
 		// 3. Kelembapan Rak Server (HUM-02)
 		{
 			{15, 0, 49.5, "Normal", "Kelembapan pada rak server online"}, // 08:15 Online pertama kali
-			{255, 0, 50.0, "", ""},                                       // 12:15 Normal (4 jam)
-			{495, 0, 48.8, "", ""},                                       // 16:15 Normal (4 jam)
-			{735, 0, 50.2, "", ""},                                       // 20:15 Normal (4 jam)
-			{975, 0, 49.7, "", ""},                                       // 00:15 Normal (4 jam)
-			{1215, 0, 49.2, "", ""},                                      // 04:15 Normal (4 jam)
-			{1455, 0, 50.5, "", ""},                                      // 08:15 Normal (4 jam)
-			{1695, 0, 49.8, "", ""},                                      // 12:15 Normal (4 jam)
+			{255, 0, 50.0, "", ""},  // 12:15 Normal (4 jam)
+			{495, 0, 48.8, "", ""},  // 16:15 Normal (4 jam)
+			{735, 0, 50.2, "", ""},  // 20:15 Normal (4 jam)
+			{975, 0, 49.7, "", ""},  // 00:15 Normal (4 jam)
+			{1215, 0, 49.2, "", ""}, // 04:15 Normal (4 jam)
+			{1455, 0, 50.5, "", ""}, // 08:15 Normal (4 jam)
+			{1695, 0, 49.8, "", ""}, // 12:15 Normal (4 jam)
 			{1925, 0, 36.5, "Peringatan", "Kelembapan pada rak server mencapai 36.5 %"}, // 16:05 Anomali -> langsung simpan
 			{1926, 0, 35.8, "Peringatan", "Kelembapan pada rak server mencapai 35.8 %"}, // 16:06 Masih peringatan -> 1 menit
 			{1927, 0, 35.2, "Peringatan", "Kelembapan pada rak server mencapai 35.2 %"}, // 16:07 Masih peringatan -> 1 menit
-			{1927, 20, 49.0, "Normal", "Kelembapan pada rak server normal"},    // 16:07:20 Pulih ke Normal -> langsung simpan
-			{2167, 20, 49.8, "", ""},                                     // 20:07:20 Normal (4 jam)
-			{2407, 20, 49.3, "", ""},                                     // 00:07:20 Normal (4 jam)
-			{2647, 20, 50.1, "", ""},                                     // 04:07:20 Normal (4 jam)
-			{2887, 20, 49.6, "", ""},                                     // 08:07:20 Normal (4 jam)
-			{3127, 20, 49.0, "", ""},                                     // 12:07:20 Normal (4 jam)
-			{3367, 20, 50.2, "", ""},                                     // 16:07:20 Normal (4 jam)
-			{3607, 20, 49.7, "", ""},                                     // 20:07:20 Normal (4 jam)
-			{3847, 20, 49.1, "", ""},                                     // 00:07:20 Normal (4 jam)
-			{4050, 0, 0.0, "Offline", "Kelembapan pada rak server offline"},             // Sempat offline
-			{4080, 0, 49.5, "Normal", "Kelembapan pada rak server online"},      // Online kembali
-			{4320, 0, 49.2, "", ""},                                      // Normal
-			{4560, 0, 49.8, "", ""},                                      // Normal
-			{4800, 0, 50.1, "", ""},                                      // Normal
-			{5018, 0, 0.0, "Offline", "Kelembapan pada rak server offline"},             // Status saat ini: Offline
+			{1927, 20, 49.0, "Normal", "Kelembapan pada rak server normal"},             // 16:07:20 Pulih ke Normal -> langsung simpan
+			{2167, 20, 49.8, "", ""}, // 20:07:20 Normal (4 jam)
+			{2407, 20, 49.3, "", ""}, // 00:07:20 Normal (4 jam)
+			{2647, 20, 50.1, "", ""}, // 04:07:20 Normal (4 jam)
+			{2887, 20, 49.6, "", ""}, // 08:07:20 Normal (4 jam)
+			{3127, 20, 49.0, "", ""}, // 12:07:20 Normal (4 jam)
+			{3367, 20, 50.2, "", ""}, // 16:07:20 Normal (4 jam)
+			{3607, 20, 49.7, "", ""}, // 20:07:20 Normal (4 jam)
+			{3847, 20, 49.1, "", ""}, // 00:07:20 Normal (4 jam)
+			{4050, 0, 0.0, "Offline", "Kelembapan pada rak server offline"}, // Sempat offline
+			{4080, 0, 49.5, "Normal", "Kelembapan pada rak server online"},  // Online kembali
+			{4320, 0, 49.2, "", ""}, // Normal
+			{4560, 0, 49.8, "", ""}, // Normal
+			{4800, 0, 50.1, "", ""}, // Normal
+			{5018, 0, 0.0, "Offline", "Kelembapan pada rak server offline"}, // Status saat ini: Offline
 		},
 		// 4. Pintu Ruang Server (DOOR-01)
 		{
 			{0, 0, 0.0, "Normal", "Pintu pada ruang server online"}, // 08:00 Online
-			{240, 0, 0.0, "", ""},                                  // 12:00 Normal (4 jam)
-			{480, 0, 0.0, "", ""},                                  // 16:00 Normal (4 jam)
-			{720, 0, 0.0, "", ""},                                  // 20:00 Normal (4 jam)
-			{960, 0, 0.0, "", ""},                                  // 00:00 Normal (4 jam)
-			{1200, 0, 0.0, "", ""},                                 // 04:00 Normal (4 jam)
-			{1440, 0, 0.0, "", ""},                                 // 08:00 Normal (4 jam)
+			{240, 0, 0.0, "", ""},  // 12:00 Normal (4 jam)
+			{480, 0, 0.0, "", ""},  // 16:00 Normal (4 jam)
+			{720, 0, 0.0, "", ""},  // 20:00 Normal (4 jam)
+			{960, 0, 0.0, "", ""},  // 00:00 Normal (4 jam)
+			{1200, 0, 0.0, "", ""}, // 04:00 Normal (4 jam)
+			{1440, 0, 0.0, "", ""}, // 08:00 Normal (4 jam)
 			{1530, 0, 1.0, "Peringatan", "Pintu pada ruang server kebuka"}, // 09:30 Peringatan -> langsung simpan
 			{1531, 0, 1.0, "Peringatan", "Pintu pada ruang server kebuka"}, // 09:31 Masih peringatan -> 1 menit
 			{1532, 0, 1.0, "Peringatan", "Pintu pada ruang server kebuka"}, // 09:32 Masih peringatan -> 1 menit
-			{1532, 20, 0.0, "Normal", "Pintu pada ruang server tertutup"}, // 09:32:20 Pintu ditutup -> pemulihan
-			{1772, 20, 0.0, "", ""},                                // 13:32:20 Normal (4 jam)
+			{1532, 20, 0.0, "Normal", "Pintu pada ruang server tertutup"},  // 09:32:20 Pintu ditutup -> pemulihan
+			{1772, 20, 0.0, "", ""}, // 13:32:20 Normal (4 jam)
 			{2012, 20, 0.0, "", ""},
 			{2252, 20, 0.0, "", ""},
 			{2492, 20, 0.0, "", ""},
@@ -315,11 +315,11 @@ func SeedSensors() {
 			{1680, 0, 0.0, "", ""},
 			{1920, 0, 0.0, "", ""},
 			{2160, 0, 0.0, "", ""},
-			{2290, 3, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"}, // 22:10:03 Kritis
-			{2290, 4, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"}, // 22:10:04 Kritis
-			{2290, 5, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"}, // 22:10:05 Kritis
-			{2290, 6, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"}, // 22:10:06 Kritis
-			{2290, 7, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"}, // 22:10:07 Kritis
+			{2290, 3, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"},        // 22:10:03 Kritis
+			{2290, 4, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"},        // 22:10:04 Kritis
+			{2290, 5, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"},        // 22:10:05 Kritis
+			{2290, 6, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"},        // 22:10:06 Kritis
+			{2290, 7, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"},        // 22:10:07 Kritis
 			{2290, 15, 0.0, "Normal", "Tidak terdeteksi gerakan pada ruang server"}, // 22:10:15 Pemulihan langsung
 			{2530, 15, 0.0, "", ""}, // 02:10:15 Normal (4 jam)
 			{2770, 15, 0.0, "", ""},
@@ -344,9 +344,9 @@ func SeedSensors() {
 			{1200, 0, 0.0, "", ""},
 			{1440, 0, 0.0, "", ""},
 			{1680, 0, 0.0, "", ""},
-			{1815, 5, 1.0, "Kritis", "Terdeteksi getaran pada ruang server"}, // 14:15:05 Kritis
-			{1815, 6, 1.0, "Kritis", "Terdeteksi getaran pada ruang server"}, // 14:15:06 Kritis
-			{1815, 7, 1.0, "Kritis", "Terdeteksi getaran pada ruang server"}, // 14:15:07 Kritis
+			{1815, 5, 1.0, "Kritis", "Terdeteksi getaran pada ruang server"},        // 14:15:05 Kritis
+			{1815, 6, 1.0, "Kritis", "Terdeteksi getaran pada ruang server"},        // 14:15:06 Kritis
+			{1815, 7, 1.0, "Kritis", "Terdeteksi getaran pada ruang server"},        // 14:15:07 Kritis
 			{1815, 15, 0.0, "Normal", "Tidak terdeteksi getaran pada ruang server"}, // 14:15:15 Pemulihan langsung
 			{2055, 15, 0.0, "", ""}, // 18:15:15 Normal (4 jam)
 			{2295, 15, 0.0, "", ""},
@@ -373,9 +373,9 @@ func SeedSensors() {
 			{1200, 0, 0.0, "", ""},
 			{1440, 0, 0.0, "", ""},
 			{1680, 0, 0.0, "", ""},
-			{1780, 0, 1.0, "Kritis", "Terdeteksi asap pada ruang server"}, // 13:40 Kritis -> langsung simpan
-			{1781, 0, 1.0, "Kritis", "Terdeteksi asap pada ruang server"}, // 13:41 Masih kritis -> 1 menit
-			{1782, 0, 1.0, "Kritis", "Terdeteksi asap pada ruang server"}, // 13:42 Masih kritis -> 1 menit
+			{1780, 0, 1.0, "Kritis", "Terdeteksi asap pada ruang server"},        // 13:40 Kritis -> langsung simpan
+			{1781, 0, 1.0, "Kritis", "Terdeteksi asap pada ruang server"},        // 13:41 Masih kritis -> 1 menit
+			{1782, 0, 1.0, "Kritis", "Terdeteksi asap pada ruang server"},        // 13:42 Masih kritis -> 1 menit
 			{1782, 25, 0.0, "Normal", "Tidak terdeteksi asap pada ruang server"}, // 13:42:25 Asap reda -> langsung simpan pemulihan
 			{2022, 25, 0.0, "", ""}, // 17:42:25 Normal (4 jam)
 			{2262, 25, 0.0, "", ""},
@@ -399,9 +399,9 @@ func SeedSensors() {
 			{720, 0, 0.0, "", ""},
 			{960, 0, 0.0, "", ""},
 			{1200, 0, 0.0, "", ""},
-			{1425, 0, 1.0, "Kritis", "Terdeteksi kebocoran air pada ruang server"}, // 07:45 Kritis -> langsung simpan
-			{1426, 0, 1.0, "Kritis", "Terdeteksi kebocoran air pada ruang server"}, // 07:46 Masih kritis -> 1 menit
-			{1427, 0, 1.0, "Kritis", "Terdeteksi kebocoran air pada ruang server"}, // 07:47 Masih kritis -> 1 menit
+			{1425, 0, 1.0, "Kritis", "Terdeteksi kebocoran air pada ruang server"},        // 07:45 Kritis -> langsung simpan
+			{1426, 0, 1.0, "Kritis", "Terdeteksi kebocoran air pada ruang server"},        // 07:46 Masih kritis -> 1 menit
+			{1427, 0, 1.0, "Kritis", "Terdeteksi kebocoran air pada ruang server"},        // 07:47 Masih kritis -> 1 menit
 			{1427, 20, 0.0, "Normal", "Tidak terdeteksi kebocoran air pada ruang server"}, // 07:47:20 Area dikeringkan -> langsung simpan pemulihan
 			{1667, 20, 0.0, "", ""}, // 11:47:20 Normal (4 jam)
 			{1907, 20, 0.0, "", ""},
@@ -484,32 +484,32 @@ func SeedUsers() {
 	passGuest, _ := utils.HashPassword("guest123")
 
 	users := []model.User{
-		{ID: uuid.New(), NIK: "0421.00005", Nama: "ARIFIN EFENDI", Jabatan: "Security", Unit: "Security", NoHP: "081233109975", Role: "Security", PasswordHash: passDefault, IDTelegram: ""},
-		{ID: uuid.New(), NIK: "0621.00016", Nama: "RAHMAT RIYANTO", Jabatan: "Security", Unit: "Security", NoHP: "082139599950", Role: "Security", PasswordHash: passDefault, IDTelegram: ""},
-		{ID: uuid.New(), NIK: "0621.00015", Nama: "MOCHAMAD RONI", Jabatan: "Security", Unit: "Security", NoHP: "085311048313", Role: "Security", PasswordHash: passDefault, IDTelegram: ""},
-		{ID: uuid.New(), NIK: "0220.02202", Nama: "SUHARTONO", Jabatan: "Koordinator-Security", Unit: "Security", NoHP: "085784536927", Role: "Security", PasswordHash: passDefault, IDTelegram: ""},
-		{ID: uuid.New(), NIK: "0222.00055", Nama: "MOCH. JAILANI", Jabatan: "Security", Unit: "Security", NoHP: "081238904343", Role: "Security", PasswordHash: passDefault, IDTelegram: ""},
-		{ID: uuid.New(), NIK: "0222.00052", Nama: "HADI WIJAYA", Jabatan: "Security", Unit: "Security", NoHP: "082336726008", Role: "Security", PasswordHash: passDefault, IDTelegram: ""},
-		{ID: uuid.New(), NIK: "0422.00067", Nama: "BELLA KURNIA CRISTA", Jabatan: "Security", Unit: "Security", NoHP: "085943441801", Role: "Security", PasswordHash: passDefault, IDTelegram: ""},
-		{ID: uuid.New(), NIK: "0224.00096", Nama: "RISKI ADI PUTRA", Jabatan: "Security", Unit: "Security", NoHP: "081252532093", Role: "Security", PasswordHash: passDefault, IDTelegram: ""},
-		{ID: uuid.New(), NIK: "1024.00109", Nama: "GESTI HOLILA", Jabatan: "Security", Unit: "Security", NoHP: "089530367474", Role: "Security", PasswordHash: passDefault, IDTelegram: ""},
-		{ID: uuid.New(), NIK: "0125.00113", Nama: "Edo Candra Putra", Jabatan: "Security", Unit: "Security", NoHP: "0", Role: "Security", PasswordHash: passDefault, IDTelegram: ""},
-		{ID: uuid.New(), NIK: "0518.02163", Nama: "Rani Ekasari Pratiwi, Amd.", Jabatan: "IT Support", Unit: "IT", NoHP: "082234514825", Role: "IT Support", PasswordHash: passDefault, IDTelegram: "@ekasari_pratiwi"},
-		{ID: uuid.New(), NIK: "0715.02124", Nama: "Agung Sunaryo, S.Kom", Jabatan: "Penanggung Jawab Informasi dan Teknologi", Unit: "IT", NoHP: "08990523963", Role: "Super Admin", PasswordHash: passDefault, IDTelegram: "@Wicwiky"},
-		{ID: uuid.New(), NIK: "0432.00000", Nama: "Nabiel", Jabatan: "Penanggung Jawab Informasi dan Teknologi", Unit: "IT", NoHP: "081335531338", Role: "Super Admin", PasswordHash: passDefault, IDTelegram: "5398922591"},
-		{ID: uuid.New(), NIK: "0523.02239", Nama: "Haris Arifin, S.Kom", Jabatan: "IT Support", Unit: "IT", NoHP: "082338833248", Role: "IT Support", PasswordHash: passDefault, IDTelegram: "@harisrscitrahusada"},
-		{ID: uuid.New(), NIK: "0624.02246", Nama: "Didit Purwanto", Jabatan: "Umum RT", Unit: "Umum RT", NoHP: "082142846778", Role: "Engineering", PasswordHash: passDefault, IDTelegram: ""},
-		{ID: uuid.New(), NIK: "0416.02134", Nama: "Ali Ridho Arifi", Jabatan: "Umum RT-IPSRS", Unit: "IPSRS", NoHP: "082132222123", Role: "Engineering", PasswordHash: passDefault, IDTelegram: "@Ridhoarifi"},
-		{ID: uuid.New(), NIK: "0220.02199", Nama: "M. Imron", Jabatan: "Umum RT-IPSRS", Unit: "IPSRS", NoHP: "08971543954", Role: "Engineering", PasswordHash: passDefault, IDTelegram: ""},
-		{ID: uuid.New(), NIK: "0120.02213", Nama: "Angga Prahanian Syah", Jabatan: "Umum RT-IPSRS", Unit: "IPSRS", NoHP: "082131539520", Role: "Engineering", PasswordHash: passDefault, IDTelegram: "@Anggaprahaniansyah"},
-		{ID: uuid.New(), NIK: "52.002.223", Nama: "Abdul Wahab", Jabatan: "Umum RT-IPSRS", Unit: "IPSRS", NoHP: "085233151284", Role: "Engineering", PasswordHash: passDefault, IDTelegram: "@Bangwahab"},
-		{ID: uuid.New(), NIK: "0816.02139", Nama: "Ageng Supriadi", Jabatan: "Ka. Unit-Umum RT", Unit: "Umum RT", NoHP: "085233796252", Role: "Engineering", PasswordHash: passDefault, IDTelegram: ""},
-		{ID: uuid.New(), NIK: "0325.02251", Nama: "Dimas Adi Firmansyah", Jabatan: "Umum RT-IPSRS", Unit: "IPSRS", NoHP: "081276805711", Role: "Engineering", PasswordHash: passDefault, IDTelegram: ""},
-		{ID: uuid.New(), NIK: "0915.01133", Nama: "dr. Fatkhur Ruli Malik Qilsi", Jabatan: "Direktur", Unit: "Direksi", NoHP: "081326992108", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: ""},
-		{ID: uuid.New(), NIK: "0309.02117", Nama: "Andre Kartawidjaja, B.Sc", Jabatan: "Ka. Umum dan Keuangan", Unit: "Direksi", NoHP: "081230351153", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: ""},
-		{ID: uuid.New(), NIK: "0317.01158", Nama: "dr. Dhea Anyssa Rachmati", Jabatan: "Ka. Bidang Yanmed", Unit: "Pelayanan Medik", NoHP: "082244996959", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: ""},
-		{ID: uuid.New(), NIK: "102.402.322", Nama: "dr. Andritta Febriana, Sp.MK", Jabatan: "Ka. Bidang Jangmed", Unit: "Penunjang Medik", NoHP: "081332019999", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: ""},
-		{ID: uuid.New(), NIK: "guest", Nama: "Guest", Jabatan: "-", Unit: "-", NoHP: "-", Role: "Guest", PasswordHash: passGuest, IDTelegram: ""},
+		{ID: uuid.New(), NIK: "0421.00005", Nama: "ARIFIN EFENDI", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeInternal, NoHP: "081233109975", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0621.00016", Nama: "RAHMAT RIYANTO", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "082139599950", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0621.00015", Nama: "MOCHAMAD RONI", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "085311048313", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0220.02202", Nama: "SUHARTONO", Jabatan: "Koordinator-Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "085784536927", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0222.00055", Nama: "MOCH. JAILANI", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "081238904343", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0222.00052", Nama: "HADI WIJAYA", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "082336726008", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0422.00067", Nama: "BELLA KURNIA CRISTA", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "085943441801", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0224.00096", Nama: "RISKI ADI PUTRA", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeInternal, NoHP: "081252532093", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "1024.00109", Nama: "GESTI HOLILA", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "089530367474", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0125.00113", Nama: "Edo Candra Putra", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "0", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0518.02163", Nama: "Rani Ekasari Pratiwi, Amd.", Jabatan: "IT Support", Unit: "IT", TipePegawai: model.EmployeeTypeInternal, NoHP: "082234514825", Role: "IT Support", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0715.02124", Nama: "Agung Sunaryo, S.Kom", Jabatan: "Penanggung Jawab Informasi dan Teknologi", Unit: "IT", TipePegawai: model.EmployeeTypeInternal, NoHP: "08990523963", Role: "Super Admin", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0432.00000", Nama: "Nabiel", Jabatan: "Penanggung Jawab Informasi dan Teknologi", Unit: "IT", TipePegawai: model.EmployeeTypeInternal, NoHP: "081335531338", Role: "Super Admin", PasswordHash: passDefault, IDTelegram: "5398922591", IsTelegramEnabled: true},
+		{ID: uuid.New(), NIK: "0523.02239", Nama: "Haris Arifin, S.Kom", Jabatan: "IT Support", Unit: "IT", TipePegawai: model.EmployeeTypeInternal, NoHP: "082338833248", Role: "IT Support", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0624.02246", Nama: "Didit Purwanto", Jabatan: "Umum RT", Unit: "Umum RT", TipePegawai: model.EmployeeTypeInternal, NoHP: "082142846778", Role: "Engineering", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0416.02134", Nama: "Ali Ridho Arifi", Jabatan: "Umum RT-IPSRS", Unit: "IPSRS", TipePegawai: model.EmployeeTypeInternal, NoHP: "082132222123", Role: "Engineering", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0220.02199", Nama: "M. Imron", Jabatan: "Umum RT-IPSRS", Unit: "IPSRS", TipePegawai: model.EmployeeTypeInternal, NoHP: "08971543954", Role: "Engineering", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0120.02213", Nama: "Angga Prahanian Syah", Jabatan: "Umum RT-IPSRS", Unit: "IPSRS", TipePegawai: model.EmployeeTypeInternal, NoHP: "082131539520", Role: "Engineering", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "52.002.223", Nama: "Abdul Wahab", Jabatan: "Umum RT-IPSRS", Unit: "IPSRS", TipePegawai: model.EmployeeTypeInternal, NoHP: "085233151284", Role: "Engineering", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0816.02139", Nama: "Ageng Supriadi", Jabatan: "Ka. Unit-Umum RT", Unit: "Umum RT", TipePegawai: model.EmployeeTypeInternal, NoHP: "085233796252", Role: "Engineering", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0325.02251", Nama: "Dimas Adi Firmansyah", Jabatan: "Umum RT-IPSRS", Unit: "IPSRS", TipePegawai: model.EmployeeTypeInternal, NoHP: "081276805711", Role: "Engineering", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0915.01133", Nama: "dr. Fatkhur Ruli Malik Qilsi", Jabatan: "Direktur", Unit: "Direksi", TipePegawai: model.EmployeeTypeInternal, NoHP: "081326992108", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0309.02117", Nama: "Andre Kartawidjaja, B.Sc", Jabatan: "Ka. Umum dan Keuangan", Unit: "Direksi", TipePegawai: model.EmployeeTypeInternal, NoHP: "081230351153", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "0317.01158", Nama: "dr. Dhea Anyssa Rachmati", Jabatan: "Ka. Bidang Yanmed", Unit: "Pelayanan Medik", TipePegawai: model.EmployeeTypeInternal, NoHP: "082244996959", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "102.402.322", Nama: "dr. Andritta Febriana, Sp.MK", Jabatan: "Ka. Bidang Jangmed", Unit: "Penunjang Medik", TipePegawai: model.EmployeeTypeInternal, NoHP: "081332019999", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
+		{ID: uuid.New(), NIK: "guest", Nama: "Guest", Jabatan: "-", Unit: "-", TipePegawai: model.EmployeeTypeEksternal, NoHP: "-", Role: "Guest", PasswordHash: passGuest, IDTelegram: "", IsTelegramEnabled: false},
 	}
 
 	for _, user := range users {

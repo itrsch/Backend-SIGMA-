@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"server-room-auth/internal/config"
+	"server-room-auth/internal/model"
+	"server-room-auth/pkg/database"
 )
 
 var (
@@ -138,6 +140,29 @@ func BuildAlertMessage(sensorName string, value float64, unit string, severity s
 	return msg
 }
 
+// Ambil seluruh daftar Chat ID dari user aktif yang mengaktifkan notifikasi Telegram
+func getActiveRecipientChatIDs() []string {
+	if database.DB == nil {
+		return nil
+	}
+
+	var users []model.User
+	if err := database.DB.Where("is_active = ? AND is_telegram_enabled = ? AND id_telegram != ''", true, true).Find(&users).Error; err != nil {
+		return nil
+	}
+
+	seen := make(map[string]bool)
+	var chatIDs []string
+	for _, u := range users {
+		target := strings.TrimSpace(u.IDTelegram)
+		if target != "" && target != "-" && !strings.HasPrefix(target, "@") && !seen[target] {
+			seen[target] = true
+			chatIDs = append(chatIDs, target)
+		}
+	}
+	return chatIDs
+}
+
 // Kirim notifikasi alert sensor
 func SendSensorAlert(sensorName string, value float64, unit string, severity string, minVal, maxVal float64, ticketNumber string, customTitle ...string) {
 	if severity == "Normal" || severity == "" {
@@ -155,20 +180,35 @@ func SendSensorAlert(sensorName string, value float64, unit string, severity str
 	lastSentMap[cooldownKey] = now
 	cooldownMu.Unlock()
 
-	targetChatID := config.AppConfig.TelegramDevChatID
+	chatIDs := getActiveRecipientChatIDs()
+	if len(chatIDs) == 0 {
+		return
+	}
 	msg := BuildAlertMessage(sensorName, value, unit, severity, minVal, maxVal, ticketNumber, now, false, customTitle...)
 
-	go func() {
-		err := SendRawMessage(targetChatID, msg)
-		if err != nil {
-			log.Printf("[TELEGRAM ERROR] Gagal mengirim alert ke %s: %v", targetChatID, err)
-		}
-	}()
+	for _, targetChatID := range chatIDs {
+		cid := targetChatID
+		go func() {
+			err := SendRawMessage(cid, msg)
+			if err != nil {
+				log.Printf("[TELEGRAM ERROR] Gagal mengirim alert ke %s: %v", cid, err)
+			}
+		}()
+	}
 }
 
 // Kirim pengingat tiket helpdesk OPEN
 func SendReminderAlert(sensorName string, value float64, unit string, severity string, minVal, maxVal float64, ticketNumber string, triggeredAt time.Time, customTitle ...string) error {
-	targetChatID := config.AppConfig.TelegramDevChatID
+	chatIDs := getActiveRecipientChatIDs()
+	if len(chatIDs) == 0 {
+		return nil
+	}
 	msg := BuildAlertMessage(sensorName, value, unit, severity, minVal, maxVal, ticketNumber, triggeredAt, true, customTitle...)
-	return SendRawMessage(targetChatID, msg)
+	var lastErr error
+	for _, targetChatID := range chatIDs {
+		if err := SendRawMessage(targetChatID, msg); err != nil {
+			lastErr = err
+		}
+	}
+	return lastErr
 }

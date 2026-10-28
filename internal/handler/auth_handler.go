@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"server-room-auth/internal/service"
+	"server-room-auth/pkg/response"
 
 	"github.com/gin-gonic/gin"
 )
@@ -24,37 +25,31 @@ type LoginRequest struct {
 func (h *AuthHandler) Login(c *gin.Context) {
 	var req LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   "Format request tidak valid (nik dan password wajib diisi)",
-		})
+		response.Error(c, http.StatusBadRequest, "Format request tidak valid (nik dan password wajib diisi)", "ERR_INVALID_PAYLOAD", "")
 		return
 	}
 
-	// Simpan ke context agar Logger atau Rate Limiter punya info tambahan
+	// Simpan NIK ke context untuk audit logger
 	c.Set("attempted_nik", req.NIK)
 
 	token, user, err := h.authService.Login(req.NIK, req.Password)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"success": false,
-			"error":   err.Error(),
-		})
+		response.Error(c, http.StatusUnauthorized, err.Error(), "ERR_AUTH_FAILED", "")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "Login berhasil",
-		"token":   token,
+	response.Success(c, http.StatusOK, "Login berhasil", gin.H{
+		"token": token,
 		"user": gin.H{
-			"id":           user.ID,
-			"nik":          user.GetNIK(),
-			"nama":         user.Nama,
-			"role":         user.Role,
-			"jabatan":     user.Jabatan,
-			"unit":        user.Unit,
-			"id_telegram": user.IDTelegram,
+			"id":                  user.ID,
+			"nik":                 user.GetNIK(),
+			"nama":                user.Nama,
+			"role":                user.Role,
+			"jabatan":             user.Jabatan,
+			"unit":                user.Unit,
+			"tipe_pegawai":        user.TipePegawai,
+			"id_telegram":         user.IDTelegram,
+			"is_telegram_enabled": user.IsTelegramEnabled,
 		},
 	})
 }

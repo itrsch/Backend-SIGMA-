@@ -26,14 +26,14 @@ type MQTTSubscriber struct {
 	client          mqtt.Client
 	stateMu         sync.Mutex
 	lastSavedTime   map[uuid.UUID]time.Time
-	sensorStatus    map[uuid.UUID]string // Level aktif: "Normal", "Peringatan", "Kritis"
-	saveInterval    time.Duration        // Waktu Time View rutin kondisi Normal (default: 4 Jam)
-	anomalyInterval time.Duration        // Waktu simpan ulang kondisi Anomali berlanjut (default: 1 Menit)
+	sensorStatus    map[uuid.UUID]string
+	saveInterval    time.Duration
+	anomalyInterval time.Duration
 	lastMotionState string
 }
 
 func NewMQTTSubscriber(sensorRepo *repository.SensorRepository, sensorService *SensorService) *MQTTSubscriber {
-	// Interval default sesuai instruksi: tiap 4 jam untuk Time View snapshot normal (6x4 sehari)
+	// Interval default penyimpanan rutin kondisi normal (4 jam)
 	interval := 4 * time.Hour
 	if customMin := os.Getenv("TELEMETRY_INTERVAL_MINUTES"); customMin != "" {
 		if m, err := strconv.Atoi(customMin); err == nil && m > 0 {
@@ -45,7 +45,7 @@ func NewMQTTSubscriber(sensorRepo *repository.SensorRepository, sensorService *S
 		}
 	}
 
-	// Interval pengulangan pencatatan anomali berkelanjutan (default: 1 menit)
+	// Interval penyimpanan ulang saat anomali berlanjut (1 menit)
 	anomalyInterval := 1 * time.Minute
 	if customAnomalySec := os.Getenv("TELEMETRY_ANOMALY_INTERVAL_SECONDS"); customAnomalySec != "" {
 		if s, err := strconv.Atoi(customAnomalySec); err == nil && s > 0 {
@@ -86,7 +86,7 @@ type TelemetryPayload struct {
 	IP          string      `json:"ip"`
 }
 
-// Parse nilai sensor biner/durasi (kebocoran air, asap, pintu, getaran, gerakan)
+// Parse nilai sensor biner
 func parseBinarySensorValue(v interface{}) (float64, bool) {
 	if v == nil {
 		return 0, false
@@ -120,7 +120,6 @@ func parseBinarySensorValue(v interface{}) (float64, bool) {
 	}
 }
 
-// Alias untuk kompatibilitas fungsi parseWaterLeakValue
 func parseWaterLeakValue(v interface{}) (float64, bool) {
 	return parseBinarySensorValue(v)
 }
@@ -149,20 +148,20 @@ func (s *MQTTSubscriber) Start() {
 
 	opts.OnConnect = func(c mqtt.Client) {
 		log.Printf("[MQTT] Berhasil terhubung ke Broker: %s", cfg.MQTTBroker)
-		log.Printf("[MQTT] Mekanisme Time View aktif: Interval pencatatan histori telemetri normal diatur per %v (jadwal 6x4)", s.saveInterval)
+		log.Printf("[MQTT] Interval pencatatan telemetri normal diatur per %v", s.saveInterval)
 
 		// Subscribe ke topic telemetri rutin
 		if token := c.Subscribe(cfg.MQTTTopicTelemetry, 0, s.handleTelemetry); token.Wait() && token.Error() != nil {
 			log.Printf("[MQTT] Gagal subscribe ke %s: %v", cfg.MQTTTopicTelemetry, token.Error())
 		} else {
-			log.Printf("[MQTT] Berlangganan (Subscribed) ke: %s", cfg.MQTTTopicTelemetry)
+			log.Printf("[MQTT] Berlangganan ke: %s", cfg.MQTTTopicTelemetry)
 		}
 
 		// Subscribe ke topic alerts
 		if token := c.Subscribe(cfg.MQTTTopicAlert, 0, s.handleAlert); token.Wait() && token.Error() != nil {
 			log.Printf("[MQTT] Gagal subscribe ke %s: %v", cfg.MQTTTopicAlert, token.Error())
 		} else {
-			log.Printf("[MQTT] Berlangganan (Subscribed) ke: %s", cfg.MQTTTopicAlert)
+			log.Printf("[MQTT] Berlangganan ke: %s", cfg.MQTTTopicAlert)
 		}
 	}
 
@@ -178,6 +177,13 @@ func (s *MQTTSubscriber) Start() {
 	}()
 }
 
+// Tutup koneksi MQTT dengan aman saat server berhenti
+func (s *MQTTSubscriber) Stop() {
+	if s.client != nil && s.client.IsConnected() {
+		s.client.Disconnect(250)
+	}
+}
+
 // Handler telemetri rutin
 func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 	var payload TelemetryPayload
@@ -191,19 +197,17 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 		s.sensorService.RecordDeviceHeartbeat(now)
 	}
 
-	// Ekstrak data SHT 1 (Suhu & Kelembapan Ruang Server)
 	sht1 := payload.RuangServer
 	if sht1.Temp == nil && sht1.Hum == nil {
 		sht1 = payload.Front
 	}
 
-	// Ekstrak data SHT 2 (Suhu & Kelembapan Rak Server)
 	sht2 := payload.RakServer
 	if sht2.Temp == nil && sht2.Hum == nil {
 		sht2 = payload.Rear
 	}
 
-	// 0. Update In-Memory Live Cache & Proses Telemetri SHT (Suhu & Kelembapan)
+	// Update live cache di memori
 	if s.sensorService != nil {
 		if sht1.Temp != nil {
 			s.sensorService.UpdateLiveReading("Suhu Ruang Server", *sht1.Temp, now)
@@ -232,7 +236,7 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 		s.processSensorReading("Kelembapan Rak Server", *sht2.Hum, 0, now)
 	}
 
-	// 1. Deteksi Gerakan (PIR Bosch)
+	// Deteksi Gerakan
 	motionStr := strings.TrimSpace(strings.ToUpper(payload.Motion))
 	s.stateMu.Lock()
 	if motionStr != "STANDBY" && motionStr != "" {
@@ -255,7 +259,7 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 		}
 	}
 
-	// 2. Deteksi Getaran (SW-420)
+	// Deteksi Getaran
 	vibVal := payload.Vibration
 	if vibVal == nil {
 		vibVal = payload.Vib
@@ -275,7 +279,7 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 		}
 	}
 
-	// 3. Pintu Ruang Server
+	// Pintu Ruang Server
 	if payload.Door != nil {
 		if v, ok := parseBinarySensorValue(payload.Door); ok {
 			if v >= 1.0 {
@@ -293,7 +297,7 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 		}
 	}
 
-	// 4. Deteksi Kebocoran Air
+	// Deteksi Kebocoran Air
 	waterVal := payload.WaterLeak
 	if waterVal == nil {
 		waterVal = payload.Water
@@ -305,7 +309,7 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 		s.processSensorReading("Deteksi Kebocoran Air", v, 0, now)
 	}
 
-	// 5. Deteksi Asap
+	// Deteksi Asap
 	if payload.Smoke != nil {
 		if v, ok := parseBinarySensorValue(payload.Smoke); ok {
 			if s.sensorService != nil {
@@ -316,92 +320,17 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 	}
 }
 
-// evaluateSensorStatus mengevaluasi nilai dan durasi sensor terhadap ambang batas standar
+// Evaluasi nilai dan durasi sensor berdasarkan konfigurasi database atau aturan standar
 func (s *MQTTSubscriber) evaluateSensorStatus(sensor *model.Sensor, val float64, dur float64) (string, float64, float64) {
-	switch sensor.SensorType {
-	case "Suhu":
-		// Sesuai UI & Dokumen:
-		// Normal: <= 26 °C
-		// Peringatan: 27 - 29 °C
-		// Kritis: >= 30 °C
-		if val >= 30.0 {
-			return "Kritis", 30.0, 100.0
-		} else if val > 26.0 {
-			return "Peringatan", 27.0, 29.0
+	if s.sensorRepo != nil {
+		if configs, err := s.sensorRepo.GetConfigurationsBySensorID(sensor.ID.String()); err == nil && len(configs) > 0 {
+			return EvaluateSensorWithConfigs(sensor.SensorType, val, dur, configs)
 		}
-		return "Normal", 0.0, 26.0
-
-	case "Kelembapan":
-		// Sesuai UI & Dokumen:
-		// Kritis: <= 29 %RH atau >= 71 %RH
-		// Peringatan: 30 - 39 %RH atau 61 - 70 %RH
-		// Normal: 40 - 60 %RH
-		if val <= 29.0 {
-			return "Kritis", 0.0, 29.0
-		} else if val >= 71.0 {
-			return "Kritis", 71.0, 100.0
-		} else if val >= 30.0 && val < 40.0 {
-			return "Peringatan", 30.0, 39.0
-		} else if val > 60.0 && val <= 70.0 {
-			return "Peringatan", 61.0, 70.0
-		}
-		return "Normal", 40.0, 60.0
-
-	case "Asap":
-		// Optical Smoke Detector:
-		// Normal: 0 (Tidak ada asap)
-		// Kritis: 1 (Asap Terdeteksi)
-		if val >= 1.0 {
-			return "Kritis", 1.0, 1.0
-		}
-		return "Normal", 0.0, 0.0
-
-	case "Kebocoran Air":
-		// Water Leak Sensor:
-		// Normal: 0 (Kering)
-		// Kritis: 1 (Air Terdeteksi)
-		if val >= 1.0 {
-			return "Kritis", 1.0, 1.0
-		}
-		return "Normal", 0.0, 0.0
-
-	case "Pintu":
-		// Reed Switch Pintu Ruang Server:
-		// Normal: Tertutup atau Terbuka < 5 Menit (< 300s)
-		// Peringatan: Terbuka >= 5 Menit (>= 300s)
-		if val >= 1.0 {
-			if dur >= 300.0 {
-				return "Peringatan", 5.0, 100.0
-			}
-		}
-		return "Normal", 0.0, 4.0
-
-	case "Getaran":
-		// Sensor SW-420 Getaran Rak Server:
-		// Normal: Standby / getaran sesaat < 5 Detik
-		// Kritis: Getaran berlanjut >= 5 Detik
-		if val >= 1.0 {
-			if dur >= 5.0 {
-				return "Kritis", 5.0, 100.0
-			}
-		}
-		return "Normal", 0.0, 4.0
-
-	case "Gerakan":
-		// PIR Bosch Deteksi Gerakan:
-		// Normal: Standby / tidak terdeteksi (val = 0)
-		// Kritis: Terdeteksi (val >= 1.0)
-		if val >= 1.0 {
-			return "Kritis", 1.0, 1.0
-		}
-		return "Normal", 0.0, 0.0
-
-	default:
-		return "Normal", 0.0, 100.0
 	}
+	return EvaluateSensorWithConfigs(sensor.SensorType, val, dur, nil)
 }
 
-// getSensorUnit mengembalikan unit fisik sensor untuk pesan alert
+// Ambil satuan sensor untuk pesan alert
 func (s *MQTTSubscriber) getSensorUnit(sensor *model.Sensor) string {
 	switch sensor.SensorType {
 	case "Suhu":
@@ -413,7 +342,7 @@ func (s *MQTTSubscriber) getSensorUnit(sensor *model.Sensor) string {
 	}
 }
 
-// processSensorReading mengimplementasikan 4 Aturan Emas Penyimpanan Telemetri
+// Proses pembacaan sensor sesuai aturan penyimpanan telemetri
 func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, dur float64, now time.Time) {
 	sensor, err := s.sensorRepo.GetSensorByName(sensorName)
 	if err != nil || sensor == nil {
@@ -425,8 +354,8 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 	s.stateMu.Lock()
 	prevStatus, statusExists := s.sensorStatus[sensor.ID]
 	if !statusExists {
-		prevStatus = "Normal"
-		s.sensorStatus[sensor.ID] = "Normal"
+		prevStatus = model.SeverityNormal
+		s.sensorStatus[sensor.ID] = model.SeverityNormal
 	}
 
 	lastSaved, hasSaved := s.lastSavedTime[sensor.ID]
@@ -439,21 +368,20 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 	}
 	s.stateMu.Unlock()
 
-	// ATURAN 1: Anomali Baru atau Pergantian Status (Normal -> Peringatan/Kritis, Peringatan -> Kritis, dll)
-	if currentStatus != "Normal" && currentStatus != prevStatus {
+	// Aturan 1: Anomali baru atau pergantian tingkat keparahan
+	if currentStatus != model.SeverityNormal && currentStatus != prevStatus {
 		telemetry := model.SensorTelemetry{
 			ID:          uuid.New(),
 			SensorID:    sensor.ID,
 			SensorValue: val,
 			RecordedAt:  now,
 		}
-		_ = s.sensorRepo.SaveTelemetry(&telemetry)
 
 		durInt := 0
 		if sensor.SensorType == "Pintu" {
-			durInt = int(dur / 60) // Durasi dalam satuan menit
+			durInt = int(dur / 60)
 		} else if sensor.SensorType == "Getaran" || sensor.SensorType == "Gerakan" {
-			durInt = int(dur) // Durasi dalam satuan detik
+			durInt = int(dur)
 		}
 
 		alarm := model.Alarm{
@@ -462,15 +390,21 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 			SensorTelemetryID: telemetry.ID,
 			AlarmLevel:        currentStatus,
 			Message:           utils.GenerateTelemetryMessage(sensor.SensorName, sensor.SensorType, val, durInt),
-			Status:            "Aktif",
+			Status:            model.AlarmStatusAktif,
 			TriggeredAt:       now,
 		}
-		_ = s.sensorRepo.SaveAlarm(&alarm)
 
-		log.Printf("🚨 [ANOMALI BARU / PERGANTIAN STATUS] Sensor '%s': status berubah '%s' -> '%s' (nilai: %.2f). Baris baru tersimpan ke DB + Alarm/Telegram dipicu!",
+		// Simpan telemetri, alarm, dan tiket helpdesk dalam satu transaksi database
+		ticketNumber, txErr := s.sensorRepo.SaveAnomalyTransaction(&telemetry, &alarm, sensor.SensorName, val)
+		if txErr != nil {
+			log.Printf("[MQTT ERROR] Gagal menyimpan transaksi anomali sensor '%s': %v", sensor.SensorName, txErr)
+			return
+		}
+
+		log.Printf("[ANOMALI BARU] Sensor '%s': status berubah '%s' -> '%s' (nilai: %.2f)",
 			sensor.SensorName, prevStatus, currentStatus, val)
 
-		s.handleNewAlarm(sensor, &alarm, val, s.getSensorUnit(sensor), minThresh, maxThresh)
+		s.dispatchAlarmNotification(sensor, &alarm, val, s.getSensorUnit(sensor), minThresh, maxThresh, ticketNumber)
 
 		s.stateMu.Lock()
 		s.sensorStatus[sensor.ID] = currentStatus
@@ -479,10 +413,8 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 		return
 	}
 
-	// ATURAN 2: Anomali Berkelanjutan (Status Tetap Peringatan / Kritis)
-	// Khusus Gerakan dan Getaran: interval pencatatan per detik (1 detik) saat aktif.
-	// Sensor lainnya: interval 1 menit sekali untuk riwayat & chart, TANPA memicu spam Telegram baru
-	if currentStatus != "Normal" && currentStatus == prevStatus {
+	// Aturan 2: Anomali berkelanjutan pada level yang sama
+	if currentStatus != model.SeverityNormal && currentStatus == prevStatus {
 		s.stateMu.Lock()
 		interval := s.anomalyInterval
 		if sensor.SensorType == "Gerakan" || sensor.SensorType == "Getaran" {
@@ -501,71 +433,74 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 				SensorValue: val,
 				RecordedAt:  now,
 			}
-			_ = s.sensorRepo.SaveTelemetry(&telemetry)
 
-			// Khusus Gerakan dan Getaran: catat baris alarm per detik untuk tracking durasi presisi
+			var repeatAlarm *model.Alarm
 			if sensor.SensorType == "Gerakan" || sensor.SensorType == "Getaran" {
 				durInt := int(dur)
-				alarm := model.Alarm{
+				repeatAlarm = &model.Alarm{
 					ID:                uuid.New(),
 					SensorID:          sensor.ID,
 					SensorTelemetryID: telemetry.ID,
 					AlarmLevel:        currentStatus,
 					Message:           utils.GenerateTelemetryMessage(sensor.SensorName, sensor.SensorType, val, durInt),
-					Status:            "Aktif",
+					Status:            model.AlarmStatusAktif,
 					TriggeredAt:       now,
 				}
-				_ = s.sensorRepo.SaveAlarm(&alarm)
 			}
 
-			log.Printf("⏱️ [ANOMALI BERLANJUT] Sensor '%s' masih '%s' (nilai: %.2f). Disimpan ulang ke DB (interval %v) tanpa spam Telegram.",
-				sensor.SensorName, currentStatus, val, interval)
+			if err := s.sensorRepo.SaveTelemetryAndAlarmTransaction(&telemetry, repeatAlarm); err != nil {
+				log.Printf("[MQTT ERROR] Gagal menyimpan anomali berlanjut sensor '%s': %v", sensor.SensorName, err)
+				return
+			}
+
+			log.Printf("[ANOMALI BERLANJUT] Sensor '%s' masih '%s' (nilai: %.2f)",
+				sensor.SensorName, currentStatus, val)
 		}
 		return
 	}
 
-	// ATURAN 3: Pemulihan (Recovery) ke Normal
-	// Seketika sensor kembali normal dari status anomali sebelumnya, langsung simpan 1 baris pemulihan ke database
-	if currentStatus == "Normal" && prevStatus != "Normal" {
+	// Aturan 3: Pemulihan kembali ke kondisi Normal
+	if currentStatus == model.SeverityNormal && prevStatus != model.SeverityNormal {
 		telemetry := model.SensorTelemetry{
 			ID:          uuid.New(),
 			SensorID:    sensor.ID,
 			SensorValue: val,
 			RecordedAt:  now,
 		}
-		_ = s.sensorRepo.SaveTelemetry(&telemetry)
 
-		// Catat keterangan pemulihan spesifik (misal: Suhu pada ruang server kembali normal, Pintu pada ruang server kembali tertutup, dll)
 		recMsg := utils.GetNormalTelemetryMessage(sensor.SensorName, true)
 		recAlarm := model.Alarm{
 			ID:                uuid.New(),
 			SensorID:          sensor.ID,
 			SensorTelemetryID: telemetry.ID,
-			AlarmLevel:        "Normal",
+			AlarmLevel:        model.SeverityNormal,
 			Message:           recMsg,
-			Status:            "Selesai",
+			Status:            model.AlarmStatusSelesai,
 			TriggeredAt:       now,
 		}
-		_ = s.sensorRepo.SaveAlarm(&recAlarm)
+
+		if err := s.sensorRepo.SaveTelemetryAndAlarmTransaction(&telemetry, &recAlarm); err != nil {
+			log.Printf("[MQTT ERROR] Gagal menyimpan pemulihan sensor '%s': %v", sensor.SensorName, err)
+			return
+		}
 
 		s.stateMu.Lock()
-		s.sensorStatus[sensor.ID] = "Normal"
+		s.sensorStatus[sensor.ID] = model.SeverityNormal
 		s.lastSavedTime[sensor.ID] = now
 		s.stateMu.Unlock()
 
-		log.Printf("✅ [PEMULIHAN NORMAL] Sensor '%s' telah pulih ke NORMAL dari '%s' (nilai: %.2f). Baris pemulihan langsung disimpan ke DB: '%s'!",
-			sensor.SensorName, prevStatus, val, recMsg)
+		log.Printf("[PEMULIHAN NORMAL] Sensor '%s' pulih ke Normal dari '%s' (nilai: %.2f)",
+			sensor.SensorName, prevStatus, val)
 		return
 	}
 
-	// ATURAN 4: Kondisi Normal Berkelanjutan (Periodic Time View 4 Jam untuk SEMUA 9 SENSOR)
-	// Jika status tetap normal, simpan snapshot secara berkala setiap 4 jam sekali
-	if currentStatus == "Normal" {
+	// Aturan 4: Kondisi Normal berkelanjutan (simpan per interval 4 jam)
+	if currentStatus == model.SeverityNormal {
 		s.stateMu.Lock()
 		shouldSaveSnapshot := !hasSaved || now.Sub(lastSaved) >= s.saveInterval
 		if shouldSaveSnapshot {
 			s.lastSavedTime[sensor.ID] = now
-			s.sensorStatus[sensor.ID] = "Normal"
+			s.sensorStatus[sensor.ID] = model.SeverityNormal
 		}
 		s.stateMu.Unlock()
 
@@ -576,10 +511,13 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 				SensorValue: val,
 				RecordedAt:  now,
 			}
-			_ = s.sensorRepo.SaveTelemetry(&telemetry)
+			if err := s.sensorRepo.SaveTelemetry(&telemetry); err != nil {
+				log.Printf("[MQTT ERROR] Gagal menyimpan snapshot berkala sensor '%s': %v", sensor.SensorName, err)
+				return
+			}
 
-			log.Printf("📊 [TIME VIEW 4 JAM] Snapshot berkala tersimpan ke database untuk sensor '%s' (nilai: %.2f, interval: %v)",
-				sensor.SensorName, val, s.saveInterval)
+			log.Printf("[TIME VIEW] Snapshot berkala tersimpan untuk sensor '%s' (nilai: %.2f)",
+				sensor.SensorName, val)
 		}
 		return
 	}
@@ -598,9 +536,8 @@ func (s *MQTTSubscriber) handleAlert(client mqtt.Client, msg mqtt.Message) {
 		s.sensorService.RecordDeviceHeartbeat(now)
 	}
 
-	// Jika event Device Online
 	if alert.Event == "DEVICE_ONLINE" {
-		log.Printf("[ALERT MQTT] Perangkat IoT (%s) terhubung dan online!", alert.Device)
+		log.Printf("[ALERT MQTT] Perangkat IoT (%s) terhubung dan online", alert.Device)
 		return
 	}
 
@@ -630,28 +567,28 @@ func (s *MQTTSubscriber) handleAlert(client mqtt.Client, msg mqtt.Message) {
 		}
 
 	case "SMOKE_DETECTED":
-		log.Printf("[ALERT MQTT] 🔥 ASAP TERDETEKSI DI RUANG SERVER (Optical Smoke Detector)!")
+		log.Printf("[ALERT MQTT] Asap terdeteksi di ruang server")
 		if s.sensorService != nil {
 			s.sensorService.UpdateLiveReading("Deteksi Asap", 1.0, now)
 		}
 		s.processSensorReading("Deteksi Asap", 1.0, 0, now)
 
 	case "SMOKE_SAFE", "SMOKE_NORMAL", "SMOKE_CLEARED":
-		log.Printf("[ALERT MQTT] 🟢 Asap teratasi / kembali normal.")
+		log.Printf("[ALERT MQTT] Asap teratasi / kembali normal")
 		if s.sensorService != nil {
 			s.sensorService.UpdateLiveReading("Deteksi Asap", 0.0, now)
 		}
 		s.processSensorReading("Deteksi Asap", 0.0, 0, now)
 
 	case "WATER_LEAK", "WATER_LEAK_DETECTED", "WATER_DETECTED", "LEAK_DETECTED":
-		log.Printf("[ALERT MQTT] 🌊 KEBOCORAN AIR TERDETEKSI DI RUANG SERVER!")
+		log.Printf("[ALERT MQTT] Kebocoran air terdeteksi di ruang server")
 		if s.sensorService != nil {
 			s.sensorService.UpdateLiveReading("Deteksi Kebocoran Air", 1.0, now)
 		}
 		s.processSensorReading("Deteksi Kebocoran Air", 1.0, 0, now)
 
 	case "WATER_NORMAL", "WATER_SAFE", "WATER_CLEARED":
-		log.Printf("[ALERT MQTT] 🟢 Kebocoran air teratasi / kembali kering.")
+		log.Printf("[ALERT MQTT] Kebocoran air teratasi / kembali kering")
 		if s.sensorService != nil {
 			s.sensorService.UpdateLiveReading("Deteksi Kebocoran Air", 0.0, now)
 		}
@@ -671,53 +608,11 @@ func (s *MQTTSubscriber) handleAlert(client mqtt.Client, msg mqtt.Message) {
 	}
 }
 
-// handleNewAlarm mengelola pengiriman notifikasi Telegram dan pembuatan Helpdesk Ticket untuk alarm baru
-func (s *MQTTSubscriber) handleNewAlarm(sensor *model.Sensor, alarm *model.Alarm, value float64, unit string, minVal, maxVal float64) {
-	ticketNumber := ""
-
-	isHighSeverity := (alarm.AlarmLevel == "Kritis")
-
-	// Hanya level Kritis yang dibuatkan tiket Helpdesk
-	if isHighSeverity {
-		// Cek apakah sudah ada tiket helpdesk yang masih berstatus aktif (Terbuka atau Diproses) untuk sensor ini
-		activeTicket, err := s.sensorRepo.GetActiveTicketForSensor(sensor.ID.String())
-		if err == nil && activeTicket != nil {
-			// Sudah ada tiket aktif sebelumnya untuk sensor ini, JANGAN buat tiket baru
-			ticketNumber = activeTicket.TicketNumber
-			log.Printf("ℹ️ [HELPDESK] Sensor '%s' sudah memiliki tiket aktif (#%s, status: %s). Melewati pembuatan tiket baru.",
-				sensor.SensorName, activeTicket.TicketNumber, activeTicket.Status)
-		} else {
-			// Belum ada tiket aktif (atau tiket lama sudah selesai), buat tiket baru
-			ticketNumber = fmt.Sprintf("HD-%s", time.Now().Format("20060102150405"))
-
-			desc := fmt.Sprintf("%s. Harap segera ditindaklanjuti.", alarm.Message)
-			if alarm.Message == "" {
-				desc = fmt.Sprintf("Sistem mendeteksi bahaya pada %s dengan nilai: %.2f. Harap segera ditindaklanjuti.", sensor.SensorName, value)
-			}
-			ticket := model.HelpdeskTicket{
-				ID:           uuid.New(),
-				TicketNumber: ticketNumber,
-				AlarmID:      alarm.ID,
-				Title:        fmt.Sprintf("[%s] %s Terdeteksi - Segera Lakukan Pengecekan!", alarm.AlarmLevel, sensor.SensorName),
-				Description:  desc,
-				Status:       "Terbuka",
-				CreatedAt:    time.Now(),
-			}
-			err := s.sensorRepo.CreateHelpdeskTicket(&ticket)
-			if err != nil {
-				log.Printf("Gagal membuat helpdesk ticket: %v", err)
-			} else {
-				log.Printf("Berhasil membuat helpdesk ticket baru untuk sensor '%s' (#%s)", sensor.SensorName, ticketNumber)
-			}
-		}
-	}
-
-	// Kirim notifikasi Telegram untuk anomali baru (Peringatan, Kritis)
+// Kirim notifikasi Telegram dan daftarkan pengingat tiket
+func (s *MQTTSubscriber) dispatchAlarmNotification(sensor *model.Sensor, alarm *model.Alarm, value float64, unit string, minVal, maxVal float64, ticketNumber string) {
 	go telegram.SendSensorAlert(sensor.SensorName, value, unit, alarm.AlarmLevel, minVal, maxVal, ticketNumber)
 
-	// Daftarkan tiket Kritis ke worker pengingat berkala
-	if GlobalReminderService != nil && ticketNumber != "" && isHighSeverity {
+	if GlobalReminderService != nil && ticketNumber != "" && alarm.AlarmLevel == model.SeverityKritis {
 		GlobalReminderService.RegisterActiveTicket(ticketNumber, sensor.SensorName, value, unit, alarm.AlarmLevel, minVal, maxVal, alarm.TriggeredAt)
 	}
 }
-

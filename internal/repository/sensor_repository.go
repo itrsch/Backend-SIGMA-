@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"fmt"
+	"strings"
 	"time"
 
 	"server-room-auth/internal/model"
@@ -27,8 +29,40 @@ func (r *SensorRepository) GetAllSensorsWithConfig() ([]model.Sensor, error) {
 // Ambil konfigurasi aktif sensor
 func (r *SensorRepository) GetConfigurationsBySensorID(sensorID string) ([]model.SensorConfiguration, error) {
 	var configs []model.SensorConfiguration
-	err := r.db.Where("sensor_id = ? AND is_active = ?", sensorID, true).Find(&configs).Error
+	err := r.db.Where("sensor_id = ? AND is_active = ?", sensorID, true).Order("min_threshold asc").Find(&configs).Error
 	return configs, err
+}
+
+// Ambil seluruh konfigurasi aktif sensor sekaligus
+func (r *SensorRepository) GetAllActiveConfigurations() (map[string][]model.SensorConfiguration, error) {
+	var configs []model.SensorConfiguration
+	if err := r.db.Where("is_active = ?", true).Order("min_threshold asc").Find(&configs).Error; err != nil {
+		return nil, err
+	}
+	result := make(map[string][]model.SensorConfiguration)
+	for _, cfg := range configs {
+		sid := cfg.SensorID.String()
+		result[sid] = append(result[sid], cfg)
+	}
+	return result, nil
+}
+
+// Perbarui konfigurasi ambang batas sensor dalam satu transaksi
+func (r *SensorRepository) UpdateSensorConfigurations(sensorID uuid.UUID, newConfigs []model.SensorConfiguration) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("sensor_id = ?", sensorID).Delete(&model.SensorConfiguration{}).Error; err != nil {
+			return fmt.Errorf("gagal menghapus konfigurasi lama: %w", err)
+		}
+		for i := range newConfigs {
+			newConfigs[i].ID = uuid.New()
+			newConfigs[i].SensorID = sensorID
+			newConfigs[i].IsActive = true
+			if err := tx.Create(&newConfigs[i]).Error; err != nil {
+				return fmt.Errorf("gagal menyimpan konfigurasi baru: %w", err)
+			}
+		}
+		return nil
+	})
 }
 
 // Ambil telemetri terbaru sensor
@@ -39,7 +73,7 @@ func (r *SensorRepository) GetLatestTelemetry(sensorID string) (*model.SensorTel
 		return nil, err
 	}
 	if len(telemetries) == 0 {
-		return nil, nil // Belum ada data
+		return nil, nil
 	}
 	return &telemetries[0], nil
 }
@@ -74,11 +108,85 @@ func (r *SensorRepository) SaveAlarm(alarm *model.Alarm) error {
 	return r.db.Create(alarm).Error
 }
 
+// Simpan telemetri, alarm, dan tiket helpdesk dalam satu transaksi ACID
+func (r *SensorRepository) SaveAnomalyTransaction(telemetry *model.SensorTelemetry, alarm *model.Alarm, sensorName string, value float64) (string, error) {
+	var ticketNumber string
+
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		// Apabila gagal simpan telemetri, batalkan transaksi
+		if err := tx.Create(telemetry).Error; err != nil {
+			return fmt.Errorf("gagal menyimpan telemetri: %w", err)
+		}
+
+		// Apabila gagal simpan alarm, batalkan transaksi
+		if err := tx.Create(alarm).Error; err != nil {
+			return fmt.Errorf("gagal menyimpan alarm: %w", err)
+		}
+
+		// Buat tiket helpdesk otomatis khusus level Kritis
+		if alarm.AlarmLevel == model.SeverityKritis {
+			var activeTicket model.HelpdeskTicket
+			err := tx.Model(&model.HelpdeskTicket{}).
+				Joins("JOIN alarms ON alarms.id = helpdesk_tickets.alarm_id").
+				Where("alarms.sensor_id = ? AND helpdesk_tickets.status IN (?, ?)",
+					alarm.SensorID, model.TicketStatusTerbuka, model.TicketStatusDiproses).
+				Order("helpdesk_tickets.created_at desc").
+				First(&activeTicket).Error
+
+			if err == nil && activeTicket.ID != uuid.Nil {
+				ticketNumber = activeTicket.TicketNumber
+			} else {
+				suffix := strings.ToUpper(uuid.New().String()[:4])
+				ticketNumber = fmt.Sprintf("HD-%s-%s", time.Now().Format("20060102150405"), suffix)
+
+				desc := fmt.Sprintf("%s. Harap segera ditindaklanjuti.", alarm.Message)
+				if alarm.Message == "" {
+					desc = fmt.Sprintf("Sistem mendeteksi bahaya pada %s dengan nilai: %.2f. Harap segera ditindaklanjuti.", sensorName, value)
+				}
+
+				ticket := model.HelpdeskTicket{
+					ID:           uuid.New(),
+					TicketNumber: ticketNumber,
+					AlarmID:      alarm.ID,
+					Severity:     alarm.AlarmLevel,
+					Title:        fmt.Sprintf("[%s] %s Terdeteksi - Segera Lakukan Pengecekan!", alarm.AlarmLevel, sensorName),
+					Description:  desc,
+					Status:       model.TicketStatusTerbuka,
+					CreatedAt:    time.Now(),
+				}
+
+				if err := tx.Create(&ticket).Error; err != nil {
+					return fmt.Errorf("gagal membuat tiket helpdesk: %w", err)
+				}
+			}
+		}
+
+		return nil
+	})
+
+	return ticketNumber, err
+}
+
+// Simpan telemetri dan alarm pemulihan dalam satu transaksi
+func (r *SensorRepository) SaveTelemetryAndAlarmTransaction(telemetry *model.SensorTelemetry, alarm *model.Alarm) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(telemetry).Error; err != nil {
+			return fmt.Errorf("gagal menyimpan telemetri: %w", err)
+		}
+		if alarm != nil {
+			if err := tx.Create(alarm).Error; err != nil {
+				return fmt.Errorf("gagal menyimpan alarm: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
 // Cek alarm aktif dengan level yang sama
 func (r *SensorRepository) HasActiveAlarm(sensorID string, alarmLevel string) (bool, error) {
 	var count int64
 	err := r.db.Model(&model.Alarm{}).
-		Where("sensor_id = ? AND alarm_level = ? AND status = 'Aktif'", sensorID, alarmLevel).
+		Where("sensor_id = ? AND alarm_level = ? AND status = ?", sensorID, alarmLevel, model.AlarmStatusAktif).
 		Count(&count).Error
 	return count > 0, err
 }
@@ -87,7 +195,7 @@ func (r *SensorRepository) HasActiveAlarm(sensorID string, alarmLevel string) (b
 func (r *SensorRepository) HasAnyActiveAlarm(sensorID string) (bool, error) {
 	var count int64
 	err := r.db.Model(&model.Alarm{}).
-		Where("sensor_id = ? AND status = 'Aktif'", sensorID).
+		Where("sensor_id = ? AND status = ?", sensorID, model.AlarmStatusAktif).
 		Count(&count).Error
 	return count > 0, err
 }
@@ -97,7 +205,8 @@ func (r *SensorRepository) HasActiveTicketForSensor(sensorID string) (bool, erro
 	var count int64
 	err := r.db.Model(&model.HelpdeskTicket{}).
 		Joins("JOIN alarms ON alarms.id = helpdesk_tickets.alarm_id").
-		Where("alarms.sensor_id = ? AND helpdesk_tickets.status IN ('Terbuka', 'Diproses')", sensorID).
+		Where("alarms.sensor_id = ? AND helpdesk_tickets.status IN (?, ?)",
+			sensorID, model.TicketStatusTerbuka, model.TicketStatusDiproses).
 		Count(&count).Error
 	return count > 0, err
 }
@@ -107,7 +216,8 @@ func (r *SensorRepository) GetActiveTicketForSensor(sensorID string) (*model.Hel
 	var ticket model.HelpdeskTicket
 	err := r.db.Model(&model.HelpdeskTicket{}).
 		Joins("JOIN alarms ON alarms.id = helpdesk_tickets.alarm_id").
-		Where("alarms.sensor_id = ? AND helpdesk_tickets.status IN ('Terbuka', 'Diproses')", sensorID).
+		Where("alarms.sensor_id = ? AND helpdesk_tickets.status IN (?, ?)",
+			sensorID, model.TicketStatusTerbuka, model.TicketStatusDiproses).
 		Order("helpdesk_tickets.created_at desc").
 		First(&ticket).Error
 	if err != nil {
@@ -172,7 +282,7 @@ func (r *SensorRepository) GetTelemetryHistoryPaged(sensorID string, startDate, 
 	return telemetries, totalRows, err
 }
 
-// Ambil riwayat telemetri untuk export (tanpa limit pagination, diurutkan kronologis recorded_at asc)
+// Ambil riwayat telemetri untuk export
 func (r *SensorRepository) GetTelemetryForExport(sensorIDs []string, startDate, endDate *time.Time) ([]model.SensorTelemetry, error) {
 	query := r.db.Model(&model.SensorTelemetry{}).Preload("Sensor")
 	if len(sensorIDs) > 0 {
@@ -222,7 +332,7 @@ func (r *SensorRepository) CreateHelpdeskTicket(ticket *model.HelpdeskTicket) er
 func (r *SensorRepository) HasActiveTicketForAlarm(alarmID string) (bool, error) {
 	var count int64
 	err := r.db.Model(&model.HelpdeskTicket{}).
-		Where("alarm_id = ? AND status IN ('Terbuka', 'Diproses')", alarmID).
+		Where("alarm_id = ? AND status IN (?, ?)", alarmID, model.TicketStatusTerbuka, model.TicketStatusDiproses).
 		Count(&count).Error
 	return count > 0, err
 }
@@ -230,7 +340,7 @@ func (r *SensorRepository) HasActiveTicketForAlarm(alarmID string) (bool, error)
 // Ambil alarm aktif untuk sensor
 func (r *SensorRepository) GetActiveAlarmsForSensor(sensorID string) ([]model.Alarm, error) {
 	var alarms []model.Alarm
-	err := r.db.Where("sensor_id = ? AND status = 'Aktif'", sensorID).Find(&alarms).Error
+	err := r.db.Where("sensor_id = ? AND status = ?", sensorID, model.AlarmStatusAktif).Find(&alarms).Error
 	return alarms, err
 }
 
@@ -242,7 +352,7 @@ func (r *SensorRepository) UpdateAlarm(alarm *model.Alarm) error {
 // Ambil tiket helpdesk dengan status Terbuka
 func (r *SensorRepository) GetOpenHelpdeskTickets() ([]model.HelpdeskTicket, error) {
 	var tickets []model.HelpdeskTicket
-	err := r.db.Where("status = ?", "Terbuka").Order("created_at desc").Find(&tickets).Error
+	err := r.db.Preload("Alarm").Where("status = ?", model.TicketStatusTerbuka).Order("created_at desc").Find(&tickets).Error
 	return tickets, err
 }
 
@@ -278,7 +388,7 @@ func (r *SensorRepository) GetOpenHighSeverityTickets() ([]OpenTicketReminderDat
 		Joins("JOIN alarms ON alarms.id = helpdesk_tickets.alarm_id").
 		Joins("JOIN sensors ON sensors.id = alarms.sensor_id").
 		Joins("LEFT JOIN sensor_telemetries ON sensor_telemetries.id = alarms.sensor_telemetry_id").
-		Where("helpdesk_tickets.status = 'Terbuka' AND alarms.alarm_level = 'Kritis'").
+		Where("helpdesk_tickets.status = ? AND alarms.alarm_level = ?", model.TicketStatusTerbuka, model.SeverityKritis).
 		Order("helpdesk_tickets.created_at asc").
 		Scan(&results).Error
 	return results, err
@@ -288,12 +398,12 @@ func (r *SensorRepository) GetOpenHighSeverityTickets() ([]OpenTicketReminderDat
 func (r *SensorRepository) IsTicketStillOpen(ticketNumber string) (bool, error) {
 	var count int64
 	err := r.db.Model(&model.HelpdeskTicket{}).
-		Where("ticket_number = ? AND status = 'Terbuka'", ticketNumber).
+		Where("ticket_number = ? AND status = ?", ticketNumber, model.TicketStatusTerbuka).
 		Count(&count).Error
 	return count > 0, err
 }
 
-// CheckTelemetryExists memeriksa apakah telemetri sensor pada timestamp tertentu sudah ada
+// Cek apakah telemetri sensor pada waktu tertentu sudah ada
 func (r *SensorRepository) CheckTelemetryExists(sensorID uuid.UUID, recordedAt time.Time) (bool, error) {
 	var count int64
 	err := r.db.Model(&model.SensorTelemetry{}).
@@ -301,7 +411,3 @@ func (r *SensorRepository) CheckTelemetryExists(sensorID uuid.UUID, recordedAt t
 		Count(&count).Error
 	return count > 0, err
 }
-
-
-
-

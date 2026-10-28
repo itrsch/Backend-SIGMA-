@@ -7,6 +7,8 @@ import (
 
 	"server-room-auth/internal/handler"
 	"server-room-auth/internal/middleware"
+	"server-room-auth/internal/model"
+	"server-room-auth/pkg/response"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
@@ -17,68 +19,54 @@ func SetupRouter(
 	sensorHandler *handler.SensorHandler,
 	accessLogHandler *handler.AccessLogHandler,
 	userHandler *handler.UserHandler,
+	helpdeskHandlers ...*handler.HelpdeskHandler,
 ) *gin.Engine {
-	// Gunakan gin.New() agar kita kontrol penuh semua middleware
+	var helpdeskHandler *handler.HelpdeskHandler
+	if len(helpdeskHandlers) > 0 && helpdeskHandlers[0] != nil {
+		helpdeskHandler = helpdeskHandlers[0]
+	} else {
+		helpdeskHandler = &handler.HelpdeskHandler{}
+	}
+
 	r := gin.New()
-	_ = r.SetTrustedProxies(nil) // Mengatasi warning proxy Gin
+	_ = r.SetTrustedProxies(nil)
 
-	// ==============================
-	// Middleware Global
-	// ==============================
-	r.Use(gin.Recovery())               // Auto-recover dari panic, server tidak akan mati
-	r.Use(middleware.AuditLogger())     // Log setiap request & deteksi login gagal
-	r.Use(middleware.SecurityHeaders()) // HTTP Security Headers (XSS, Clickjacking, dll)
+	// Middleware global
+	r.Use(gin.Recovery())
+	r.Use(middleware.AuditLogger())
+	r.Use(middleware.SecurityHeaders())
 
-	// CORS - Batasi hanya dari origin yang diizinkan
+	// Konfigurasi CORS
 	r.Use(cors.New(cors.Config{
-		AllowAllOrigins:  true, // Izinkan semua origin (development mode)
-		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"},
-		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization"},
-		ExposeHeaders:    []string{"Content-Length"},
-		MaxAge:           12 * time.Hour,
+		AllowAllOrigins: true,
+		AllowMethods:    []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"},
+		AllowHeaders:    []string{"Origin", "Content-Type", "Authorization"},
+		ExposeHeaders:   []string{"Content-Length"},
+		MaxAge:          12 * time.Hour,
 	}))
 
-	// Batasi ukuran body request maks 2MB (anti payload bomb / DoS)
+	// Batas ukuran body request (2MB)
 	r.MaxMultipartMemory = 2 << 20
 
-	// ==============================
-	// Rute Publik
-	// ==============================
+	// Rute publik
 	api := r.Group("/api")
 	{
-		// Rate Limiter: memblokir NIK/IP jika 3x gagal login
 		api.POST("/login", middleware.LoginRateLimiter(), authHandler.Login)
 	}
 
-	// ==============================
-	// Rute Terproteksi (Wajib JWT valid)
-	// Matriks Hak Akses Berdasarkan Dokumen System Request:
-	// 1. Super Admin
-	// 2. IT Support
-	// 3. Security
-	// 4. Engineering
-	// 5. Manajemen
-	// 6. Guest
-	// ==============================
+	// Rute terproteksi JWT
 	secure := api.Group("/secure")
 	secure.Use(middleware.AuthMiddleware())
 	{
-		// ----------------------------------------------------------
-		// Logout: Semua role yang terautentikasi dapat logout
-		// ----------------------------------------------------------
+		// Logout
 		secure.POST("/logout", func(c *gin.Context) {
-			c.JSON(http.StatusOK, gin.H{
-				"success": true,
-				"message": "Logout berhasil.",
-			})
+			response.Success(c, http.StatusOK, "Logout berhasil.", nil)
 		})
 
-		// ----------------------------------------------------------
-		// 1. DASHBOARD
-		// Hak Akses: Super Admin, IT Support, Security, Engineering, Manajemen, Guest
-		// ----------------------------------------------------------
+		// 1. Dashboard (Semua 6 role)
 		dashboardRoles := []string{
-			"Super Admin", "IT Support", "Engineering", "Security", "Manajemen", "Guest",
+			model.RoleSuperAdmin, model.RoleITSupport, model.RoleEngineering,
+			model.RoleSecurity, model.RoleManajemen, model.RoleGuest,
 		}
 		dashboard := secure.Group("/dashboard")
 		dashboard.Use(middleware.RoleMiddleware(dashboardRoles...))
@@ -86,89 +74,54 @@ func SetupRouter(
 			dashboard.GET("/status", func(c *gin.Context) {
 				nik, _ := c.Get("nik")
 				role, _ := c.Get("role")
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": fmt.Sprintf("Halo %v (%v), status dashboard sistem IoT normal.", nik, role),
-				})
+				msg := fmt.Sprintf("Halo %v (%v), status dashboard sistem IoT normal.", nik, role)
+				response.Success(c, http.StatusOK, msg, nil)
 			})
 			dashboard.GET("/sensors", sensorHandler.GetDashboardSensors)
-			dashboard.GET("/kpi", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Data KPI dan status kondisi ruang server berhasil dimuat",
-				})
-			})
+			dashboard.GET("/kpi", sensorHandler.GetDashboardSensors)
 		}
 
-		// ----------------------------------------------------------
-		// 2. SENSOR
-		// a. Melihat Riwayat Data Sensor & Status IoT:
-		//    Super Admin, IT Support, Engineering, Guest
-		//    (Security & Manajemen TIDAK memiliki menu Sensor)
-		// ----------------------------------------------------------
+		// 2. Sensor (Read: Super Admin, IT Support, Engineering, Guest)
 		sensorReadRoles := []string{
-			"Super Admin", "IT Support", "Engineering", "Guest",
+			model.RoleSuperAdmin, model.RoleITSupport, model.RoleEngineering, model.RoleGuest,
 		}
 		sensorRead := secure.Group("/sensor")
 		sensorRead.Use(middleware.RoleMiddleware(sensorReadRoles...))
 		{
 			sensorRead.GET("/management", sensorHandler.GetSensorManagement)
 			sensorRead.GET("/history", sensorHandler.GetSensorHistory)
-			sensorRead.GET("/status", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Status perangkat IoT berhasil dimuat",
-				})
-			})
+			sensorRead.GET("/status", sensorHandler.GetDashboardSensors)
+			sensorRead.GET("/threshold", sensorHandler.GetSensorThreshold)
+			sensorRead.GET("/:id/threshold", sensorHandler.GetSensorThreshold)
 		}
 
-		// Endpoint alternatif monitoring data sensor (selaras dengan sensorRead)
 		monitor := secure.Group("/monitoring")
 		monitor.Use(middleware.RoleMiddleware(sensorReadRoles...))
 		{
-			monitor.GET("/sensor/data", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Data pemantauan sensor berhasil diambil",
-				})
-			})
+			monitor.GET("/sensor/data", sensorHandler.GetDashboardSensors)
 		}
 
-		// b. Mengubah Threshold, Notifikasi Bot Telegram, dan Import Data Sensor:
-		//    Super Admin & IT Support ONLY (Constraint hal 5)
-		// ----------------------------------------------------------
+		// Konfigurasi sensor & import (Super Admin & IT Support)
 		sensorAdminRoles := []string{
-			"Super Admin", "IT Support",
+			model.RoleSuperAdmin, model.RoleITSupport,
 		}
 		sensorAdmin := secure.Group("/sensor")
 		sensorAdmin.Use(middleware.RoleMiddleware(sensorAdminRoles...))
 		{
-			sensorAdmin.POST("/config", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Konfigurasi sensor berhasil diperbarui",
-				})
-			})
-			sensorAdmin.POST("/threshold", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Threshold ambang batas sensor berhasil diperbarui",
-				})
-			})
+			sensorAdmin.POST("/config", sensorHandler.UpdateSensorThreshold)
+			sensorAdmin.POST("/threshold", sensorHandler.UpdateSensorThreshold)
+			sensorAdmin.PUT("/threshold", sensorHandler.UpdateSensorThreshold)
+			sensorAdmin.POST("/:id/threshold", sensorHandler.UpdateSensorThreshold)
+			sensorAdmin.PUT("/:id/threshold", sensorHandler.UpdateSensorThreshold)
 			sensorAdmin.POST("/telegram-config", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Pengaturan bot Telegram berhasil disimpan",
-				})
+				response.Success(c, http.StatusOK, "Pengaturan bot Telegram berhasil disimpan", nil)
 			})
 			sensorAdmin.POST("/import", sensorHandler.ImportSensorHistory)
 		}
 
-		// c. Melakukan Export Riwayat Sensor:
-		//    Super Admin, IT Support, Guest
-		// ----------------------------------------------------------
+		// Export riwayat sensor (Super Admin, IT Support, Guest)
 		sensorExportRoles := []string{
-			"Super Admin", "IT Support", "Guest",
+			model.RoleSuperAdmin, model.RoleITSupport, model.RoleGuest,
 		}
 		sensorExport := secure.Group("/sensor")
 		sensorExport.Use(middleware.RoleMiddleware(sensorExportRoles...))
@@ -179,41 +132,24 @@ func SetupRouter(
 		report := secure.Group("/report")
 		report.Use(middleware.RoleMiddleware(sensorExportRoles...))
 		{
-			report.GET("/summary", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Ringkasan laporan berhasil diambil",
-				})
-			})
+			report.GET("/summary", sensorHandler.GetSensorManagement)
 		}
 
-		// ----------------------------------------------------------
-		// 3. ALARM
-		// Hak Akses: Super Admin, IT Support, Security, Engineering, Manajemen
-		// (Perhatian: Guest TIDAK memiliki akses Alarm sesuai System Request)
-		// ----------------------------------------------------------
+		// 3. Alarm (Super Admin, IT Support, Security, Engineering, Manajemen)
 		alarmRoles := []string{
-			"Super Admin", "IT Support", "Security", "Engineering", "Manajemen",
+			model.RoleSuperAdmin, model.RoleITSupport, model.RoleSecurity,
+			model.RoleEngineering, model.RoleManajemen,
 		}
 		alarmGroup := secure.Group("/alarm")
 		alarmGroup.Use(middleware.RoleMiddleware(alarmRoles...))
 		{
 			alarmGroup.GET("/list", sensorHandler.GetAlarms)
-			alarmGroup.GET("/status", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Status peringatan alarm berhasil dimuat",
-				})
-			})
+			alarmGroup.GET("/status", sensorHandler.GetAlarms)
 			alarmGroup.GET("/history", sensorHandler.GetAlarms)
 		}
 
-		// ----------------------------------------------------------
-		// 4. MANAJEMEN USER
-		// a. Melihat Data Pengguna & Detail: Super Admin & IT Support
-		// b. Membuat, Mengubah, Menghapus Pengguna: Super Admin ONLY
-		// ----------------------------------------------------------
-		userViewRoles := []string{"Super Admin", "IT Support"}
+		// 4. Manajemen User
+		userViewRoles := []string{model.RoleSuperAdmin, model.RoleITSupport}
 		userView := secure.Group("/users")
 		userView.Use(middleware.RoleMiddleware(userViewRoles...))
 		{
@@ -221,7 +157,7 @@ func SetupRouter(
 			userView.GET("/:id", userHandler.GetUserDetail)
 		}
 
-		userAdminRoles := []string{"Super Admin"}
+		userAdminRoles := []string{model.RoleSuperAdmin}
 		userAdmin := secure.Group("/users")
 		userAdmin.Use(middleware.RoleMiddleware(userAdminRoles...))
 		{
@@ -230,89 +166,43 @@ func SetupRouter(
 			userAdmin.DELETE("/:id", userHandler.DeleteUser)
 		}
 
-		// ----------------------------------------------------------
-		// 5. HELPDESK
-		// a. Melihat & Memperbarui Tiket Insiden:
-		//    Super Admin, IT Support, Security, Engineering, Manajemen
-		// b. Membuat Tiket Baru, Import, Export:
-		//    Super Admin, IT Support ONLY
-		// (Guest TIDAK memiliki akses ke helpdesk)
-		// ----------------------------------------------------------
+		// 5. Helpdesk
 		helpdeskViewUpdateRoles := []string{
-			"Super Admin", "IT Support", "Security", "Engineering", "Manajemen",
+			model.RoleSuperAdmin, model.RoleITSupport, model.RoleSecurity,
+			model.RoleEngineering, model.RoleManajemen,
 		}
 		helpdesk := secure.Group("/helpdesk")
 		helpdesk.Use(middleware.RoleMiddleware(helpdeskViewUpdateRoles...))
 		{
-			helpdesk.GET("/tickets", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Data riwayat tiket helpdesk dan status penanganan berhasil dimuat",
-				})
-			})
-			helpdesk.GET("/tickets/:id", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Detail tiket helpdesk berhasil dimuat",
-				})
-			})
-			helpdesk.PUT("/tickets/:id", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Tiket insiden helpdesk berhasil diperbarui",
-				})
-			})
-			helpdesk.PATCH("/tickets/:id", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Progres tiket helpdesk berhasil diupdate",
-				})
-			})
+			helpdesk.GET("/tickets", helpdeskHandler.GetTickets)
+			helpdesk.GET("/tickets/:id", helpdeskHandler.GetTicketDetail)
+			helpdesk.PUT("/tickets/:id", helpdeskHandler.UpdateTicket)
+			helpdesk.PATCH("/tickets/:id", helpdeskHandler.PatchTicketStatus)
 		}
 
 		helpdeskManageRoles := []string{
-			"Super Admin", "IT Support",
+			model.RoleSuperAdmin, model.RoleITSupport,
 		}
 		helpdeskManage := secure.Group("/helpdesk")
 		helpdeskManage.Use(middleware.RoleMiddleware(helpdeskManageRoles...))
 		{
-			helpdeskManage.POST("/tickets", func(c *gin.Context) {
-				c.JSON(http.StatusCreated, gin.H{
-					"success": true,
-					"message": "Tiket insiden baru berhasil dibuat (Super Admin & IT Support only)",
-				})
-			})
+			helpdeskManage.POST("/tickets", helpdeskHandler.CreateTicket)
 			helpdeskManage.POST("/import", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Import data helpdesk berhasil diproses",
-				})
+				response.Success(c, http.StatusOK, "Import data helpdesk berhasil diproses", nil)
 			})
 			helpdeskManage.GET("/export", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Export data helpdesk berhasil digenerate",
-				})
+				response.Success(c, http.StatusOK, "Export data helpdesk berhasil digenerate", nil)
 			})
 		}
 
-		// ----------------------------------------------------------
-		// 6. AUDIT LOG & ACCESS LOG
-		// Hak Akses: Super Admin & IT Support ONLY
-		// Fitur: Melihat seluruh catatan aktivitas sistem & akses pintu
-		// ----------------------------------------------------------
+		// 6. Audit Log & Access Log (Super Admin & IT Support)
 		auditLogRoles := []string{
-			"Super Admin", "IT Support",
+			model.RoleSuperAdmin, model.RoleITSupport,
 		}
 		auditGroup := secure.Group("/audit")
 		auditGroup.Use(middleware.RoleMiddleware(auditLogRoles...))
 		{
-			auditGroup.GET("/logs", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"success": true,
-					"message": "Audit log aktivitas sistem berhasil dimuat",
-				})
-			})
+			auditGroup.GET("/logs", accessLogHandler.GetAuditLogs)
 			auditGroup.GET("/access-logs", accessLogHandler.GetAccessLogs)
 		}
 	}

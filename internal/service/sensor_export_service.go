@@ -85,7 +85,8 @@ func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateSt
 		}
 	}
 
-	// 6. Evaluasi setiap baris telemetri
+	// 6. Evaluasi setiap baris telemetri berdasarkan konfigurasi database
+	allConfigsMap, _ := s.sensorRepo.GetAllActiveConfigurations()
 	dataPerSensor := make(map[string][]ExportTelemetryRow)
 	var allRows []ExportTelemetryRow
 
@@ -97,51 +98,18 @@ func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateSt
 		}
 
 		val := tel.SensorValue
-		kondisi := "Normal"
-		status := "Online"
+		kondisi := model.SeverityNormal
+		status := model.DeviceStatusOnline
 
 		if lvl, ok := alarmMap[tel.ID]; ok && lvl != "" {
-			if lvl == "Offline" {
-				status = "Offline"
+			if lvl == model.DeviceStatusOffline {
+				status = model.DeviceStatusOffline
 				kondisi = "-"
 			} else {
 				kondisi = lvl
 			}
 		} else {
-			switch sensor.SensorType {
-			case "Suhu":
-				if val >= 30.0 {
-					kondisi = "Kritis"
-				} else if val > 26.0 {
-					kondisi = "Peringatan"
-				}
-			case "Kelembapan":
-				if val <= 29.0 || val >= 71.0 {
-					kondisi = "Kritis"
-				} else if (val >= 30.0 && val < 40.0) || (val > 60.0 && val <= 70.0) {
-					kondisi = "Peringatan"
-				}
-			case "Asap", "Kebocoran Air":
-				if val > 0 {
-					kondisi = "Kritis"
-				}
-			case "Pintu":
-				if val >= 5.0 {
-					kondisi = "Peringatan"
-				}
-			case "Getaran":
-				if val >= 5.0 {
-					kondisi = "Kritis"
-				}
-			case "Gerakan":
-				if val > 0 {
-					kondisi = "Kritis"
-				}
-			default:
-				if val > 0 {
-					kondisi = "Peringatan"
-				}
-			}
+			kondisi, _, _ = EvaluateSensorWithConfigs(sensor.SensorType, val, 0, allConfigsMap[sensor.ID.String()])
 		}
 
 		keterangan := utils.GetNormalTelemetryMessage(sensor.SensorName, false)

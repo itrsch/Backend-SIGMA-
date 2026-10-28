@@ -156,4 +156,3 @@ func GetNormalTelemetryMessage(sensorName string, isRecovery bool) string {
 		return fmt.Sprintf("%s normal", sensorName)
 	}
 }
-

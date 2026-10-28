@@ -33,46 +33,54 @@ func TestSensorCodeMap(t *testing.T) {
 	}
 }
 
-func TestFormatSensorThreshold(t *testing.T) {
+func TestBuildSensorThresholdDetails(t *testing.T) {
 	tests := []struct {
 		name          string
+		sensorType    string
 		expectedItems int
 	}{
 		{
 			name:          "Suhu Ruang Server",
+			sensorType:    "Suhu",
 			expectedItems: 3,
 		},
 		{
 			name:          "Kelembapan Ruang Server",
-			expectedItems: 3,
+			sensorType:    "Kelembapan",
+			expectedItems: 5,
 		},
 		{
 			name:          "Deteksi Asap",
+			sensorType:    "Asap",
 			expectedItems: 2,
 		},
 		{
 			name:          "Pintu Ruang Server",
+			sensorType:    "Pintu",
 			expectedItems: 2,
 		},
 		{
 			name:          "Deteksi Getaran",
+			sensorType:    "Getaran",
 			expectedItems: 2,
 		},
 		{
 			name:          "Deteksi Kebocoran Air",
+			sensorType:    "Kebocoran Air",
 			expectedItems: 2,
 		},
 		{
 			name:          "Deteksi Gerakan",
+			sensorType:    "Gerakan",
 			expectedItems: 2,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			items := formatSensorThreshold(tt.name)
+			items := buildSensorThresholdDetails(tt.name, tt.sensorType, nil)
 			if len(items) != tt.expectedItems {
-				t.Errorf("formatSensorThreshold(%s) items len = %d; want %d", tt.name, len(items), tt.expectedItems)
+				t.Errorf("buildSensorThresholdDetails(%s) items len = %d; want %d", tt.name, len(items), tt.expectedItems)
 			}
 		})
 	}
@@ -243,3 +251,123 @@ func TestGenerateExportExcelAndPDF(t *testing.T) {
 	}
 }
 
+func TestDynamicThresholdDetailsAndEvaluation(t *testing.T) {
+	// 1. Uji perubahan konfigurasi Suhu (Normal >= 0, Peringatan >= 28, Kritis >= 32)
+	suhuConfigs := []model.SensorConfiguration{
+		{SeverityLevel: model.SeverityNormal, MinThreshold: 0, MaxThreshold: 27},
+		{SeverityLevel: model.SeverityPeringatan, MinThreshold: 28, MaxThreshold: 31},
+		{SeverityLevel: model.SeverityKritis, MinThreshold: 32, MaxThreshold: 100},
+	}
+
+	suhuDetails := buildSensorThresholdDetails("Suhu Ruang Server", "Suhu", suhuConfigs)
+	if len(suhuDetails) != 3 {
+		t.Fatalf("expected 3 threshold items for Suhu, got %d", len(suhuDetails))
+	}
+	if suhuDetails[1].Value != 28 {
+		t.Errorf("expected Peringatan value 28, got %v", suhuDetails[1].Value)
+	}
+	if suhuDetails[2].Value != 32 {
+		t.Errorf("expected Kritis value 32, got %v", suhuDetails[2].Value)
+	}
+
+	// Evaluasi angka desimal dengan konfigurasi baru (27.5 °C sekarang harus masih Normal!)
+	status, _, _ := EvaluateSensorWithConfigs("Suhu", 27.5, 0, suhuConfigs)
+	if status != model.SeverityNormal {
+		t.Errorf("expected 27.5 °C to be Normal when Peringatan is >= 28, got %s", status)
+	}
+	status, _, _ = EvaluateSensorWithConfigs("Suhu", 28.0, 0, suhuConfigs)
+	if status != model.SeverityPeringatan {
+		t.Errorf("expected 28.0 °C to be Peringatan, got %s", status)
+	}
+	status, _, _ = EvaluateSensorWithConfigs("Suhu", 32.0, 0, suhuConfigs)
+	if status != model.SeverityKritis {
+		t.Errorf("expected 32.0 °C to be Kritis, got %s", status)
+	}
+
+	// 2. Uji perubahan konfigurasi Kelembapan (Kritis <= 25, Peringatan >= 26, Normal >= 35, Peringatan >= 65, Kritis >= 75)
+	humConfigs := []model.SensorConfiguration{
+		{SeverityLevel: model.SeverityKritis, MinThreshold: 0, MaxThreshold: 25},
+		{SeverityLevel: model.SeverityPeringatan, MinThreshold: 26, MaxThreshold: 34},
+		{SeverityLevel: model.SeverityNormal, MinThreshold: 35, MaxThreshold: 64},
+		{SeverityLevel: model.SeverityPeringatan, MinThreshold: 65, MaxThreshold: 74},
+		{SeverityLevel: model.SeverityKritis, MinThreshold: 75, MaxThreshold: 100},
+	}
+
+	details := buildSensorThresholdDetails("Kelembapan Ruang Server", "Kelembapan", humConfigs)
+	if len(details) != 5 {
+		t.Fatalf("expected 5 threshold detail rows for Kelembapan, got %d", len(details))
+	}
+	if details[0].Operator != "<=" || details[0].Value != 25 {
+		t.Errorf("expected first row <= 25, got %s %v", details[0].Operator, details[0].Value)
+	}
+	if details[1].Operator != ">=" || details[1].Value != 26 {
+		t.Errorf("expected second row >= 26, got %s %v", details[1].Operator, details[1].Value)
+	}
+	if details[2].Operator != ">=" || details[2].Value != 35 {
+		t.Errorf("expected third row >= 35, got %s %v", details[2].Operator, details[2].Value)
+	}
+	if details[3].Operator != ">=" || details[3].Value != 65 {
+		t.Errorf("expected fourth row >= 65, got %s %v", details[3].Operator, details[3].Value)
+	}
+	if details[4].Operator != ">=" || details[4].Value != 75 {
+		t.Errorf("expected fifth row >= 75, got %s %v", details[4].Operator, details[4].Value)
+	}
+
+	// Evaluasi pembacaan Kelembapan terhadap konfigurasi baru
+	status, _, _ = EvaluateSensorWithConfigs("Kelembapan", 25.0, 0, humConfigs)
+	if status != model.SeverityKritis {
+		t.Errorf("expected 25.0 %% to be Kritis, got %s", status)
+	}
+	status, _, _ = EvaluateSensorWithConfigs("Kelembapan", 30.0, 0, humConfigs)
+	if status != model.SeverityPeringatan {
+		t.Errorf("expected 30.0 %% to be Peringatan, got %s", status)
+	}
+	status, _, _ = EvaluateSensorWithConfigs("Kelembapan", 64.5, 0, humConfigs)
+	if status != model.SeverityNormal {
+		t.Errorf("expected 64.5 %% to be Normal when Peringatan Atas is >= 65, got %s", status)
+	}
+
+	// 3. Uji Pintu (DOOR-01) & Getaran (VBR-01): Normal tidak bisa diedit, Peringatan/Kritis bisa diedit
+	pintuConfigs := []model.SensorConfiguration{
+		{SeverityLevel: model.SeverityNormal, MinThreshold: 0, MaxThreshold: 9},
+		{SeverityLevel: model.SeverityPeringatan, MinThreshold: 10, MaxThreshold: 100},
+	}
+	pintuDetails := buildSensorThresholdDetails("Pintu Ruang Server", "Pintu", pintuConfigs)
+	if !isSensorEditable("Pintu") {
+		t.Errorf("expected Pintu to be editable")
+	}
+	if pintuDetails[0].IsEditable {
+		t.Errorf("expected Pintu Normal row to be non-editable (is_editable=false)")
+	}
+	if !pintuDetails[1].IsEditable || pintuDetails[1].Value != 10 {
+		t.Errorf("expected Pintu Peringatan row to be editable with value 10, got is_editable=%v value=%v", pintuDetails[1].IsEditable, pintuDetails[1].Value)
+	}
+
+	vbrConfigs := []model.SensorConfiguration{
+		{SeverityLevel: model.SeverityNormal, MinThreshold: 0, MaxThreshold: 7},
+		{SeverityLevel: model.SeverityKritis, MinThreshold: 8, MaxThreshold: 100},
+	}
+	vbrDetails := buildSensorThresholdDetails("Deteksi Getaran", "Getaran", vbrConfigs)
+	if !isSensorEditable("Getaran") {
+		t.Errorf("expected Getaran to be editable")
+	}
+	if vbrDetails[0].IsEditable {
+		t.Errorf("expected Getaran Normal row to be non-editable (is_editable=false)")
+	}
+	if !vbrDetails[1].IsEditable || vbrDetails[1].Value != 8 {
+		t.Errorf("expected Getaran Kritis row to be editable with value 8, got is_editable=%v value=%v", vbrDetails[1].IsEditable, vbrDetails[1].Value)
+	}
+
+	// 4. Uji Kebocoran Air, Gerakan, dan Asap: Read-only sepenuhnya (is_editable=false)
+	for _, st := range []string{"Kebocoran Air", "Gerakan", "Asap"} {
+		if isSensorEditable(st) {
+			t.Errorf("expected %s to be non-editable (read-only)", st)
+		}
+		d := buildSensorThresholdDetails(st, st, nil)
+		for _, row := range d {
+			if row.IsEditable {
+				t.Errorf("expected all rows in %s to have is_editable=false", st)
+			}
+		}
+	}
+}

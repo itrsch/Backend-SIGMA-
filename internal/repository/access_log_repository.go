@@ -2,6 +2,7 @@ package repository
 
 import (
 	"server-room-auth/internal/model"
+
 	"gorm.io/gorm"
 )
 
@@ -26,7 +27,7 @@ func (r *AccessLogRepository) GetLastEntry(sensorID string) (*model.AccessLog, e
 	return &log, nil
 }
 
-// Simpan log akses
+// Simpan log akses pintu
 func (r *AccessLogRepository) Create(log *model.AccessLog) error {
 	return r.db.Create(log).Error
 }
@@ -41,3 +42,12 @@ func (r *AccessLogRepository) GetAll(limit int) ([]model.AccessLog, error) {
 	return logs, err
 }
 
+// Ambil semua log audit aktivitas sistem
+func (r *AccessLogRepository) GetAuditLogs(limit int) ([]model.AuditLog, error) {
+	var logs []model.AuditLog
+	if limit <= 0 {
+		limit = 50
+	}
+	err := r.db.Order("created_at desc").Limit(limit).Find(&logs).Error
+	return logs, err
+}

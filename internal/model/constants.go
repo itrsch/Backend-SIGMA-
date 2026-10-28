@@ -1,0 +1,77 @@
+package model
+
+// Level keparahan sensor dan alarm
+const (
+	SeverityNormal     = "Normal"
+	SeverityPeringatan = "Peringatan"
+	SeverityKritis     = "Kritis"
+)
+
+// Status koneksi perangkat IoT
+const (
+	DeviceStatusOnline  = "Online"
+	DeviceStatusOffline = "Offline"
+)
+
+// Status penanganan alarm
+const (
+	AlarmStatusAktif   = "Aktif"
+	AlarmStatusDiakui  = "Diakui"
+	AlarmStatusSelesai = "Selesai"
+)
+
+// Status tiket helpdesk
+const (
+	TicketStatusTerbuka  = "Terbuka"
+	TicketStatusDiproses = "Diproses"
+	TicketStatusSelesai  = "Selesai"
+	TicketStatusDitutup  = "Ditutup"
+)
+
+// Role pengguna sistem
+const (
+	RoleSuperAdmin  = "Super Admin"
+	RoleITSupport   = "IT Support"
+	RoleEngineering = "Engineering"
+	RoleSecurity    = "Security"
+	RoleManajemen   = "Manajemen"
+	RoleGuest       = "Guest"
+)
+
+// Status catatan akses pintu
+const (
+	AccessStatusBerhasil = "Berhasil"
+	AccessStatusGagal    = "Gagal"
+)
+
+// Tipe pegawai pengguna sistem
+const (
+	EmployeeTypeInternal  = "Internal"
+	EmployeeTypeEksternal = "Eksternal"
+)
+
+// Daftar seluruh tipe pegawai resmi
+var ValidEmployeeTypes = map[string]bool{
+	EmployeeTypeInternal:  true,
+	EmployeeTypeEksternal: true,
+}
+
+// Cek apakah tipe pegawai valid
+func IsValidEmployeeType(empType string) bool {
+	return ValidEmployeeTypes[empType]
+}
+
+// Daftar seluruh role resmi
+var ValidUserRoles = map[string]bool{
+	RoleSuperAdmin:  true,
+	RoleITSupport:   true,
+	RoleEngineering: true,
+	RoleSecurity:    true,
+	RoleManajemen:   true,
+	RoleGuest:       true,
+}
+
+// Cek apakah role pengguna valid
+func IsValidRole(role string) bool {
+	return ValidUserRoles[role]
+}
