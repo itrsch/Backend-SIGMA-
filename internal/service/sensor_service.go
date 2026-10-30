@@ -763,22 +763,8 @@ func (s *SensorService) GetSensorHistoryData(sensorIDQuery string, startDateStr,
 		}, nil
 	}
 
-	var startDate, endDate *time.Time
-	if startDateStr != "" {
-		if t, err := time.Parse("2006-01-02", startDateStr); err == nil {
-			startDate = &t
-		} else if t, err := time.Parse(time.RFC3339, startDateStr); err == nil {
-			startDate = &t
-		}
-	}
-	if endDateStr != "" {
-		if t, err := time.Parse("2006-01-02", endDateStr); err == nil {
-			endOfDay := t.Add(23*time.Hour + 59*time.Minute + 59*time.Second)
-			endDate = &endOfDay
-		} else if t, err := time.Parse(time.RFC3339, endDateStr); err == nil {
-			endDate = &t
-		}
-	}
+	// 2. Parse rentang tanggal (WIB presisi)
+	startDate, endDate := parseDateRange(startDateStr, endDateStr)
 
 	telemetries, totalRows, err := s.sensorRepo.GetTelemetryHistoryPaged(targetSensor.ID.String(), startDate, endDate, page, limit)
 	if err != nil {
