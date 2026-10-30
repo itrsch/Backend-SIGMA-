@@ -75,3 +75,41 @@ var ValidUserRoles = map[string]bool{
 func IsValidRole(role string) bool {
 	return ValidUserRoles[role]
 }
+
+// Daftar unit kerja resmi RS Citra Husada
+var ValidUserUnits = map[string]bool{
+	"IT":              true,
+	"Security":        true,
+	"IPSRS":           true,
+	"Umum RT":         true,
+	"Direksi":         true,
+	"Pelayanan Medik": true,
+	"Penunjang Medik": true,
+	"-":               true,
+}
+
+// Cek apakah unit kerja valid
+func IsValidUnit(unit string) bool {
+	return ValidUserUnits[unit]
+}
+
+// Daftar jabatan resmi RS Citra Husada
+var ValidUserPositions = map[string]bool{
+	"Penanggung Jawab Informasi dan Teknologi": true,
+	"IT Support":            true,
+	"Koordinator-Security":  true,
+	"Security":              true,
+	"Ka. Unit-Umum RT":      true,
+	"Umum RT":               true,
+	"Umum RT-IPSRS":         true,
+	"Direktur":              true,
+	"Ka. Umum dan Keuangan": true,
+	"Ka. Bidang Yanmed":     true,
+	"Ka. Bidang Jangmed":    true,
+	"-":                     true,
+}
+
+// Cek apakah jabatan valid
+func IsValidPosition(pos string) bool {
+	return ValidUserPositions[pos]
+}

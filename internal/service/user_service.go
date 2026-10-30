@@ -177,12 +177,21 @@ func (s *UserService) GetAllUsers(search, role, status string, page, limit int) 
 
 // Buat data pengguna baru
 func (s *UserService) CreateUser(req CreateUserRequest) (*UserResponseItem, error) {
-	// Validasi field wajib
+	// Validasi seluruh field wajib
 	if strings.TrimSpace(req.Nama) == "" {
 		return nil, errors.New("Nama lengkap wajib diisi")
 	}
 	if strings.TrimSpace(req.NIK) == "" {
 		return nil, errors.New("NIK wajib diisi")
+	}
+	if strings.TrimSpace(req.Jabatan) == "" {
+		return nil, errors.New("Jabatan wajib diisi")
+	}
+	if strings.TrimSpace(req.Unit) == "" {
+		return nil, errors.New("Unit kerja wajib diisi")
+	}
+	if strings.TrimSpace(req.NoHP) == "" {
+		return nil, errors.New("Nomor HP wajib diisi")
 	}
 	if strings.TrimSpace(req.Password) == "" {
 		return nil, errors.New("Password wajib diisi")
@@ -196,14 +205,38 @@ func (s *UserService) CreateUser(req CreateUserRequest) (*UserResponseItem, erro
 
 	// Validasi role
 	cleanRole := strings.TrimSpace(req.Role)
+	if cleanRole == "" {
+		return nil, errors.New("Role wajib diisi")
+	}
 	if !model.IsValidRole(cleanRole) {
 		return nil, errors.New("Role tidak valid. Pilihan role: Super Admin, IT Support, Engineering, Security, Manajemen, Guest")
 	}
 
+	// Validasi jabatan resmi
+	cleanJabatan := strings.TrimSpace(req.Jabatan)
+	if !model.IsValidPosition(cleanJabatan) {
+		return nil, errors.New("Jabatan tidak valid. Pilihan: Penanggung Jawab Informasi dan Teknologi, IT Support, Koordinator-Security, Security, Ka. Unit-Umum RT, Umum RT, Umum RT-IPSRS, Direktur, Ka. Umum dan Keuangan, Ka. Bidang Yanmed, Ka. Bidang Jangmed, -")
+	}
+
+	// Validasi unit kerja resmi
+	cleanUnit := strings.TrimSpace(req.Unit)
+	if !model.IsValidUnit(cleanUnit) {
+		return nil, errors.New("Unit kerja tidak valid. Pilihan: IT, Security, IPSRS, Umum RT, Direksi, Pelayanan Medik, Penunjang Medik, -")
+	}
+
 	// Validasi tipe pegawai
+	if strings.TrimSpace(req.TipePegawai) == "" {
+		return nil, errors.New("Tipe pegawai wajib diisi (Pilihan: Internal, Eksternal)")
+	}
 	cleanTipePegawai, err := normalizeEmployeeType(req.TipePegawai, req.NIK, cleanRole)
 	if err != nil {
 		return nil, err
+	}
+
+	// Validasi ID Telegram (wajib diisi, jika belum punya wajib diisi "-")
+	cleanIDTelegram := strings.TrimSpace(req.IDTelegram)
+	if cleanIDTelegram == "" {
+		return nil, errors.New("ID Telegram wajib diisi (isi '-' jika belum memiliki akun Telegram)")
 	}
 
 	// Cek duplikasi NIK
@@ -217,12 +250,15 @@ func (s *UserService) CreateUser(req CreateUserRequest) (*UserResponseItem, erro
 		isActive = *req.IsActive
 	}
 
-	cleanIDTelegram := strings.TrimSpace(req.IDTelegram)
 	isTelegramEnabled := false
-	if req.IsTelegramEnabled != nil {
-		isTelegramEnabled = *req.IsTelegramEnabled
-	} else if cleanIDTelegram != "" && cleanIDTelegram != "-" {
-		isTelegramEnabled = true
+	if cleanIDTelegram != "-" && isActive {
+		if req.IsTelegramEnabled != nil {
+			isTelegramEnabled = *req.IsTelegramEnabled
+		} else {
+			isTelegramEnabled = true
+		}
+	} else {
+		isTelegramEnabled = false
 	}
 
 	hashedPass, err := utils.HashPassword(req.Password)
@@ -235,8 +271,8 @@ func (s *UserService) CreateUser(req CreateUserRequest) (*UserResponseItem, erro
 		ID:                uuid.New(),
 		NIK:               strings.TrimSpace(req.NIK),
 		Nama:              strings.TrimSpace(req.Nama),
-		Jabatan:           strings.TrimSpace(req.Jabatan),
-		Unit:              strings.TrimSpace(req.Unit),
+		Jabatan:           cleanJabatan,
+		Unit:              cleanUnit,
 		TipePegawai:       cleanTipePegawai,
 		NoHP:              strings.TrimSpace(req.NoHP),
 		IDTelegram:        cleanIDTelegram,
@@ -292,19 +328,31 @@ func (s *UserService) UpdateUser(id string, req UpdateUserRequest) (*UserRespons
 	}
 	if req.IDTelegram != "" {
 		cleanIDTele := strings.TrimSpace(req.IDTelegram)
-		if cleanIDTele == "-" {
-			cleanIDTele = ""
-		}
 		user.IDTelegram = cleanIDTele
+		if cleanIDTele == "-" || cleanIDTele == "" {
+			user.IsTelegramEnabled = false
+		}
 	}
 	if req.IsTelegramEnabled != nil {
-		user.IsTelegramEnabled = *req.IsTelegramEnabled
+		if user.IDTelegram != "-" && user.IDTelegram != "" {
+			user.IsTelegramEnabled = *req.IsTelegramEnabled
+		} else {
+			user.IsTelegramEnabled = false
+		}
 	}
-	if req.Jabatan != "" {
-		user.Jabatan = strings.TrimSpace(req.Jabatan)
+	if strings.TrimSpace(req.Jabatan) != "" {
+		cleanJabatan := strings.TrimSpace(req.Jabatan)
+		if !model.IsValidPosition(cleanJabatan) {
+			return nil, errors.New("Jabatan tidak valid. Pilihan: Penanggung Jawab Informasi dan Teknologi, IT Support, Koordinator-Security, Security, Ka. Unit-Umum RT, Umum RT, Umum RT-IPSRS, Direktur, Ka. Umum dan Keuangan, Ka. Bidang Yanmed, Ka. Bidang Jangmed, -")
+		}
+		user.Jabatan = cleanJabatan
 	}
-	if req.Unit != "" {
-		user.Unit = strings.TrimSpace(req.Unit)
+	if strings.TrimSpace(req.Unit) != "" {
+		cleanUnit := strings.TrimSpace(req.Unit)
+		if !model.IsValidUnit(cleanUnit) {
+			return nil, errors.New("Unit kerja tidak valid. Pilihan: IT, Security, IPSRS, Umum RT, Direksi, Pelayanan Medik, Penunjang Medik, -")
+		}
+		user.Unit = cleanUnit
 	}
 	if strings.TrimSpace(req.TipePegawai) != "" {
 		cleanTipe, err := normalizeEmployeeType(req.TipePegawai, user.NIK, user.Role)
@@ -323,6 +371,11 @@ func (s *UserService) UpdateUser(id string, req UpdateUserRequest) (*UserRespons
 
 	if req.IsActive != nil {
 		user.IsActive = *req.IsActive
+	}
+
+	// Apabila user nonaktif atau ID Telegram "-", matikan notifikasi Telegram
+	if !user.IsActive || user.IDTelegram == "-" || user.IDTelegram == "" {
+		user.IsTelegramEnabled = false
 	}
 
 	// Update password jika diisi
