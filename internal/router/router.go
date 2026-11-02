@@ -154,6 +154,7 @@ func SetupRouter(
 		userView.Use(middleware.RoleMiddleware(userViewRoles...))
 		{
 			userView.GET("", userHandler.GetUsers)
+			userView.GET("/options", userHandler.GetUserOptions)
 			userView.GET("/:id", userHandler.GetUserDetail)
 		}
 

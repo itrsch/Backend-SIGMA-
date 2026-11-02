@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"server-room-auth/internal/model"
 	"server-room-auth/internal/service"
 	"server-room-auth/pkg/response"
 
@@ -59,6 +60,17 @@ func (h *UserHandler) GetUsers(c *gin.Context) {
 		"pagination": res.Pagination,
 		"data":       res.Data,
 	})
+}
+
+// Ambil daftar opsi metadata form pengguna (Jabatan, Unit, Role, Tipe Pegawai)
+func (h *UserHandler) GetUserOptions(c *gin.Context) {
+	options := gin.H{
+		"roles":          model.UserRolesList,
+		"units":          model.UserUnitsList,
+		"positions":      model.UserPositionsList,
+		"employee_types": model.UserEmployeeTypesList,
+	}
+	response.Success(c, http.StatusOK, "Daftar opsi form pengguna berhasil dimuat", options)
 }
 
 // Buat pengguna baru

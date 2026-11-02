@@ -113,3 +113,43 @@ var ValidUserPositions = map[string]bool{
 func IsValidPosition(pos string) bool {
 	return ValidUserPositions[pos]
 }
+
+
+// Daftar opsi resmi terurut untuk response API Dropdown UI
+var UserRolesList = []string{
+	RoleSuperAdmin,
+	RoleITSupport,
+	RoleEngineering,
+	RoleSecurity,
+	RoleManajemen,
+	RoleGuest,
+}
+
+var UserUnitsList = []string{
+	"IT",
+	"Security",
+	"IPSRS",
+	"Umum RT",
+	"Direksi",
+	"Pelayanan Medik",
+	"Penunjang Medik",
+}
+
+var UserPositionsList = []string{
+	"Penanggung Jawab Informasi dan Teknologi",
+	"IT Support",
+	"Koordinator-Security",
+	"Security",
+	"Ka. Unit-Umum RT",
+	"Umum RT",
+	"Umum RT-IPSRS",
+	"Direktur",
+	"Ka. Umum dan Keuangan",
+	"Ka. Bidang Yanmed",
+	"Ka. Bidang Jangmed",
+}
+
+var UserEmployeeTypesList = []string{
+	EmployeeTypeInternal,
+	EmployeeTypeEksternal,
+}
