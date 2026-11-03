@@ -47,14 +47,15 @@ func EvaluateSensorWithConfigs(sensorType string, val float64, durSec float64, c
 	// Jika ada konfigurasi dari database, gunakan konfigurasi tersebut
 	if len(configs) > 0 {
 		checkVal := val
-		if sensorType == "Pintu" {
+		switch sensorType {
+		case "Pintu":
 			if val <= 0 {
 				return model.SeverityNormal, 0.0, 4.0
 			}
 			if durSec > 0 {
 				checkVal = durSec / 60.0
 			}
-		} else if sensorType == "Getaran" {
+		case "Getaran":
 			if val <= 0 {
 				return model.SeverityNormal, 0.0, 4.0
 			}
@@ -264,19 +265,20 @@ func (s *SensorService) TriggerDetection(sensorName string, now time.Time) {
 	reading.LatchedUntil = now.Add(20 * time.Second)
 	reading.LatchedValue = 1.0
 
-	if sensorName == "Pintu Ruang Server" {
+	switch sensorName {
+	case "Pintu Ruang Server":
 		if dur >= 300.0 {
 			reading.LatchedStatus = model.SeverityPeringatan
 		} else {
 			reading.LatchedStatus = model.SeverityNormal
 		}
-	} else if sensorName == "Deteksi Getaran" {
+	case "Deteksi Getaran":
 		if dur >= 5.0 {
 			reading.LatchedStatus = model.SeverityKritis
 		} else {
 			reading.LatchedStatus = model.SeverityNormal
 		}
-	} else {
+	default:
 		reading.LatchedStatus = model.SeverityKritis
 	}
 
@@ -324,19 +326,20 @@ func (s *SensorService) EndDetection(sensorName string, now time.Time) {
 	reading.LatchedUntil = now.Add(20 * time.Second)
 	reading.LatchedValue = 1.0
 
-	if sensorName == "Pintu Ruang Server" {
+	switch sensorName {
+	case "Pintu Ruang Server":
 		if dur >= thresholdSec {
 			reading.LatchedStatus = model.SeverityPeringatan
 		} else {
 			reading.LatchedStatus = model.SeverityNormal
 		}
-	} else if sensorName == "Deteksi Getaran" {
+	case "Deteksi Getaran":
 		if dur >= thresholdSec {
 			reading.LatchedStatus = model.SeverityKritis
 		} else {
 			reading.LatchedStatus = model.SeverityNormal
 		}
-	} else {
+	default:
 		reading.LatchedStatus = model.SeverityKritis
 	}
 
@@ -399,7 +402,8 @@ func (s *SensorService) EvaluateDurationSensor(sensorName string, now time.Time)
 		dur := now.Sub(*reading.ActiveSince).Seconds()
 		reading.ActiveDuration = dur
 
-		if sensorName == "Pintu Ruang Server" {
+		switch sensorName {
+		case "Pintu Ruang Server":
 			if dur >= thresholdSec {
 				reading.LatchedStatus = model.SeverityPeringatan
 				reading.LatchedUntil = now.Add(20 * time.Second)
@@ -409,7 +413,7 @@ func (s *SensorService) EvaluateDurationSensor(sensorName string, now time.Time)
 				reading.LatchedStatus = model.SeverityNormal
 				currentVal = 1.0
 			}
-		} else if sensorName == "Deteksi Getaran" {
+		case "Deteksi Getaran":
 			if dur >= thresholdSec {
 				reading.LatchedStatus = model.SeverityKritis
 				reading.LatchedUntil = now.Add(20 * time.Second)
@@ -419,7 +423,7 @@ func (s *SensorService) EvaluateDurationSensor(sensorName string, now time.Time)
 				reading.LatchedStatus = model.SeverityNormal
 				currentVal = 0.0
 			}
-		} else {
+		default:
 			reading.LatchedStatus = model.SeverityKritis
 			reading.LatchedUntil = now.Add(20 * time.Second)
 			reading.LatchedValue = 1.0
@@ -1404,7 +1408,7 @@ var sensorOrderMap = map[string]int{
 }
 
 // Bangun struktur data threshold numerik murni secara dinamis dari konfigurasi database
-func buildSensorThresholdDetails(sensorName, sensorType string, configs []model.SensorConfiguration) []SensorThresholdDetail {
+func buildSensorThresholdDetails(_, sensorType string, configs []model.SensorConfiguration) []SensorThresholdDetail {
 	switch sensorType {
 	case "Suhu":
 		normMin, normMax := 0.0, 26.0

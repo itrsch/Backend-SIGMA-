@@ -3,11 +3,16 @@ package service
 import (
 	"errors"
 	"fmt"
+	"io"
+	"mime/multipart"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"server-room-auth/internal/model"
 	"server-room-auth/internal/repository"
+	"server-room-auth/pkg/database"
 	"server-room-auth/pkg/response"
 	"server-room-auth/pkg/utils"
 
@@ -35,6 +40,7 @@ type UserResponseItem struct {
 	IsTelegramEnabled bool       `json:"is_telegram_enabled"`
 	Jabatan           string     `json:"jabatan"`
 	Unit              string     `json:"unit"`
+	SignatureURL      string     `json:"signature_url"`
 	LastLogin         *time.Time `json:"last_login,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
@@ -65,6 +71,7 @@ type CreateUserRequest struct {
 	IsActive           *bool  `json:"is_active"`
 	Jabatan            string `json:"jabatan"`
 	Unit               string `json:"unit"`
+	SignatureURL       string `json:"signature_url"`
 	Password           string `json:"password"`
 	KonfirmasiPassword string `json:"konfirmasi_password"`
 }
@@ -81,6 +88,7 @@ type UpdateUserRequest struct {
 	IsActive           *bool  `json:"is_active"`
 	Jabatan            string `json:"jabatan"`
 	Unit               string `json:"unit"`
+	SignatureURL       string `json:"signature_url"`
 	Password           string `json:"password"`
 	KonfirmasiPassword string `json:"konfirmasi_password"`
 }
@@ -100,7 +108,20 @@ func normalizeEmployeeType(empType, nik, role string) (string, error) {
 	if strings.EqualFold(clean, "eksternal") || strings.EqualFold(clean, "external") {
 		return model.EmployeeTypeEksternal, nil
 	}
-	return "", errors.New("Tipe pegawai tidak valid. Pilihan: Internal, Eksternal")
+	return "", errors.New("Tipe pegawai tidak valid")
+}
+
+// Cek apakah ID Telegram hanya berisi angka positif
+func isValidTelegramID(id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, r := range id {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // Konversi model User ke UserResponseItem
@@ -112,6 +133,11 @@ func toUserResponseItem(u model.User) UserResponseItem {
 		} else {
 			tipePegawai = model.EmployeeTypeInternal
 		}
+	}
+
+	sigURL := u.SignatureURL
+	if sigURL == "" {
+		sigURL = database.FormatSignatureURL(u.NIK)
 	}
 
 	return UserResponseItem{
@@ -126,6 +152,7 @@ func toUserResponseItem(u model.User) UserResponseItem {
 		IsTelegramEnabled: u.IsTelegramEnabled,
 		Jabatan:           u.Jabatan,
 		Unit:              u.Unit,
+		SignatureURL:      sigURL,
 		LastLogin:         u.LastLogin,
 		CreatedAt:         u.CreatedAt,
 		UpdatedAt:         u.UpdatedAt,
@@ -209,34 +236,37 @@ func (s *UserService) CreateUser(req CreateUserRequest) (*UserResponseItem, erro
 		return nil, errors.New("Role wajib diisi")
 	}
 	if !model.IsValidRole(cleanRole) {
-		return nil, errors.New("Role tidak valid. Pilihan role: Super Admin, IT Support, Engineering, Security, Manajemen, Guest")
+		return nil, errors.New("Role tidak valid")
 	}
 
 	// Validasi jabatan resmi
 	cleanJabatan := strings.TrimSpace(req.Jabatan)
 	if !model.IsValidPosition(cleanJabatan) {
-		return nil, errors.New("Jabatan tidak valid. Pilihan: Penanggung Jawab Informasi dan Teknologi, IT Support, Koordinator-Security, Security, Ka. Unit-Umum RT, Umum RT, Umum RT-IPSRS, Direktur, Ka. Umum dan Keuangan, Ka. Bidang Yanmed, Ka. Bidang Jangmed, -")
+		return nil, errors.New("Jabatan tidak valid")
 	}
 
 	// Validasi unit kerja resmi
 	cleanUnit := strings.TrimSpace(req.Unit)
 	if !model.IsValidUnit(cleanUnit) {
-		return nil, errors.New("Unit kerja tidak valid. Pilihan: IT, Security, IPSRS, Umum RT, Direksi, Pelayanan Medik, Penunjang Medik, -")
+		return nil, errors.New("Unit kerja tidak valid")
 	}
 
 	// Validasi tipe pegawai
 	if strings.TrimSpace(req.TipePegawai) == "" {
-		return nil, errors.New("Tipe pegawai wajib diisi (Pilihan: Internal, Eksternal)")
+		return nil, errors.New("Tipe pegawai wajib diisi")
 	}
 	cleanTipePegawai, err := normalizeEmployeeType(req.TipePegawai, req.NIK, cleanRole)
 	if err != nil {
 		return nil, err
 	}
 
-	// Validasi ID Telegram (wajib diisi, jika belum punya wajib diisi "-")
+	// Validasi ID Telegram (wajib diisi dan hanya boleh berisi angka)
 	cleanIDTelegram := strings.TrimSpace(req.IDTelegram)
 	if cleanIDTelegram == "" {
-		return nil, errors.New("ID Telegram wajib diisi (isi '-' jika belum memiliki akun Telegram)")
+		return nil, errors.New("ID Telegram wajib diisi")
+	}
+	if !isValidTelegramID(cleanIDTelegram) {
+		return nil, errors.New("ID Telegram tidak valid.")
 	}
 
 	// Cek duplikasi NIK
@@ -251,19 +281,32 @@ func (s *UserService) CreateUser(req CreateUserRequest) (*UserResponseItem, erro
 	}
 
 	isTelegramEnabled := false
-	if cleanIDTelegram != "-" && isActive {
+	if isActive {
 		if req.IsTelegramEnabled != nil {
 			isTelegramEnabled = *req.IsTelegramEnabled
 		} else {
 			isTelegramEnabled = true
 		}
-	} else {
-		isTelegramEnabled = false
 	}
 
 	hashedPass, err := utils.HashPassword(req.Password)
 	if err != nil {
 		return nil, errors.New("Gagal memproses enkripsi password")
+	}
+
+	sigURL := strings.TrimSpace(req.SignatureURL)
+	if sigURL == "" {
+		sigURL = database.FormatSignatureURL(req.NIK)
+	}
+
+	// Gandakan berkas tanda tangan template ke berkas personal jika belum ada
+	cleanNIK := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(req.NIK), ".", ""), " ", "_"))
+	userSigFile := filepath.Join("uploads", "signatures", fmt.Sprintf("ttd_%s.png", cleanNIK))
+	if _, err := os.Stat(userSigFile); os.IsNotExist(err) {
+		tmpl := filepath.Join("uploads", "signatures", "default_template.png")
+		if tmplBytes, err := os.ReadFile(tmpl); err == nil {
+			_ = os.WriteFile(userSigFile, tmplBytes, 0644)
+		}
 	}
 
 	now := time.Now()
@@ -279,6 +322,7 @@ func (s *UserService) CreateUser(req CreateUserRequest) (*UserResponseItem, erro
 		IsTelegramEnabled: isTelegramEnabled,
 		PasswordHash:      hashedPass,
 		Role:              cleanRole,
+		SignatureURL:      sigURL,
 		IsActive:          isActive,
 		CreatedAt:         now,
 		UpdatedAt:         now,
@@ -328,13 +372,13 @@ func (s *UserService) UpdateUser(id string, req UpdateUserRequest) (*UserRespons
 	}
 	if req.IDTelegram != "" {
 		cleanIDTele := strings.TrimSpace(req.IDTelegram)
-		user.IDTelegram = cleanIDTele
-		if cleanIDTele == "-" || cleanIDTele == "" {
-			user.IsTelegramEnabled = false
+		if !isValidTelegramID(cleanIDTele) {
+			return nil, errors.New("ID Telegram tidak valid")
 		}
+		user.IDTelegram = cleanIDTele
 	}
 	if req.IsTelegramEnabled != nil {
-		if user.IDTelegram != "-" && user.IDTelegram != "" {
+		if user.IDTelegram != "" && user.IDTelegram != "-" {
 			user.IsTelegramEnabled = *req.IsTelegramEnabled
 		} else {
 			user.IsTelegramEnabled = false
@@ -343,14 +387,14 @@ func (s *UserService) UpdateUser(id string, req UpdateUserRequest) (*UserRespons
 	if strings.TrimSpace(req.Jabatan) != "" {
 		cleanJabatan := strings.TrimSpace(req.Jabatan)
 		if !model.IsValidPosition(cleanJabatan) {
-			return nil, errors.New("Jabatan tidak valid. Pilihan: Penanggung Jawab Informasi dan Teknologi, IT Support, Koordinator-Security, Security, Ka. Unit-Umum RT, Umum RT, Umum RT-IPSRS, Direktur, Ka. Umum dan Keuangan, Ka. Bidang Yanmed, Ka. Bidang Jangmed, -")
+			return nil, errors.New("Jabatan tidak valid")
 		}
 		user.Jabatan = cleanJabatan
 	}
 	if strings.TrimSpace(req.Unit) != "" {
 		cleanUnit := strings.TrimSpace(req.Unit)
 		if !model.IsValidUnit(cleanUnit) {
-			return nil, errors.New("Unit kerja tidak valid. Pilihan: IT, Security, IPSRS, Umum RT, Direksi, Pelayanan Medik, Penunjang Medik, -")
+			return nil, errors.New("Unit kerja tidak valid")
 		}
 		user.Unit = cleanUnit
 	}
@@ -364,7 +408,7 @@ func (s *UserService) UpdateUser(id string, req UpdateUserRequest) (*UserRespons
 
 	if cleanRole := strings.TrimSpace(req.Role); cleanRole != "" {
 		if !model.IsValidRole(cleanRole) {
-			return nil, errors.New("Role tidak valid. Pilihan role: Super Admin, IT Support, Engineering, Security, Manajemen, Guest")
+			return nil, errors.New("Role tidak valid")
 		}
 		user.Role = cleanRole
 	}
@@ -373,9 +417,13 @@ func (s *UserService) UpdateUser(id string, req UpdateUserRequest) (*UserRespons
 		user.IsActive = *req.IsActive
 	}
 
-	// Apabila user nonaktif atau ID Telegram "-", matikan notifikasi Telegram
-	if !user.IsActive || user.IDTelegram == "-" || user.IDTelegram == "" {
+	// Apabila user nonaktif atau ID Telegram kosong, matikan notifikasi Telegram
+	if !user.IsActive || user.IDTelegram == "" || user.IDTelegram == "-" {
 		user.IsTelegramEnabled = false
+	}
+
+	if strings.TrimSpace(req.SignatureURL) != "" {
+		user.SignatureURL = strings.TrimSpace(req.SignatureURL)
 	}
 
 	// Update password jika diisi
@@ -403,6 +451,64 @@ func (s *UserService) UpdateUser(id string, req UpdateUserRequest) (*UserRespons
 	return &item, nil
 }
 
+// Upload foto tanda tangan personal pengguna
+func (s *UserService) UploadUserSignature(id string, fileHeader *multipart.FileHeader) (*UserResponseItem, error) {
+	user, err := s.userRepo.FindByID(strings.TrimSpace(id))
+	if err != nil || user == nil {
+		return nil, errors.New("Pengguna tidak ditemukan")
+	}
+
+	if fileHeader == nil {
+		return nil, errors.New("Berkas tanda tangan wajib disertakan")
+	}
+
+	// Validasi ukuran berkas (maksimal 2MB)
+	if fileHeader.Size > 2*1024*1024 {
+		return nil, errors.New("Ukuran berkas tanda tangan maksimal 2MB")
+	}
+
+	// Validasi format berkas
+	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
+	if ext != ".png" && ext != ".jpg" && ext != ".jpeg" {
+		return nil, errors.New("Format berkas tanda tangan harus berupa gambar (.png, .jpg, .jpeg)")
+	}
+
+	src, err := fileHeader.Open()
+	if err != nil {
+		return nil, errors.New("Gagal membaca berkas tanda tangan")
+	}
+	defer src.Close()
+
+	uploadDir := filepath.Join("uploads", "signatures")
+	if err := os.MkdirAll(uploadDir, 0755); err != nil {
+		return nil, errors.New("Gagal menyiapkan direktori penyimpanan tanda tangan")
+	}
+
+	cleanNIK := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(user.NIK, ".", ""), " ", "_"))
+	fileName := fmt.Sprintf("ttd_%s.png", cleanNIK)
+	targetPath := filepath.Join(uploadDir, fileName)
+
+	dst, err := os.Create(targetPath)
+	if err != nil {
+		return nil, errors.New("Gagal menyimpan berkas tanda tangan")
+	}
+	defer dst.Close()
+
+	if _, err := io.Copy(dst, src); err != nil {
+		return nil, errors.New("Gagal menulis berkas tanda tangan ke disk")
+	}
+
+	user.SignatureURL = "/uploads/signatures/" + fileName
+	user.UpdatedAt = time.Now()
+
+	if err := s.userRepo.UpdateUser(user); err != nil {
+		return nil, fmt.Errorf("gagal memperbarui data pengguna: %w", err)
+	}
+
+	item := toUserResponseItem(*user)
+	return &item, nil
+}
+
 // Hapus data pengguna
 func (s *UserService) DeleteUser(id string, currentAdminNIK string) error {
 	user, err := s.userRepo.FindByID(strings.TrimSpace(id))
@@ -412,15 +518,7 @@ func (s *UserService) DeleteUser(id string, currentAdminNIK string) error {
 
 	// Cegah penghapusan akun yang sedang dipakai login
 	if strings.TrimSpace(user.NIK) == strings.TrimSpace(currentAdminNIK) {
-		return errors.New("Anda tidak diperbolehkan menghapus akun yang sedang aktif digunakan")
-	}
-
-	// Cegah penghapusan Super Admin terakhir
-	if user.Role == model.RoleSuperAdmin {
-		adminCount, err := s.userRepo.CountSuperAdmins()
-		if err == nil && adminCount <= 1 {
-			return errors.New("Tidak dapat menghapus satu-satunya akun Super Admin aktif di dalam sistem")
-		}
+		return errors.New("Anda tidak diperbolehkan menghapus akun anda sendiri")
 	}
 
 	return s.userRepo.DeleteUser(strings.TrimSpace(id))

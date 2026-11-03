@@ -19,6 +19,7 @@ type User struct {
 	IsTelegramEnabled bool       `gorm:"default:false" json:"is_telegram_enabled"`
 	PasswordHash      string     `gorm:"not null" json:"-"`
 	Role              string     `gorm:"not null" json:"role"`
+	SignatureURL      string     `gorm:"type:varchar(255);default:''" json:"signature_url"`
 	IsActive          bool       `gorm:"default:true" json:"is_active"`
 	LastLogin         *time.Time `json:"last_login,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`

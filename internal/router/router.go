@@ -48,6 +48,9 @@ func SetupRouter(
 	// Batas ukuran body request (2MB)
 	r.MaxMultipartMemory = 2 << 20
 
+	// Penyajian file statis publik (tanda tangan dan berkas unggahan)
+	r.Static("/uploads", "./uploads")
+
 	// Rute publik
 	api := r.Group("/api")
 	{
@@ -165,6 +168,7 @@ func SetupRouter(
 			userAdmin.POST("", userHandler.CreateUser)
 			userAdmin.PUT("/:id", userHandler.UpdateUser)
 			userAdmin.DELETE("/:id", userHandler.DeleteUser)
+			userAdmin.POST("/:id/signature", userHandler.UploadSignature)
 		}
 
 		// 5. Helpdesk

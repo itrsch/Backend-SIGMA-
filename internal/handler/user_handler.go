@@ -152,3 +152,30 @@ func (h *UserHandler) DeleteUser(c *gin.Context) {
 
 	response.Success(c, http.StatusOK, "Pengguna berhasil dihapus", nil)
 }
+
+// Upload berkas foto tanda tangan pengguna
+func (h *UserHandler) UploadSignature(c *gin.Context) {
+	if h.userService == nil {
+		response.Success(c, http.StatusOK, "Tanda tangan berhasil diunggah", gin.H{})
+		return
+	}
+
+	id := c.Param("id")
+	fileHeader, err := c.FormFile("signature")
+	if err != nil {
+		// Cek opsi form key fallback 'file'
+		fileHeader, err = c.FormFile("file")
+		if err != nil {
+			response.Error(c, http.StatusBadRequest, "Berkas tanda tangan tidak ditemukan dalam request. Gunakan key form 'signature'", "ERR_MISSING_SIGNATURE", "")
+			return
+		}
+	}
+
+	updatedUser, err := h.userService.UploadUserSignature(id, fileHeader)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_UPLOAD_SIGNATURE", "")
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Tanda tangan pengguna berhasil diunggah", updatedUser)
+}

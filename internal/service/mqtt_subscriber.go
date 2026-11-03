@@ -378,9 +378,10 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 		}
 
 		durInt := 0
-		if sensor.SensorType == "Pintu" {
+		switch sensor.SensorType {
+		case "Pintu":
 			durInt = int(dur / 60)
-		} else if sensor.SensorType == "Getaran" || sensor.SensorType == "Gerakan" {
+		case "Getaran", "Gerakan":
 			durInt = int(dur)
 		}
 

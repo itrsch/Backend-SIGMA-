@@ -425,9 +425,10 @@ func (s *TelegramBotService) handleCommand(text, chatID string) {
 			}
 
 			statusStr := fmt.Sprintf("⏳ %s", t.Status)
-			if severity == model.SeverityKritis {
+			switch severity {
+			case model.SeverityKritis:
 				statusStr = fmt.Sprintf("🚨 Kritis (%s)", t.Status)
-			} else if severity == model.SeverityPeringatan {
+			case model.SeverityPeringatan:
 				statusStr = fmt.Sprintf("⚠️ Peringatan (%s)", t.Status)
 			}
 

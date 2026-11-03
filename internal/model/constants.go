@@ -61,14 +61,13 @@ func IsValidEmployeeType(empType string) bool {
 	return ValidEmployeeTypes[empType]
 }
 
-// Daftar seluruh role resmi
+// Daftar role resmi yang dapat diberikan pada manajemen pengguna
 var ValidUserRoles = map[string]bool{
 	RoleSuperAdmin:  true,
 	RoleITSupport:   true,
 	RoleEngineering: true,
 	RoleSecurity:    true,
 	RoleManajemen:   true,
-	RoleGuest:       true,
 }
 
 // Cek apakah role pengguna valid
@@ -85,7 +84,6 @@ var ValidUserUnits = map[string]bool{
 	"Direksi":         true,
 	"Pelayanan Medik": true,
 	"Penunjang Medik": true,
-	"-":               true,
 }
 
 // Cek apakah unit kerja valid
@@ -106,7 +104,6 @@ var ValidUserPositions = map[string]bool{
 	"Ka. Umum dan Keuangan": true,
 	"Ka. Bidang Yanmed":     true,
 	"Ka. Bidang Jangmed":    true,
-	"-":                     true,
 }
 
 // Cek apakah jabatan valid
