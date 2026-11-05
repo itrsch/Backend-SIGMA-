@@ -2,7 +2,6 @@ package repository
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"server-room-auth/internal/model"
@@ -128,16 +127,17 @@ func (r *SensorRepository) SaveAnomalyTransaction(telemetry *model.SensorTelemet
 			var activeTicket model.HelpdeskTicket
 			err := tx.Model(&model.HelpdeskTicket{}).
 				Joins("JOIN alarms ON alarms.id = helpdesk_tickets.alarm_id").
-				Where("alarms.sensor_id = ? AND helpdesk_tickets.status IN (?, ?)",
-					alarm.SensorID, model.TicketStatusTerbuka, model.TicketStatusDiproses).
+				Where("alarms.sensor_id = ? AND helpdesk_tickets.status IN (?, ?, ?, ?)",
+					alarm.SensorID, model.TicketStatusAktif, model.TicketStatusProses, "Terbuka", "Diproses").
 				Order("helpdesk_tickets.created_at desc").
 				First(&activeTicket).Error
 
 			if err == nil && activeTicket.ID != uuid.Nil {
 				ticketNumber = activeTicket.TicketNumber
 			} else {
-				suffix := strings.ToUpper(uuid.New().String()[:4])
-				ticketNumber = fmt.Sprintf("HD-%s-%s", time.Now().Format("20060102150405"), suffix)
+				var count int64
+				tx.Model(&model.HelpdeskTicket{}).Count(&count)
+				ticketNumber = fmt.Sprintf("TKT-%02d", count+1)
 
 				desc := fmt.Sprintf("%s. Harap segera ditindaklanjuti.", alarm.Message)
 				if alarm.Message == "" {
@@ -151,7 +151,7 @@ func (r *SensorRepository) SaveAnomalyTransaction(telemetry *model.SensorTelemet
 					Severity:     alarm.AlarmLevel,
 					Title:        fmt.Sprintf("[%s] %s Terdeteksi - Segera Lakukan Pengecekan!", alarm.AlarmLevel, sensorName),
 					Description:  desc,
-					Status:       model.TicketStatusTerbuka,
+					Status:       model.TicketStatusAktif,
 					CreatedAt:    time.Now(),
 				}
 

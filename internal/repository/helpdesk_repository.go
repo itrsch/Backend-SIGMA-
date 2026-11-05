@@ -19,40 +19,95 @@ func NewHelpdeskRepository(db *gorm.DB) *HelpdeskRepository {
 }
 
 // GetAllTickets mengambil daftar tiket dengan filter dan pagination
-func (r *HelpdeskRepository) GetAllTickets(status, severity, search string, page, limit int) ([]model.HelpdeskTicket, int64, error) {
+func (r *HelpdeskRepository) GetAllTickets(status, sensorName, search string, page, limit int) ([]model.HelpdeskTicket, int64, error) {
 	if page < 1 {
 		page = 1
 	}
 	if limit <= 0 {
-		limit = 20
+		limit = 8
 	}
 	offset := (page - 1) * limit
 
 	var tickets []model.HelpdeskTicket
 	var totalRows int64
 
-	query := r.db.Model(&model.HelpdeskTicket{}).Preload("Alarm").Preload("Alarm.Sensor")
+	query := r.db.Model(&model.HelpdeskTicket{}).
+		Joins("LEFT JOIN alarms ON alarms.id = helpdesk_tickets.alarm_id").
+		Joins("LEFT JOIN sensors ON sensors.id = alarms.sensor_id")
 
 	if status != "" {
-		query = query.Where("status = ?", status)
+		switch status {
+		case model.TicketStatusAktif, "Terbuka":
+			query = query.Where("helpdesk_tickets.status IN (?, ?)", model.TicketStatusAktif, "Terbuka")
+		case model.TicketStatusProses, "Diproses":
+			query = query.Where("helpdesk_tickets.status IN (?, ?)", model.TicketStatusProses, "Diproses")
+		case model.TicketStatusSelesai, "Ditutup":
+			query = query.Where("helpdesk_tickets.status IN (?, ?)", model.TicketStatusSelesai, "Ditutup")
+		default:
+			query = query.Where("helpdesk_tickets.status = ?", status)
+		}
 	}
-	if severity != "" {
-		query = query.Where("severity = ?", severity)
+
+	if sensorName != "" {
+		query = query.Where("sensors.sensor_name = ?", sensorName)
 	}
+
 	if search != "" {
-		searchPattern := "%" + strings.ToLower(search) + "%"
-		query = query.Where("LOWER(ticket_number) LIKE ? OR LOWER(title) LIKE ? OR LOWER(description) LIKE ?", searchPattern, searchPattern, searchPattern)
+		p := "%" + strings.ToLower(search) + "%"
+		query = query.Where("LOWER(helpdesk_tickets.ticket_number) LIKE ? OR LOWER(sensors.sensor_name) LIKE ? OR LOWER(alarms.message) LIKE ? OR LOWER(helpdesk_tickets.description) LIKE ? OR LOWER(helpdesk_tickets.title) LIKE ?", p, p, p, p, p)
 	}
 
 	if err := query.Count(&totalRows).Error; err != nil {
 		return nil, 0, err
 	}
 
-	if err := query.Order("created_at desc").Offset(offset).Limit(limit).Find(&tickets).Error; err != nil {
+	if err := query.Preload("Alarm").Preload("Alarm.Sensor").
+		Order("helpdesk_tickets.created_at desc").
+		Offset(offset).Limit(limit).
+		Find(&tickets).Error; err != nil {
 		return nil, 0, err
 	}
 
 	return tickets, totalRows, nil
+}
+
+// GetTicketSummaryCounts mengambil ringkasan jumlah seluruh tiket, tiket aktif, proses, dan selesai
+func (r *HelpdeskRepository) GetTicketSummaryCounts() (int64, int64, int64, int64, error) {
+	type StatusCount struct {
+		Status string
+		Count  int64
+	}
+	var rows []StatusCount
+	err := r.db.Model(&model.HelpdeskTicket{}).
+		Select("status, count(*) as count").
+		Group("status").
+		Scan(&rows).Error
+	if err != nil {
+		return 0, 0, 0, 0, err
+	}
+
+	var total, aktif, proses, selesai int64
+	for _, row := range rows {
+		total += row.Count
+		switch row.Status {
+		case model.TicketStatusAktif, "Terbuka":
+			aktif += row.Count
+		case model.TicketStatusProses, "Diproses":
+			proses += row.Count
+		case model.TicketStatusSelesai, "Ditutup":
+			selesai += row.Count
+		}
+	}
+	return total, aktif, proses, selesai, nil
+}
+
+// GenerateNextTicketNumber menghasilkan nomor tiket berikutnya dengan format resmi TKT-XX
+func (r *HelpdeskRepository) GenerateNextTicketNumber() (string, error) {
+	var count int64
+	if err := r.db.Model(&model.HelpdeskTicket{}).Count(&count).Error; err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("TKT-%02d", count+1), nil
 }
 
 // GetTicketByID mengambil detail tiket berdasarkan UUID

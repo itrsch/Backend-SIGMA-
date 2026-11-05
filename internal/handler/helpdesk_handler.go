@@ -19,35 +19,59 @@ func NewHelpdeskHandler(helpdeskService *service.HelpdeskService) *HelpdeskHandl
 	return &HelpdeskHandler{helpdeskService: helpdeskService}
 }
 
-// Ambil daftar tiket helpdesk
+// Ambil daftar tiket helpdesk beserta ringkasan kartu KPI
 func (h *HelpdeskHandler) GetTickets(c *gin.Context) {
 	if h == nil || h.helpdeskService == nil {
-		response.SuccessWithPagination(c, http.StatusOK, "Data riwayat tiket helpdesk dan status penanganan berhasil dimuat", []any{}, response.PaginationMeta{
-			CurrentPage:  1,
-			PerPage:      20,
-			TotalRecords: 0,
-			TotalPages:   0,
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"message": "Data riwayat tiket helpdesk dan status penanganan berhasil dimuat",
+			"summary": gin.H{
+				"total_tiket":   0,
+				"tiket_aktif":   0,
+				"tiket_proses":  0,
+				"tiket_selesai": 0,
+			},
+			"data": []any{},
+			"pagination": response.PaginationMeta{
+				CurrentPage:  1,
+				PerPage:      8,
+				TotalRecords: 0,
+				TotalPages:   0,
+			},
 		})
 		return
 	}
 
 	status := c.Query("status")
-	severity := c.Query("severity")
+	sensor := c.Query("sensor_id")
+	if sensor == "" {
+		sensor = c.Query("sensor")
+	}
+	if sensor == "" {
+		sensor = c.Query("sensor_code")
+	}
+
 	search := c.Query("search")
 	if search == "" {
 		search = c.Query("q")
 	}
 
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "8"))
 
-	tickets, pagination, err := h.helpdeskService.GetTickets(status, severity, search, page, limit)
+	res, err := h.helpdeskService.GetHelpdeskOverview(status, sensor, search, page, limit)
 	if err != nil {
 		response.Error(c, http.StatusInternalServerError, "Gagal memuat data tiket helpdesk", "ERR_FETCH_TICKETS", err.Error())
 		return
 	}
 
-	response.SuccessWithPagination(c, http.StatusOK, "Data riwayat tiket helpdesk dan status penanganan berhasil dimuat", tickets, pagination)
+	c.JSON(http.StatusOK, gin.H{
+		"success":    true,
+		"message":    "Data riwayat tiket helpdesk dan status penanganan berhasil dimuat",
+		"summary":    res.Summary,
+		"data":       res.Data,
+		"pagination": res.Pagination,
+	})
 }
 
 // Ambil detail tiket helpdesk

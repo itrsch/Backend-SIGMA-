@@ -535,7 +535,8 @@ func (s *SensorService) GetLiveReading(sensorName string) (LiveSensorReading, bo
 }
 
 type DashboardSensorResponse struct {
-	SensorID     string   `json:"sensor_id"`
+	ID           string   `json:"id"`
+	SensorCode   string   `json:"sensor_code"`
 	SensorName   string   `json:"sensor_name"`
 	Unit         string   `json:"unit"`
 	CurrentValue *float64 `json:"current_value"`
@@ -647,8 +648,14 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 			currentValPtr = &valCopy
 		}
 
+		shortCode := SensorCodeMap[sensor.SensorName]
+		if shortCode == "" {
+			shortCode = "-"
+		}
+
 		card := DashboardSensorResponse{
-			SensorID:     sensorIDStr,
+			ID:           sensorIDStr,
+			SensorCode:   shortCode,
 			SensorName:   sensor.SensorName,
 			Unit:         sensor.Unit,
 			CurrentValue: currentValPtr,
@@ -676,7 +683,7 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 
 // Data riwayat sensor
 type SensorHistoryHeader struct {
-	SensorID   string `json:"sensor_id"`
+	ID         string `json:"id"`
 	SensorCode string `json:"sensor_code"`
 	SensorName string `json:"sensor_name"`
 	Unit       string `json:"unit"`
@@ -761,7 +768,7 @@ func (s *SensorService) GetSensorHistoryData(sensorIDQuery string, startDateStr,
 
 	if targetSensor == nil {
 		return &SensorHistoryResponse{
-			Sensor:     SensorHistoryHeader{SensorID: "-", SensorCode: "-", SensorName: "-", Unit: "-", Status: model.DeviceStatusOffline},
+			Sensor:     SensorHistoryHeader{ID: "-", SensorCode: "-", SensorName: "-", Unit: "-", Status: model.DeviceStatusOffline},
 			Pagination: response.PaginationMeta{CurrentPage: page, PerPage: limit, TotalRecords: 0, TotalPages: 0},
 			Data:       []SensorHistoryItem{},
 		}, nil
@@ -875,7 +882,7 @@ func (s *SensorService) GetSensorHistoryData(sensorIDQuery string, startDateStr,
 
 	return &SensorHistoryResponse{
 		Sensor: SensorHistoryHeader{
-			SensorID:   targetSensor.ID.String(),
+			ID:         targetSensor.ID.String(),
 			SensorCode: sensorCode,
 			SensorName: targetSensor.SensorName,
 			Unit:       targetSensor.Unit,
@@ -926,6 +933,7 @@ type ThresholdConfigInput struct {
 }
 
 type UpdateSensorThresholdRequest struct {
+	ID         string                 `json:"id"`
 	SensorID   string                 `json:"sensor_id"`
 	SensorName string                 `json:"sensor_name"`
 	Thresholds []ThresholdConfigInput `json:"thresholds" binding:"required"`
@@ -943,7 +951,7 @@ type SensorThresholdDetail struct {
 
 // Respons detail konfigurasi threshold per sensor
 type SensorThresholdResponse struct {
-	SensorID   string                  `json:"sensor_id"`
+	ID         string                  `json:"id"`
 	SensorCode string                  `json:"sensor_code"`
 	SensorName string                  `json:"sensor_name"`
 	SensorType string                  `json:"sensor_type"`
@@ -1029,7 +1037,7 @@ func (s *SensorService) GetSensorThreshold(sensorQuery string) (*SensorThreshold
 	}
 
 	return &SensorThresholdResponse{
-		SensorID:   sensorIDStr,
+		ID:         sensorIDStr,
 		SensorCode: shortCode,
 		SensorName: targetSensor.SensorName,
 		SensorType: targetSensor.SensorType,
@@ -1046,7 +1054,11 @@ func (s *SensorService) UpdateSensorThresholds(req UpdateSensorThresholdRequest,
 		return nil, errors.New("daftar ambang batas (thresholds) tidak boleh kosong")
 	}
 
-	targetSensor, err := s.resolveSensor(req.SensorID, req.SensorName)
+	sensorIDInput := req.ID
+	if sensorIDInput == "" {
+		sensorIDInput = req.SensorID
+	}
+	targetSensor, err := s.resolveSensor(sensorIDInput, req.SensorName)
 	if err != nil {
 		return nil, err
 	}
@@ -1361,7 +1373,7 @@ func (s *SensorService) UpdateSensorThresholds(req UpdateSensorThresholdRequest,
 
 // Data untuk halaman Manajemen Sensor
 type SensorManagementItem struct {
-	SensorID     string                  `json:"sensor_id"`
+	ID           string                  `json:"id"`
 	SensorCode   string                  `json:"sensor_code"`
 	SensorName   string                  `json:"sensor_name"`
 	Unit         string                  `json:"unit"`
@@ -1718,7 +1730,7 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 		}
 
 		item := SensorManagementItem{
-			SensorID:     sensorIDStr,
+			ID:           sensorIDStr,
 			SensorCode:   shortCode,
 			SensorName:   sensor.SensorName,
 			Unit:         sensor.Unit,

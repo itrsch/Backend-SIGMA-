@@ -46,7 +46,7 @@ func (h *SensorHandler) GetSensorHistory(c *gin.Context) {
 			"success": true,
 			"message": "Riwayat data sensor berhasil dimuat",
 			"sensor": gin.H{
-				"sensor_id":   "-",
+				"id":          "-",
 				"sensor_code": "-",
 				"sensor_name": "-",
 				"unit":        "-",
@@ -131,8 +131,8 @@ func (h *SensorHandler) UpdateSensorThreshold(c *gin.Context) {
 		return
 	}
 
-	if strings.TrimSpace(req.SensorID) == "" && c.Param("id") != "" {
-		req.SensorID = c.Param("id")
+	if strings.TrimSpace(req.ID) == "" && strings.TrimSpace(req.SensorID) == "" && c.Param("id") != "" {
+		req.ID = c.Param("id")
 	}
 
 	var updatedBy uuid.UUID

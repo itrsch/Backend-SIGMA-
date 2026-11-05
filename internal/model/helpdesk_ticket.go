@@ -17,7 +17,7 @@ type HelpdeskTicket struct {
 	AssignedTo      *uuid.UUID `gorm:"type:uuid" json:"assigned_to"`
 	Title           string     `gorm:"not null" json:"title"`
 	Description     string     `json:"description"`
-	Status          string     `gorm:"default:'Terbuka'" json:"status"`
+	Status          string     `gorm:"default:'Aktif'" json:"status"`
 	ImageBefore     string     `json:"image_before"`
 	ImageAfter      string     `json:"image_after"`
 	ResolutionNotes string     `json:"resolution_notes"`

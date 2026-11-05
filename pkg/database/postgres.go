@@ -532,3 +532,185 @@ func SeedUsers() {
 
 	fmt.Println("Seeder: 26 akun berhasil disuntikkan ke database (25 staf + 1 akun Guest)!")
 }
+
+// SeedHelpdeskTickets menyuntikkan data 8 tiket helpdesk awal sesuai mockup UI
+func SeedHelpdeskTickets() {
+	var count int64
+	DB.Model(&model.HelpdeskTicket{}).Count(&count)
+	if count > 0 {
+		return
+	}
+
+	// Ambil seluruh sensor untuk referensi
+	var sensors []model.Sensor
+	DB.Find(&sensors)
+	sensorMap := make(map[string]model.Sensor)
+	for _, s := range sensors {
+		sensorMap[s.SensorName] = s
+	}
+
+	now := time.Now()
+
+	// Data 8 tiket resmi sesuai mockup: 1 Aktif, 1 Proses, 6 Selesai
+	type seedTicketSpec struct {
+		ticketNumber string
+		sensorName   string
+		status       string
+		severity     string
+		keterangan   string
+		timeOffset   time.Duration
+	}
+
+	specs := []seedTicketSpec{
+		// 1. TKT-01 (Selesai - Deteksi Kebocoran Air) - Paling Terlama (48 jam lalu)
+		{
+			ticketNumber: "TKT-01",
+			sensorName:   "Deteksi Kebocoran Air",
+			status:       model.TicketStatusSelesai,
+			severity:     model.SeverityKritis,
+			keterangan:   "Terdeteksi kebocoran air pada ruang server",
+			timeOffset:   -48 * time.Hour,
+		},
+		// 2. TKT-02 (Selesai - Deteksi Asap) - (36 jam lalu)
+		{
+			ticketNumber: "TKT-02",
+			sensorName:   "Deteksi Asap",
+			status:       model.TicketStatusSelesai,
+			severity:     model.SeverityKritis,
+			keterangan:   "Terdeteksi asap pada ruang server",
+			timeOffset:   -36 * time.Hour,
+		},
+		// 3. TKT-03 (Selesai - Pintu Ruang Server) - (24 jam lalu)
+		{
+			ticketNumber: "TKT-03",
+			sensorName:   "Pintu Ruang Server",
+			status:       model.TicketStatusSelesai,
+			severity:     model.SeverityKritis,
+			keterangan:   "Pintu pada ruang server kebuka",
+			timeOffset:   -24 * time.Hour,
+		},
+		// 4. TKT-04 (Selesai - Kelembapan Ruang Server) - (12 jam lalu)
+		{
+			ticketNumber: "TKT-04",
+			sensorName:   "Kelembapan Ruang Server",
+			status:       model.TicketStatusSelesai,
+			severity:     model.SeverityKritis,
+			keterangan:   "Kelembapan pada ruang server mencapai 75 %",
+			timeOffset:   -12 * time.Hour,
+		},
+		// 5. TKT-05 (Selesai - Suhu Ruang Server) - (5 jam lalu)
+		{
+			ticketNumber: "TKT-05",
+			sensorName:   "Suhu Ruang Server",
+			status:       model.TicketStatusSelesai,
+			severity:     model.SeverityKritis,
+			keterangan:   "Suhu pada ruang server mencapai 28 °C",
+			timeOffset:   -5 * time.Hour,
+		},
+		// 6. TKT-06 (Selesai - Suhu Rak Server) - (2 jam lalu)
+		{
+			ticketNumber: "TKT-06",
+			sensorName:   "Suhu Rak Server",
+			status:       model.TicketStatusSelesai,
+			severity:     model.SeverityKritis,
+			keterangan:   "Suhu pada rak server mencapai 29 °C",
+			timeOffset:   -2 * time.Hour,
+		},
+		// 7. TKT-07 (Proses - Deteksi Getaran) - (1 jam lalu)
+		{
+			ticketNumber: "TKT-07",
+			sensorName:   "Deteksi Getaran",
+			status:       model.TicketStatusProses,
+			severity:     model.SeverityKritis,
+			keterangan:   "Terdeteksi getaran pada ruang server",
+			timeOffset:   -1 * time.Hour,
+		},
+		// 8. TKT-08 (Aktif - Deteksi Gerakan) - Paling Baru (15 menit lalu)
+		{
+			ticketNumber: "TKT-08",
+			sensorName:   "Deteksi Gerakan",
+			status:       model.TicketStatusAktif,
+			severity:     model.SeverityKritis,
+			keterangan:   "Terdeteksi gerakan pada ruang server",
+			timeOffset:   -15 * time.Minute,
+		},
+	}
+
+	for _, sp := range specs {
+		sensor, exists := sensorMap[sp.sensorName]
+		var sensorID uuid.UUID
+		if exists {
+			sensorID = sensor.ID
+		} else {
+			sensorID = uuid.New()
+		}
+
+		tTime := now.Add(sp.timeOffset)
+
+		// 1. Buat record telemetri pendukung agar memenuhi foreign key constraint fk_alarms_sensor_telemetry
+		telVal := 1.0
+		if strings.Contains(sp.sensorName, "Suhu") {
+			telVal = 28.5
+		} else if strings.Contains(sp.sensorName, "Kelembapan") {
+			telVal = 75.0
+		}
+		telemetry := model.SensorTelemetry{
+			ID:          uuid.New(),
+			SensorID:    sensorID,
+			SensorValue: telVal,
+			RecordedAt:  tTime,
+		}
+		if err := DB.Create(&telemetry).Error; err != nil {
+			log.Printf("Seeder: Gagal membuat telemetri pendukung tiket: %v", err)
+			continue
+		}
+
+		// 2. Buat alarm pendamping dengan SensorTelemetryID yang valid
+		alarm := model.Alarm{
+			ID:                uuid.New(),
+			SensorID:          sensorID,
+			SensorTelemetryID: telemetry.ID,
+			AlarmLevel:        sp.severity,
+			Message:           sp.keterangan,
+			Status:            sp.status,
+			TriggeredAt:       tTime,
+		}
+		if sp.status == model.TicketStatusSelesai {
+			resTime := tTime.Add(20 * time.Minute)
+			alarm.ResolvedAt = &resTime
+		}
+		if err := DB.Create(&alarm).Error; err != nil {
+			log.Printf("Seeder: Gagal membuat alarm pendukung tiket: %v", err)
+			continue
+		}
+
+		var handledTime *time.Time
+		var closedTime *time.Time
+		switch sp.status {
+		case model.TicketStatusProses:
+			ht := tTime.Add(5 * time.Minute)
+			handledTime = &ht
+		case model.TicketStatusSelesai:
+			ht := tTime.Add(5 * time.Minute)
+			handledTime = &ht
+			ct := tTime.Add(20 * time.Minute)
+			closedTime = &ct
+		}
+
+		ticket := model.HelpdeskTicket{
+			ID:           uuid.New(),
+			TicketNumber: sp.ticketNumber,
+			AlarmID:      alarm.ID,
+			Severity:     sp.severity,
+			Title:        fmt.Sprintf("[%s] %s Terdeteksi - Segera Lakukan Pengecekan!", sp.severity, sp.sensorName),
+			Description:  sp.keterangan,
+			Status:       sp.status,
+			HandledAt:    handledTime,
+			ClosedAt:     closedTime,
+			CreatedAt:    tTime,
+		}
+		DB.Create(&ticket)
+	}
+
+	fmt.Println("Seeder: 8 data tiket helpdesk awal berhasil disuntikkan sesuai mockup!")
+}

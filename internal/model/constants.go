@@ -20,13 +20,30 @@ const (
 	AlarmStatusSelesai = "Selesai"
 )
 
-// Status tiket helpdesk
+// Status tiket helpdesk resmi
 const (
-	TicketStatusTerbuka  = "Terbuka"
-	TicketStatusDiproses = "Diproses"
-	TicketStatusSelesai  = "Selesai"
-	TicketStatusDitutup  = "Ditutup"
+	TicketStatusAktif   = "Aktif"
+	TicketStatusProses  = "Proses"
+	TicketStatusSelesai = "Selesai"
+
+	// Alias kompatibilitas sistem
+	TicketStatusTerbuka  = TicketStatusAktif
+	TicketStatusDiproses = TicketStatusProses
+	TicketStatusDitutup  = TicketStatusSelesai
 )
+
+// Daftar status tiket resmi
+var ValidTicketStatuses = map[string]bool{
+	TicketStatusAktif:   true,
+	TicketStatusProses:  true,
+	TicketStatusSelesai: true,
+}
+
+var TicketStatusesList = []string{
+	TicketStatusAktif,
+	TicketStatusProses,
+	TicketStatusSelesai,
+}
 
 // Role pengguna sistem
 const (
