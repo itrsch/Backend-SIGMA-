@@ -37,6 +37,7 @@ func main() {
 		&model.Alarm{},
 		&model.Notification{},
 		&model.HelpdeskTicket{},
+		&model.HelpdeskTicketHistory{},
 		&model.AuditLog{},
 		&model.AccessLog{},
 	); err != nil {
@@ -62,7 +63,7 @@ func main() {
 	accessLogHandler := handler.NewAccessLogHandler(accessLogService)
 
 	helpdeskRepo := repository.NewHelpdeskRepository(database.DB)
-	helpdeskService := service.NewHelpdeskService(helpdeskRepo)
+	helpdeskService := service.NewHelpdeskService(helpdeskRepo, userRepo)
 	helpdeskHandler := handler.NewHelpdeskHandler(helpdeskService)
 
 	userService := service.NewUserService(userRepo)

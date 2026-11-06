@@ -26,10 +26,10 @@ func (h *HelpdeskHandler) GetTickets(c *gin.Context) {
 			"success": true,
 			"message": "Data riwayat tiket helpdesk dan status penanganan berhasil dimuat",
 			"summary": gin.H{
-				"total_tiket":   0,
-				"tiket_aktif":   0,
-				"tiket_proses":  0,
-				"tiket_selesai": 0,
+				"total_tickets":       0,
+				"active_tickets":      0,
+				"in_progress_tickets": 0,
+				"resolved_tickets":    0,
 			},
 			"data": []any{},
 			"pagination": response.PaginationMeta{
@@ -56,10 +56,27 @@ func (h *HelpdeskHandler) GetTickets(c *gin.Context) {
 		search = c.Query("q")
 	}
 
+	// Filter penugasan PIC (assigned_to=me atau UUID spesifik)
+	var assignedTo *uuid.UUID
+	assignedToQuery := c.Query("assigned_to")
+	if assignedToQuery == "me" {
+		if rawUID, exists := c.Get("user_id"); exists {
+			if uidStr, ok := rawUID.(string); ok && uidStr != "" {
+				if parsedUID, err := uuid.Parse(uidStr); err == nil && parsedUID != uuid.Nil {
+					assignedTo = &parsedUID
+				}
+			}
+		}
+	} else if assignedToQuery != "" {
+		if parsedUID, err := uuid.Parse(assignedToQuery); err == nil && parsedUID != uuid.Nil {
+			assignedTo = &parsedUID
+		}
+	}
+
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "8"))
 
-	res, err := h.helpdeskService.GetHelpdeskOverview(status, sensor, search, page, limit)
+	res, err := h.helpdeskService.GetHelpdeskOverview(status, sensor, search, assignedTo, page, limit)
 	if err != nil {
 		response.Error(c, http.StatusInternalServerError, "Gagal memuat data tiket helpdesk", "ERR_FETCH_TICKETS", err.Error())
 		return
@@ -82,13 +99,183 @@ func (h *HelpdeskHandler) GetTicketDetail(c *gin.Context) {
 	}
 
 	id := c.Param("id")
-	ticket, err := h.helpdeskService.GetTicketByID(id)
+	ticket, err := h.helpdeskService.GetTicketDetail(id)
 	if err != nil {
 		response.Error(c, http.StatusNotFound, err.Error(), "ERR_TICKET_NOT_FOUND", "")
 		return
 	}
 
 	response.Success(c, http.StatusOK, "Detail tiket helpdesk berhasil dimuat", ticket)
+}
+
+// Ambil daftar kandidat PIC (Security & Engineering) untuk dropdown penugasan
+func (h *HelpdeskHandler) GetPICCandidates(c *gin.Context) {
+	if h == nil || h.helpdeskService == nil {
+		response.Success(c, http.StatusOK, "Daftar kandidat PIC penugasan berhasil dimuat", []any{})
+		return
+	}
+
+	candidates, err := h.helpdeskService.GetPICCandidates()
+	if err != nil {
+		response.Error(c, http.StatusInternalServerError, "Gagal memuat kandidat PIC", "ERR_FETCH_PIC", err.Error())
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Daftar kandidat PIC penugasan berhasil dimuat", candidates)
+}
+
+// Tugaskan tiket helpdesk kepada PIC terpilih
+func (h *HelpdeskHandler) AssignTicket(c *gin.Context) {
+	if h == nil || h.helpdeskService == nil {
+		response.Success(c, http.StatusOK, "Tiket berhasil ditugaskan", gin.H{})
+		return
+	}
+
+	id := c.Param("id")
+	var req service.AssignTicketRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, http.StatusBadRequest, "Format request tidak valid (PIC wajib dipilih)", "ERR_INVALID_PAYLOAD", err.Error())
+		return
+	}
+
+	var actorID uuid.UUID
+	if uidStr, exists := c.Get("user_id"); exists {
+		if str, ok := uidStr.(string); ok {
+			if parsed, err := uuid.Parse(str); err == nil {
+				actorID = parsed
+			}
+		}
+	}
+
+	ticket, err := h.helpdeskService.AssignTicket(id, req, actorID)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_ASSIGN_TICKET", "")
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Tiket berhasil ditugaskan kepada PIC", ticket)
+}
+
+// Ambil tiket penugasan aktif terbaru untuk PIC yang sedang login (keperluan pop-up notifikasi)
+func (h *HelpdeskHandler) GetPendingAssignment(c *gin.Context) {
+	if h == nil || h.helpdeskService == nil {
+		response.Success(c, http.StatusOK, "Tidak ada penugasan tiket aktif", nil)
+		return
+	}
+
+	var userID uuid.UUID
+	if uidStr, exists := c.Get("user_id"); exists {
+		if str, ok := uidStr.(string); ok {
+			if parsed, err := uuid.Parse(str); err == nil {
+				userID = parsed
+			}
+		}
+	}
+
+	if userID == uuid.Nil {
+		response.Error(c, http.StatusUnauthorized, "Pengguna tidak terautentikasi", "ERR_UNAUTHORIZED", "")
+		return
+	}
+
+	ticket, err := h.helpdeskService.GetPendingAssignment(userID)
+	if err != nil {
+		response.Error(c, http.StatusInternalServerError, "Gagal memuat tiket penugasan", "ERR_FETCH_PENDING_ASSIGNMENT", err.Error())
+		return
+	}
+
+	if ticket == nil {
+		response.Success(c, http.StatusOK, "Tidak ada penugasan tiket aktif", nil)
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Data tiket penugasan aktif berhasil dimuat", ticket)
+}
+
+// Mulai penanganan tiket oleh PIC (aksi tombol 'Kerjakan')
+func (h *HelpdeskHandler) StartWorkingTicket(c *gin.Context) {
+	if h == nil || h.helpdeskService == nil {
+		response.Success(c, http.StatusOK, "Tiket sedang dikerjakan", gin.H{})
+		return
+	}
+
+	id := c.Param("id")
+
+	var actorID uuid.UUID
+	if uidStr, exists := c.Get("user_id"); exists {
+		if str, ok := uidStr.(string); ok {
+			if parsed, err := uuid.Parse(str); err == nil {
+				actorID = parsed
+			}
+		}
+	}
+
+	ticket, err := h.helpdeskService.StartWorkingTicket(id, actorID)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_START_WORKING_TICKET", "")
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Tiket berhasil diproses dan status diubah menjadi Sedang dikerjakan", ticket)
+}
+
+// SubmitFeedback memproses pengiriman umpan balik dari PIC (aksi tombol 'Perbarui')
+func (h *HelpdeskHandler) SubmitFeedback(c *gin.Context) {
+	if h == nil || h.helpdeskService == nil {
+		response.Success(c, http.StatusOK, "Umpan balik tiket berhasil diperbarui", gin.H{})
+		return
+	}
+
+	id := c.Param("id")
+
+	var req service.TicketFeedbackRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, http.StatusBadRequest, "Umpan balik wajib diisi", "ERR_INVALID_FEEDBACK", err.Error())
+		return
+	}
+
+	var actorID uuid.UUID
+	if uidStr, exists := c.Get("user_id"); exists {
+		if str, ok := uidStr.(string); ok {
+			if parsed, err := uuid.Parse(str); err == nil {
+				actorID = parsed
+			}
+		}
+	}
+
+	ticket, err := h.helpdeskService.SubmitTicketFeedback(id, req, actorID)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_SUBMIT_FEEDBACK", "")
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Umpan balik berhasil disimpan dan linimasa riwayat diperbarui", ticket)
+}
+
+// ResolveTicket menyelesaikan penanganan tiket insiden oleh IT Support/Super Admin (aksi tombol 'Selesai')
+func (h *HelpdeskHandler) ResolveTicket(c *gin.Context) {
+	if h == nil || h.helpdeskService == nil {
+		response.Success(c, http.StatusOK, "Tiket insiden berhasil diselesaikan", gin.H{})
+		return
+	}
+
+	id := c.Param("id")
+
+	var actorID uuid.UUID
+	if uidStr, exists := c.Get("user_id"); exists {
+		if str, ok := uidStr.(string); ok {
+			if parsed, err := uuid.Parse(str); err == nil {
+				actorID = parsed
+			}
+		}
+	}
+
+	ticket, err := h.helpdeskService.ResolveTicket(id, actorID)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_RESOLVE_TICKET", "")
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Tiket insiden berhasil diselesaikan dan status alarm telah ditutup", ticket)
 }
 
 // Buat tiket helpdesk baru

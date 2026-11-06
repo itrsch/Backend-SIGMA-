@@ -533,12 +533,36 @@ func SeedUsers() {
 	fmt.Println("Seeder: 26 akun berhasil disuntikkan ke database (25 staf + 1 akun Guest)!")
 }
 
-// SeedHelpdeskTickets menyuntikkan data 8 tiket helpdesk awal sesuai mockup UI
+// SeedHelpdeskTickets menyuntikkan data 16 tiket helpdesk terurut kronologis (TKT-01 terlama s/d TKT-16 terbaru)
 func SeedHelpdeskTickets() {
-	var count int64
-	DB.Model(&model.HelpdeskTicket{}).Count(&count)
-	if count > 0 {
+	// Cek apakah data 16 tiket sudah berurutan kronologis (TKT-16 adalah yang paling baru dan berstatus Aktif)
+	var tkt16 model.HelpdeskTicket
+	err := DB.Where("ticket_number = ?", "TKT-16").First(&tkt16).Error
+	if err == nil && tkt16.Status == model.TicketStatusAktif {
 		return
+	}
+
+	// Bersihkan data lama jika belum lengkap/belum terurut kronologis
+	DB.Exec("DELETE FROM helpdesk_ticket_histories")
+	DB.Exec("DELETE FROM helpdesk_tickets")
+
+	// Ambil data referensi user (Suhartono, Agung Sunaryo, Didit Purwanto)
+	var suhartono, agung, didit model.User
+	DB.Where("nik = ?", "0220.02202").First(&suhartono)
+	DB.Where("nik = ?", "0715.02124").First(&agung)
+	DB.Where("nik = ?", "0624.02246").First(&didit)
+
+	var suhartonoID *uuid.UUID
+	if suhartono.ID != uuid.Nil {
+		suhartonoID = &suhartono.ID
+	}
+	var agungID *uuid.UUID
+	if agung.ID != uuid.Nil {
+		agungID = &agung.ID
+	}
+	var diditID *uuid.UUID
+	if didit.ID != uuid.Nil {
+		diditID = &didit.ID
 	}
 
 	// Ambil seluruh sensor untuk referensi
@@ -551,88 +575,256 @@ func SeedHelpdeskTickets() {
 
 	now := time.Now()
 
-	// Data 8 tiket resmi sesuai mockup: 1 Aktif, 1 Proses, 6 Selesai
 	type seedTicketSpec struct {
-		ticketNumber string
-		sensorName   string
-		status       string
-		severity     string
-		keterangan   string
-		timeOffset   time.Duration
+		ticketNumber   string
+		sensorName     string
+		status         string
+		severity       string
+		keterangan     string
+		timeOffset     time.Duration
+		assignedTo     *uuid.UUID
+		assignedToName string
+		assignedBy     *uuid.UUID
+		assignedByName string
+		notes          string
+		feedback       string
 	}
 
+	// Data 16 tiket urut kronologis: TKT-01 terlama (-72 jam) s/d TKT-16 terbaru (-10 menit).
+	// TKT 1-12 status Selesai. TKT 13-16 status Aktif/Proses.
+	// Tepat 8 tiket ditugaskan kepada Pak SUHARTONO (TKT-01, 04, 07, 09, 11, 14, 15, 16).
 	specs := []seedTicketSpec{
-		// 1. TKT-01 (Selesai - Deteksi Kebocoran Air) - Paling Terlama (48 jam lalu)
+		// 1. TKT-01 (-72 jam lalu) - Selesai (Pak Suhartono)
 		{
-			ticketNumber: "TKT-01",
-			sensorName:   "Deteksi Kebocoran Air",
-			status:       model.TicketStatusSelesai,
-			severity:     model.SeverityKritis,
-			keterangan:   "Terdeteksi kebocoran air pada ruang server",
-			timeOffset:   -48 * time.Hour,
+			ticketNumber:   "TKT-01",
+			sensorName:     "Deteksi Kebocoran Air",
+			status:         model.TicketStatusSelesai,
+			severity:       model.SeverityKritis,
+			keterangan:     "Terdeteksi kebocoran air pada ruang server",
+			timeOffset:     -72 * time.Hour,
+			assignedTo:     suhartonoID,
+			assignedToName: "SUHARTONO",
+			assignedBy:     agungID,
+			assignedByName: "Agung Sunaryo, S.Kom",
+			notes:          "Cek pipa pendingin AC",
+			feedback:       "Area pipa ac bocor sudah diperbaiki dan lantai sudah kering.",
 		},
-		// 2. TKT-02 (Selesai - Deteksi Asap) - (36 jam lalu)
+		// 2. TKT-02 (-60 jam lalu) - Selesai (Didit Purwanto)
 		{
-			ticketNumber: "TKT-02",
-			sensorName:   "Deteksi Asap",
-			status:       model.TicketStatusSelesai,
-			severity:     model.SeverityKritis,
-			keterangan:   "Terdeteksi asap pada ruang server",
-			timeOffset:   -36 * time.Hour,
+			ticketNumber:   "TKT-02",
+			sensorName:     "Deteksi Asap",
+			status:         model.TicketStatusSelesai,
+			severity:       model.SeverityKritis,
+			keterangan:     "Terdeteksi asap pada ruang server",
+			timeOffset:     -60 * time.Hour,
+			assignedTo:     diditID,
+			assignedToName: "Didit Purwanto",
+			assignedBy:     agungID,
+			assignedByName: "Agung Sunaryo, S.Kom",
+			notes:          "Periksa exhaust fan",
+			feedback:       "Exhaust fan sudah dinyalakan.",
 		},
-		// 3. TKT-03 (Selesai - Pintu Ruang Server) - (24 jam lalu)
+		// 3. TKT-03 (-48 jam lalu) - Selesai (Didit Purwanto)
 		{
-			ticketNumber: "TKT-03",
-			sensorName:   "Pintu Ruang Server",
-			status:       model.TicketStatusSelesai,
-			severity:     model.SeverityKritis,
-			keterangan:   "Pintu pada ruang server kebuka",
-			timeOffset:   -24 * time.Hour,
+			ticketNumber:   "TKT-03",
+			sensorName:     "Pintu Ruang Server",
+			status:         model.TicketStatusSelesai,
+			severity:       model.SeverityKritis,
+			keterangan:     "Pintu pada ruang server kebuka",
+			timeOffset:     -48 * time.Hour,
+			assignedTo:     diditID,
+			assignedToName: "Didit Purwanto",
+			assignedBy:     agungID,
+			assignedByName: "Agung Sunaryo, S.Kom",
+			notes:          "Cek access RFID",
+			feedback:       "Kunci RFID berfungsi normal.",
 		},
-		// 4. TKT-04 (Selesai - Kelembapan Ruang Server) - (12 jam lalu)
+		// 4. TKT-04 (-40 jam lalu) - Selesai (Pak Suhartono)
 		{
-			ticketNumber: "TKT-04",
+			ticketNumber:   "TKT-04",
+			sensorName:     "Kelembapan Ruang Server",
+			status:         model.TicketStatusSelesai,
+			severity:       model.SeverityKritis,
+			keterangan:     "Kelembapan pada ruang server mencapai 75 %",
+			timeOffset:     -40 * time.Hour,
+			assignedTo:     suhartonoID,
+			assignedToName: "SUHARTONO",
+			assignedBy:     agungID,
+			assignedByName: "Agung Sunaryo, S.Kom",
+			notes:          "Nyalakan alat dehumidifier",
+			feedback:       "Dehumidifier ruang server sudah diaktifkan, kelembapan kembali normal.",
+		},
+		// 5. TKT-05 (-32 jam lalu) - Selesai (Didit Purwanto)
+		{
+			ticketNumber:   "TKT-05",
+			sensorName:     "Suhu Ruang Server",
+			status:         model.TicketStatusSelesai,
+			severity:       model.SeverityKritis,
+			keterangan:     "Suhu pada ruang server mencapai 28 °C",
+			timeOffset:     -32 * time.Hour,
+			assignedTo:     diditID,
+			assignedToName: "Didit Purwanto",
+			assignedBy:     agungID,
+			assignedByName: "Agung Sunaryo, S.Kom",
+			notes:          "Periksa filter AC",
+			feedback:       "Filter AC dibersihkan dan suhu stabil 22 °C.",
+		},
+		// 6. TKT-06 (-24 jam lalu) - Selesai (Didit Purwanto)
+		{
+			ticketNumber:   "TKT-06",
+			sensorName:     "Suhu Rak Server",
+			status:         model.TicketStatusSelesai,
+			severity:       model.SeverityKritis,
+			keterangan:     "Suhu pada rak server mencapai 29 °C",
+			timeOffset:     -24 * time.Hour,
+			assignedTo:     diditID,
+			assignedToName: "Didit Purwanto",
+			assignedBy:     agungID,
+			assignedByName: "Agung Sunaryo, S.Kom",
+			notes:          "Periksa airflow rak server",
+			feedback:       "Airflow rak server kembali lancar.",
+		},
+		// 7. TKT-07 (-18 jam lalu) - Selesai (Pak Suhartono)
+		{
+			ticketNumber:   "TKT-07",
+			sensorName:     "Deteksi Getaran",
+			status:         model.TicketStatusSelesai,
+			severity:       model.SeverityKritis,
+			keterangan:     "Terdeteksi getaran pada ruang server",
+			timeOffset:     -18 * time.Hour,
+			assignedTo:     suhartonoID,
+			assignedToName: "SUHARTONO",
+			assignedBy:     agungID,
+			assignedByName: "Agung Sunaryo, S.Kom",
+			notes:          "Cek getaran ruang server",
+			feedback:       "Getaran berasal dari genset saat pengetesan berkala.",
+		},
+		// 8. TKT-08 (-14 jam lalu) - Selesai (Didit Purwanto)
+		{
+			ticketNumber:   "TKT-08",
+			sensorName:     "Deteksi Gerakan",
+			status:         model.TicketStatusSelesai,
+			severity:       model.SeverityKritis,
+			keterangan:     "Terdeteksi gerakan pada ruang server",
+			timeOffset:     -14 * time.Hour,
+			assignedTo:     diditID,
+			assignedToName: "Didit Purwanto",
+			assignedBy:     agungID,
+			assignedByName: "Agung Sunaryo, S.Kom",
+			notes:          "Patroli security",
+			feedback:       "Petugas IT sedang melakukan backup data berkala.",
+		},
+		// 9. TKT-09 (-10 jam lalu) - Selesai (Pak Suhartono)
+		{
+			ticketNumber:   "TKT-09",
+			sensorName:     "Deteksi Kebocoran Air",
+			status:         model.TicketStatusSelesai,
+			severity:       model.SeverityKritis,
+			keterangan:     "Terdeteksi kebocoran air pada ruang server",
+			timeOffset:     -10 * time.Hour,
+			assignedTo:     suhartonoID,
+			assignedToName: "SUHARTONO",
+			assignedBy:     agungID,
+			assignedByName: "Agung Sunaryo, S.Kom",
+			notes:          "Cek talang air luar",
+			feedback:       "Talang air sudah dibersihkan dari daun kering.",
+		},
+		// 10. TKT-10 (-6 jam lalu) - Selesai (Didit Purwanto)
+		{
+			ticketNumber:   "TKT-10",
+			sensorName:     "Deteksi Asap",
+			status:         model.TicketStatusSelesai,
+			severity:       model.SeverityKritis,
+			keterangan:     "Terdeteksi asap pada ruang server",
+			timeOffset:     -6 * time.Hour,
+			assignedTo:     diditID,
+			assignedToName: "Didit Purwanto",
+			assignedBy:     agungID,
+			assignedByName: "Agung Sunaryo, S.Kom",
+			notes:          "Periksa debu proyek",
+			feedback:       "Sensor dikalibrasi ulang dari partikel debu halus.",
+		},
+		// 11. TKT-11 (-4 jam lalu) - Selesai (Pak Suhartono)
+		{
+			ticketNumber:   "TKT-11",
+			sensorName:     "Pintu Ruang Server",
+			status:         model.TicketStatusSelesai,
+			severity:       model.SeverityKritis,
+			keterangan:     "Pintu pada ruang server kebuka",
+			timeOffset:     -4 * time.Hour,
+			assignedTo:     suhartonoID,
+			assignedToName: "SUHARTONO",
+			assignedBy:     agungID,
+			assignedByName: "Agung Sunaryo, S.Kom",
+			notes:          "Pastikan pintu tertutup rapat",
+			feedback:       "Pintu telah ditutup rapat dan magnet door lock terkunci.",
+		},
+		// 12. TKT-12 (-3 jam lalu) - Selesai (Didit Purwanto)
+		{
+			ticketNumber:   "TKT-12",
+			sensorName:     "Suhu Ruang Server",
+			status:         model.TicketStatusSelesai,
+			severity:       model.SeverityKritis,
+			keterangan:     "Suhu pada ruang server mencapai 28 °C",
+			timeOffset:     -3 * time.Hour,
+			assignedTo:     diditID,
+			assignedToName: "Didit Purwanto",
+			assignedBy:     agungID,
+			assignedByName: "Agung Sunaryo, S.Kom",
+			notes:          "Switchover AC",
+			feedback:       "AC unit 2 aktif normal dan suhu turun ke 21 °C.",
+		},
+		// 13. TKT-13 (-2 jam lalu) - Aktif (Belum Ditugaskan / Tiket Baru)
+		{
+			ticketNumber: "TKT-13",
 			sensorName:   "Kelembapan Ruang Server",
-			status:       model.TicketStatusSelesai,
-			severity:     model.SeverityKritis,
-			keterangan:   "Kelembapan pada ruang server mencapai 75 %",
-			timeOffset:   -12 * time.Hour,
-		},
-		// 5. TKT-05 (Selesai - Suhu Ruang Server) - (5 jam lalu)
-		{
-			ticketNumber: "TKT-05",
-			sensorName:   "Suhu Ruang Server",
-			status:       model.TicketStatusSelesai,
-			severity:     model.SeverityKritis,
-			keterangan:   "Suhu pada ruang server mencapai 28 °C",
-			timeOffset:   -5 * time.Hour,
-		},
-		// 6. TKT-06 (Selesai - Suhu Rak Server) - (2 jam lalu)
-		{
-			ticketNumber: "TKT-06",
-			sensorName:   "Suhu Rak Server",
-			status:       model.TicketStatusSelesai,
-			severity:     model.SeverityKritis,
-			keterangan:   "Suhu pada rak server mencapai 29 °C",
-			timeOffset:   -2 * time.Hour,
-		},
-		// 7. TKT-07 (Proses - Deteksi Getaran) - (1 jam lalu)
-		{
-			ticketNumber: "TKT-07",
-			sensorName:   "Deteksi Getaran",
-			status:       model.TicketStatusProses,
-			severity:     model.SeverityKritis,
-			keterangan:   "Terdeteksi getaran pada ruang server",
-			timeOffset:   -1 * time.Hour,
-		},
-		// 8. TKT-08 (Aktif - Deteksi Gerakan) - Paling Baru (15 menit lalu)
-		{
-			ticketNumber: "TKT-08",
-			sensorName:   "Deteksi Gerakan",
 			status:       model.TicketStatusAktif,
 			severity:     model.SeverityKritis,
-			keterangan:   "Terdeteksi gerakan pada ruang server",
-			timeOffset:   -15 * time.Minute,
+			keterangan:   "Kelembapan pada ruang server mencapai 74 %",
+			timeOffset:   -2 * time.Hour,
+		},
+		// 14. TKT-14 (-1 jam lalu) - Proses (Pak Suhartono - sudah ada feedback, siap ditinjau IT Support)
+		{
+			ticketNumber:   "TKT-14",
+			sensorName:     "Suhu Ruang Server",
+			status:         model.TicketStatusProses,
+			severity:       model.SeverityKritis,
+			keterangan:     "Suhu pada ruang server mencapai 30 °C",
+			timeOffset:     -1 * time.Hour,
+			assignedTo:     suhartonoID,
+			assignedToName: "SUHARTONO",
+			assignedBy:     agungID,
+			assignedByName: "Agung Sunaryo, S.Kom",
+			notes:          "Segera ditanganin ya mas, ada di ruang server...",
+			feedback:       "Baik pakk, sudah dicek ac sempat mati, sekarang sudah nyala lagi dan suhu turun",
+		},
+		// 15. TKT-15 (-30 menit lalu) - Proses (Pak Suhartono - sedang dikerjakan, tombol '->', siap input feedback)
+		{
+			ticketNumber:   "TKT-15",
+			sensorName:     "Deteksi Getaran",
+			status:         model.TicketStatusProses,
+			severity:       model.SeverityKritis,
+			keterangan:     "Terdeteksi getaran pada ruang server",
+			timeOffset:     -30 * time.Minute,
+			assignedTo:     suhartonoID,
+			assignedToName: "SUHARTONO",
+			assignedBy:     agungID,
+			assignedByName: "Agung Sunaryo, S.Kom",
+			notes:          "Segera ditangani mas ada getaran di ruang server",
+		},
+		// 16. TKT-16 (-10 menit lalu) - Aktif (Pak Suhartono - baru ditugaskan, tombol 'Kerjakan')
+		{
+			ticketNumber:   "TKT-16",
+			sensorName:     "Deteksi Gerakan",
+			status:         model.TicketStatusAktif,
+			severity:       model.SeverityKritis,
+			keterangan:     "Terdeteksi gerakan pada ruang server",
+			timeOffset:     -10 * time.Minute,
+			assignedTo:     suhartonoID,
+			assignedToName: "SUHARTONO",
+			assignedBy:     agungID,
+			assignedByName: "Agung Sunaryo, S.Kom",
+			notes:          "Segera periksa ruang server ya mas Suhartono...",
 		},
 	}
 
@@ -647,7 +839,7 @@ func SeedHelpdeskTickets() {
 
 		tTime := now.Add(sp.timeOffset)
 
-		// 1. Buat record telemetri pendukung agar memenuhi foreign key constraint fk_alarms_sensor_telemetry
+		// 1. Buat record telemetri pendukung
 		telVal := 1.0
 		if strings.Contains(sp.sensorName, "Suhu") {
 			telVal = 28.5
@@ -665,7 +857,7 @@ func SeedHelpdeskTickets() {
 			continue
 		}
 
-		// 2. Buat alarm pendamping dengan SensorTelemetryID yang valid
+		// 2. Buat alarm pendamping
 		alarm := model.Alarm{
 			ID:                uuid.New(),
 			SensorID:          sensorID,
@@ -675,9 +867,12 @@ func SeedHelpdeskTickets() {
 			Status:            sp.status,
 			TriggeredAt:       tTime,
 		}
-		if sp.status == model.TicketStatusSelesai {
+		switch sp.status {
+		case model.TicketStatusSelesai:
 			resTime := tTime.Add(20 * time.Minute)
 			alarm.ResolvedAt = &resTime
+		case model.TicketStatusProses:
+			alarm.Status = model.AlarmStatusDiakui
 		}
 		if err := DB.Create(&alarm).Error; err != nil {
 			log.Printf("Seeder: Gagal membuat alarm pendukung tiket: %v", err)
@@ -686,6 +881,14 @@ func SeedHelpdeskTickets() {
 
 		var handledTime *time.Time
 		var closedTime *time.Time
+		var assignedTime *time.Time
+		var closedByID *uuid.UUID
+
+		if sp.assignedTo != nil {
+			at := tTime.Add(2 * time.Minute)
+			assignedTime = &at
+		}
+
 		switch sp.status {
 		case model.TicketStatusProses:
 			ht := tTime.Add(5 * time.Minute)
@@ -695,22 +898,120 @@ func SeedHelpdeskTickets() {
 			handledTime = &ht
 			ct := tTime.Add(20 * time.Minute)
 			closedTime = &ct
+			closedByID = sp.assignedBy
+		}
+
+		resolutionNotes := sp.notes
+		if sp.feedback != "" {
+			resolutionNotes = sp.feedback
 		}
 
 		ticket := model.HelpdeskTicket{
-			ID:           uuid.New(),
-			TicketNumber: sp.ticketNumber,
-			AlarmID:      alarm.ID,
-			Severity:     sp.severity,
-			Title:        fmt.Sprintf("[%s] %s Terdeteksi - Segera Lakukan Pengecekan!", sp.severity, sp.sensorName),
-			Description:  sp.keterangan,
-			Status:       sp.status,
-			HandledAt:    handledTime,
-			ClosedAt:     closedTime,
-			CreatedAt:    tTime,
+			ID:              uuid.New(),
+			TicketNumber:    sp.ticketNumber,
+			AlarmID:         alarm.ID,
+			Severity:        sp.severity,
+			AssignedBy:      sp.assignedBy,
+			AssignedTo:      sp.assignedTo,
+			Title:           sp.keterangan,
+			Description:     sp.keterangan,
+			Status:          sp.status,
+			ResolutionNotes: resolutionNotes,
+			ClosedBy:        closedByID,
+			AssignedAt:      assignedTime,
+			HandledAt:       handledTime,
+			ClosedAt:        closedTime,
+			CreatedAt:       tTime,
 		}
 		DB.Create(&ticket)
+
+		// 3. Catat riwayat linimasa sesuai tahapan
+		// Titik 1: Tiket dibuat
+		initHist := model.HelpdeskTicketHistory{
+			ID:          uuid.New(),
+			TicketID:    ticket.ID,
+			Action:      "Tiket dibuat",
+			Description: "Tiket insiden dibuat dengan status Aktif",
+			Status:      model.TicketStatusAktif,
+			ActorName:   "Sistem",
+			CreatedAt:   tTime,
+		}
+		DB.Create(&initHist)
+
+		// Titik 2: Penugasan (jika sudah ditugaskan)
+		if sp.assignedTo != nil {
+			noteDesc := sp.notes
+			if noteDesc == "" {
+				noteDesc = fmt.Sprintf("Ditugaskan kepada %s", sp.assignedToName)
+			}
+			assignHist := model.HelpdeskTicketHistory{
+				ID:          uuid.New(),
+				TicketID:    ticket.ID,
+				Action:      "Penugasan",
+				Description: noteDesc,
+				Status:      model.TicketStatusAktif,
+				ActorID:     sp.assignedBy,
+				ActorName:   sp.assignedByName,
+				PICID:       sp.assignedTo,
+				PICName:     sp.assignedToName,
+				Notes:       sp.notes,
+				CreatedAt:   *assignedTime,
+			}
+			DB.Create(&assignHist)
+		}
+
+		// Titik 3: Sedang dikerjakan (jika Proses atau Selesai)
+		if sp.status == model.TicketStatusProses || sp.status == model.TicketStatusSelesai {
+			workHist := model.HelpdeskTicketHistory{
+				ID:          uuid.New(),
+				TicketID:    ticket.ID,
+				Action:      "Sedang dikerjakan",
+				Description: "Insiden sedang ditangani",
+				Status:      model.TicketStatusProses,
+				ActorID:     sp.assignedTo,
+				ActorName:   sp.assignedToName,
+				PICID:       sp.assignedTo,
+				PICName:     sp.assignedToName,
+				CreatedAt:   tTime.Add(5 * time.Minute),
+			}
+			DB.Create(&workHist)
+		}
+
+		// Titik 4: Umpan balik (jika ada feedback)
+		if sp.feedback != "" {
+			feedbackHist := model.HelpdeskTicketHistory{
+				ID:          uuid.New(),
+				TicketID:    ticket.ID,
+				Action:      "Umpan balik",
+				Description: sp.feedback,
+				Status:      model.TicketStatusProses,
+				ActorID:     sp.assignedTo,
+				ActorName:   sp.assignedToName,
+				PICID:       sp.assignedTo,
+				PICName:     sp.assignedToName,
+				Notes:       sp.feedback,
+				CreatedAt:   tTime.Add(10 * time.Minute),
+			}
+			DB.Create(&feedbackHist)
+		}
+
+		// Titik 5: Selesai (jika status Selesai, diselesaikan oleh IT Support/Super Admin)
+		if sp.status == model.TicketStatusSelesai {
+			resolveHist := model.HelpdeskTicketHistory{
+				ID:          uuid.New(),
+				TicketID:    ticket.ID,
+				Action:      "Selesai",
+				Description: "Tiket telah selesai ditangani",
+				Status:      model.TicketStatusSelesai,
+				ActorID:     sp.assignedBy,
+				ActorName:   sp.assignedByName,
+				PICID:       sp.assignedTo,
+				PICName:     sp.assignedToName,
+				CreatedAt:   tTime.Add(20 * time.Minute),
+			}
+			DB.Create(&resolveHist)
+		}
 	}
 
-	fmt.Println("Seeder: 8 data tiket helpdesk awal berhasil disuntikkan sesuai mockup!")
+	fmt.Println("Seeder: 16 data tiket helpdesk berhasil disuntikkan (8 tiket khusus ditugaskan ke Pak SUHARTONO)!")
 }

@@ -15,11 +15,63 @@ import (
 )
 
 type HelpdeskService struct {
-	repo *repository.HelpdeskRepository
+	repo     *repository.HelpdeskRepository
+	userRepo *repository.UserRepository
 }
 
-func NewHelpdeskService(repo *repository.HelpdeskRepository) *HelpdeskService {
-	return &HelpdeskService{repo: repo}
+func NewHelpdeskService(repo *repository.HelpdeskRepository, userRepo ...*repository.UserRepository) *HelpdeskService {
+	var ur *repository.UserRepository
+	if len(userRepo) > 0 && userRepo[0] != nil {
+		ur = userRepo[0]
+	} else {
+		ur = repository.NewUserRepository()
+	}
+	return &HelpdeskService{repo: repo, userRepo: ur}
+}
+
+// Opsi PIC untuk dropdown penugasan (role Security & Engineering)
+type PICOpsionItem struct {
+	ID       uuid.UUID `json:"id"`
+	Name     string    `json:"name"`
+	Role     string    `json:"role"`
+	Position string    `json:"position"`
+}
+
+// Titik riwayat lini masa tiket
+type TicketHistoryItem struct {
+	ID          uuid.UUID `json:"id"`
+	Action      string    `json:"action"`      // "Tiket dibuat", "Penugasan"
+	Description string    `json:"description"` // "Ditugaskan kepada Suhartono"
+	Status      string    `json:"status"`      // "Aktif"
+	CreatedBy   string    `json:"created_by"`  // "Agung Sunaryo", "Sistem"
+	PICName     string    `json:"pic_name"`    // "Suhartono"
+	Notes       string    `json:"notes"`       // "Segera ditanganin ya mas..."
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// Request penugasan PIC
+type AssignTicketRequest struct {
+	AssignedTo uuid.UUID `json:"assigned_to" binding:"required"`
+	Notes      string    `json:"notes"`
+}
+
+// Detail tiket helpdesk komprehensif untuk modal UI
+type HelpdeskDetailResponse struct {
+	ID           uuid.UUID           `json:"id"`
+	TicketNumber string              `json:"ticket_number"`
+	Description  string              `json:"description"`
+	SensorCode   string              `json:"sensor_code"`
+	SensorName   string              `json:"sensor_name"`
+	SensorValue  *float64            `json:"sensor_value"`
+	Unit         string              `json:"unit"`
+	Status       string              `json:"status"`
+	Severity     string              `json:"severity"`
+	AssignedBy   string              `json:"assigned_by"`
+	AssignedTo   *uuid.UUID          `json:"assigned_to"`
+	PICName      string              `json:"pic_name"`
+	Notes        string              `json:"notes"`
+	CreatedAt    time.Time           `json:"created_at"`
+	Timeline     []TicketHistoryItem `json:"timeline"`
 }
 
 type CreateTicketInput struct {
@@ -41,11 +93,15 @@ type UpdateTicketInput struct {
 	ImageAfter      string     `json:"image_after"`
 }
 
+type TicketFeedbackRequest struct {
+	Feedback string `json:"feedback" binding:"required"`
+}
+
 type HelpdeskSummary struct {
-	TotalTiket   int64 `json:"total_tiket"`
-	TiketAktif   int64 `json:"tiket_aktif"`
-	TiketProses  int64 `json:"tiket_proses"`
-	TiketSelesai int64 `json:"tiket_selesai"`
+	TotalTickets      int64 `json:"total_tickets"`
+	ActiveTickets     int64 `json:"active_tickets"`
+	InProgressTickets int64 `json:"in_progress_tickets"`
+	ResolvedTickets   int64 `json:"resolved_tickets"`
 }
 
 type HelpdeskTicketItem struct {
@@ -54,7 +110,7 @@ type HelpdeskTicketItem struct {
 	SensorCode   string    `json:"sensor_code"`
 	SensorName   string    `json:"sensor_name"`
 	Status       string    `json:"status"`
-	Keterangan   string    `json:"keterangan"`
+	Description  string    `json:"description"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 
@@ -93,7 +149,7 @@ func ResolveSensorCode(sensorName string) string {
 }
 
 // GetHelpdeskOverview memuat data kartu KPI summary, data list tiket terpaginasi, dan filter terpadu
-func (s *HelpdeskService) GetHelpdeskOverview(status, sensorFilter, search string, page, limit int) (*HelpdeskOverviewResponse, error) {
+func (s *HelpdeskService) GetHelpdeskOverview(status, sensorFilter, search string, assignedTo *uuid.UUID, page, limit int) (*HelpdeskOverviewResponse, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -101,23 +157,23 @@ func (s *HelpdeskService) GetHelpdeskOverview(status, sensorFilter, search strin
 		limit = 8
 	}
 
-	// 1. Ambil summary counts seluruh tiket
-	total, aktif, proses, selesai, err := s.repo.GetTicketSummaryCounts()
+	// 1. Ambil summary counts seluruh tiket (dengan filter penugasan opsional)
+	total, aktif, proses, selesai, err := s.repo.GetTicketSummaryCounts(assignedTo)
 	if err != nil {
 		return nil, fmt.Errorf("gagal memuat ringkasan tiket: %w", err)
 	}
 
 	summary := HelpdeskSummary{
-		TotalTiket:   total,
-		TiketAktif:   aktif,
-		TiketProses:  proses,
-		TiketSelesai: selesai,
+		TotalTickets:      total,
+		ActiveTickets:     aktif,
+		InProgressTickets: proses,
+		ResolvedTickets:   selesai,
 	}
 
 	// 2. Saring data berdasarkan sensor filter
 	resolvedSensorName := ResolveSensorNameFromFilter(sensorFilter)
 
-	tickets, totalRows, err := s.repo.GetAllTickets(status, resolvedSensorName, search, page, limit)
+	tickets, totalRows, err := s.repo.GetAllTickets(status, resolvedSensorName, search, assignedTo, page, limit)
 	if err != nil {
 		return nil, fmt.Errorf("gagal memuat daftar tiket: %w", err)
 	}
@@ -126,21 +182,21 @@ func (s *HelpdeskService) GetHelpdeskOverview(status, sensorFilter, search strin
 	items := make([]HelpdeskTicketItem, 0, len(tickets))
 	for _, t := range tickets {
 		sensorName := ""
-		keterangan := ""
+		description := ""
 
 		if t.Alarm != nil {
 			if t.Alarm.Sensor != nil && t.Alarm.Sensor.SensorName != "" {
 				sensorName = t.Alarm.Sensor.SensorName
 			}
 			if t.Alarm.Message != "" {
-				keterangan = t.Alarm.Message
+				description = t.Alarm.Message
 			}
 		}
 
 		if sensorName == "" {
-			// Coba deteksi dari judul tiket jika alarm tidak terisi
+			// Coba deteksi dari deskripsi atau judul tiket jika alarm tidak terisi
 			for sName := range SensorCodeMap {
-				if strings.Contains(t.Title, sName) {
+				if strings.Contains(t.Description, sName) || strings.Contains(t.Title, sName) {
 					sensorName = sName
 					break
 				}
@@ -150,11 +206,13 @@ func (s *HelpdeskService) GetHelpdeskOverview(status, sensorFilter, search strin
 			}
 		}
 
-		if keterangan == "" {
-			if t.Description != "" {
-				keterangan = t.Description
+		if description == "" {
+			if t.Description != "" && !strings.HasPrefix(t.Description, "[") {
+				description = t.Description
+			} else if t.Title != "" && !strings.HasPrefix(t.Title, "[") {
+				description = t.Title
 			} else {
-				keterangan = fmt.Sprintf("Aktivitas pada %s terdeteksi", sensorName)
+				description = fmt.Sprintf("Terdeteksi anomali pada %s", sensorName)
 			}
 		}
 
@@ -177,7 +235,7 @@ func (s *HelpdeskService) GetHelpdeskOverview(status, sensorFilter, search strin
 			SensorCode:   sensorCode,
 			SensorName:   sensorName,
 			Status:       canonStatus,
-			Keterangan:   keterangan,
+			Description:  description,
 			CreatedAt:    t.CreatedAt,
 		})
 	}
@@ -207,7 +265,7 @@ func (s *HelpdeskService) GetTickets(status, severity, search string, page, limi
 		limit = 20
 	}
 
-	tickets, totalRows, err := s.repo.GetAllTickets(status, "", search, page, limit)
+	tickets, totalRows, err := s.repo.GetAllTickets(status, "", search, nil, page, limit)
 	if err != nil {
 		return nil, response.PaginationMeta{}, err
 	}
@@ -224,13 +282,266 @@ func (s *HelpdeskService) GetTickets(status, severity, search string, page, limi
 	return tickets, pagination, nil
 }
 
-// Ambil detail tiket berdasarkan UUID
+// Ambil detail tiket berdasarkan UUID (model internal)
 func (s *HelpdeskService) GetTicketByID(idStr string) (*model.HelpdeskTicket, error) {
 	id, err := uuid.Parse(idStr)
 	if err != nil {
 		return nil, errors.New("format ID tiket tidak valid")
 	}
 	return s.repo.GetTicketByID(id)
+}
+
+// formatTicketDetail mengonversi entitas HelpdeskTicket ke DTO HelpdeskDetailResponse dengan timeline lengkap
+func (s *HelpdeskService) formatTicketDetail(ticket *model.HelpdeskTicket) *HelpdeskDetailResponse {
+	if ticket == nil {
+		return nil
+	}
+
+	// 1. Ekstrak data sensor
+	sensorName := ""
+	unit := ""
+	var sensorVal *float64
+
+	if ticket.Alarm != nil {
+		if ticket.Alarm.Sensor != nil {
+			sensorName = ticket.Alarm.Sensor.SensorName
+			unit = ticket.Alarm.Sensor.Unit
+		}
+		if ticket.Alarm.SensorTelemetry != nil {
+			val := ticket.Alarm.SensorTelemetry.SensorValue
+			sensorVal = &val
+		}
+	}
+	if sensorName == "" {
+		sensorName = ResolveSensorNameFromFilter(ticket.Description)
+	}
+	if sensorName == "" {
+		sensorName = ResolveSensorNameFromFilter(ticket.Title)
+	}
+	sensorCode := ResolveSensorCode(sensorName)
+
+	// 2. Normalisasi status kanonis
+	canonStatus := ticket.Status
+	switch ticket.Status {
+	case "Terbuka", model.TicketStatusAktif:
+		canonStatus = model.TicketStatusAktif
+	case "Diproses", model.TicketStatusProses:
+		canonStatus = model.TicketStatusProses
+	case "Ditutup", model.TicketStatusSelesai:
+		canonStatus = model.TicketStatusSelesai
+	}
+
+	// 3. Nama Pelapor (Default: "Agung Sunaryo" jika sistem / belum diset)
+	pelaporName := "Agung Sunaryo"
+	if ticket.AssignedBy != nil && s.userRepo != nil {
+		if u, err := s.userRepo.FindByID(ticket.AssignedBy.String()); err == nil && u != nil && u.Nama != "" {
+			pelaporName = u.Nama
+		}
+	}
+
+	// 4. Nama PIC yang ditugaskan
+	picName := ""
+	if ticket.AssignedTo != nil && s.userRepo != nil {
+		if u, err := s.userRepo.FindByID(ticket.AssignedTo.String()); err == nil && u != nil && u.Nama != "" {
+			picName = u.Nama
+		}
+	}
+
+	// 5. Riwayat Linimasa Tiket
+	histories, _ := s.repo.GetTicketHistories(ticket.ID)
+	var timeline []TicketHistoryItem
+	for _, h := range histories {
+		timeline = append(timeline, TicketHistoryItem{
+			ID:          h.ID,
+			Action:      h.Action,
+			Description: h.Description,
+			Status:      h.Status,
+			CreatedBy:   h.ActorName,
+			PICName:     h.PICName,
+			Notes:       h.Notes,
+			CreatedAt:   h.CreatedAt,
+		})
+	}
+
+	// Jika belum ada riwayat (tiket lama), buat titik awal "Tiket dibuat"
+	if len(timeline) == 0 {
+		timeline = append(timeline, TicketHistoryItem{
+			ID:          uuid.New(),
+			Action:      "Tiket dibuat",
+			Description: fmt.Sprintf("Tiket insiden dibuat dengan status %s", canonStatus),
+			Status:      canonStatus,
+			CreatedBy:   "Sistem",
+			CreatedAt:   ticket.CreatedAt,
+		})
+		if ticket.AssignedTo != nil && picName != "" {
+			assignedTime := ticket.CreatedAt
+			if ticket.AssignedAt != nil {
+				assignedTime = *ticket.AssignedAt
+			}
+			timeline = append(timeline, TicketHistoryItem{
+				ID:          uuid.New(),
+				Action:      "Penugasan",
+				Description: fmt.Sprintf("Ditugaskan kepada %s", picName),
+				Status:      canonStatus,
+				CreatedBy:   pelaporName,
+				PICName:     picName,
+				Notes:       ticket.ResolutionNotes,
+				CreatedAt:   assignedTime,
+			})
+		}
+	}
+
+	// 6. Deskripsi / keterangan tiket kanonis (kalimat alami sistem telemetri)
+	desc := ticket.Description
+	if ticket.Alarm != nil && ticket.Alarm.Message != "" {
+		desc = ticket.Alarm.Message
+	} else if ticket.Title != "" && !strings.HasPrefix(ticket.Title, "[") {
+		desc = ticket.Title
+	}
+	if strings.HasPrefix(desc, "[") && ticket.Description != "" && !strings.HasPrefix(ticket.Description, "[") {
+		desc = ticket.Description
+	}
+
+	return &HelpdeskDetailResponse{
+		ID:           ticket.ID,
+		TicketNumber: ticket.TicketNumber,
+		Description:  desc,
+		SensorCode:   sensorCode,
+		SensorName:   sensorName,
+		SensorValue:  sensorVal,
+		Unit:         unit,
+		Status:       canonStatus,
+		Severity:     ticket.Severity,
+		AssignedBy:   pelaporName,
+		AssignedTo:   ticket.AssignedTo,
+		PICName:      picName,
+		Notes:        ticket.ResolutionNotes,
+		CreatedAt:    ticket.CreatedAt,
+		Timeline:     timeline,
+	}
+}
+
+// GetTicketDetail mengambil detail tiket helpdesk secara lengkap dan terstruktur untuk modal UI
+func (s *HelpdeskService) GetTicketDetail(idStr string) (*HelpdeskDetailResponse, error) {
+	id, err := uuid.Parse(idStr)
+	if err != nil {
+		return nil, errors.New("format ID tiket tidak valid")
+	}
+
+	ticket, err := s.repo.GetTicketByID(id)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.formatTicketDetail(ticket), nil
+}
+
+// GetPendingAssignment mengambil penugasan tiket aktif terbaru untuk PIC yang sedang login
+func (s *HelpdeskService) GetPendingAssignment(userID uuid.UUID) (*HelpdeskDetailResponse, error) {
+	if userID == uuid.Nil {
+		return nil, nil
+	}
+
+	ticket, err := s.repo.GetPendingAssignmentByUserID(userID)
+	if err != nil {
+		// Jika tidak ada tiket aktif yang ditugaskan, kembalikan nil tanpa error 500
+		return nil, nil
+	}
+
+	return s.formatTicketDetail(ticket), nil
+}
+
+// StartWorkingTicket memproses aksi tombol 'Kerjakan' oleh PIC, mengubah status tiket ke 'Proses' dan menambah linimasa
+func (s *HelpdeskService) StartWorkingTicket(idStr string, actorID uuid.UUID) (*HelpdeskDetailResponse, error) {
+	ticketID, err := uuid.Parse(idStr)
+	if err != nil {
+		return nil, errors.New("format ID tiket tidak valid")
+	}
+
+	_, _, err = s.repo.StartWorkingTicket(ticketID, actorID)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.GetTicketDetail(idStr)
+}
+
+// AssignTicket menugaskan tiket kepada PIC terpilih dan mencatat riwayat
+func (s *HelpdeskService) AssignTicket(idStr string, req AssignTicketRequest, actorID uuid.UUID) (*HelpdeskDetailResponse, error) {
+	ticketID, err := uuid.Parse(idStr)
+	if err != nil {
+		return nil, errors.New("format ID tiket tidak valid")
+	}
+
+	if req.AssignedTo == uuid.Nil {
+		return nil, errors.New("pilih PIC yang akan ditugaskan")
+	}
+
+	_, _, err = s.repo.AssignTicket(ticketID, req.AssignedTo, actorID, req.Notes)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.GetTicketDetail(idStr)
+}
+
+// SubmitTicketFeedback memproses pengiriman umpan balik dari PIC dan memperbarui linimasa riwayat
+func (s *HelpdeskService) SubmitTicketFeedback(idStr string, req TicketFeedbackRequest, actorID uuid.UUID) (*HelpdeskDetailResponse, error) {
+	ticketID, err := uuid.Parse(idStr)
+	if err != nil {
+		return nil, errors.New("format ID tiket tidak valid")
+	}
+
+	trimmedFeedback := strings.TrimSpace(req.Feedback)
+	if trimmedFeedback == "" {
+		return nil, errors.New("umpan balik wajib diisi")
+	}
+
+	_, _, err = s.repo.AddTicketFeedback(ticketID, actorID, trimmedFeedback)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.GetTicketDetail(idStr)
+}
+
+// ResolveTicket menyelesaikan penanganan tiket insiden oleh IT Support/Super Admin dan memperbarui linimasa riwayat
+func (s *HelpdeskService) ResolveTicket(idStr string, actorID uuid.UUID) (*HelpdeskDetailResponse, error) {
+	ticketID, err := uuid.Parse(idStr)
+	if err != nil {
+		return nil, errors.New("format ID tiket tidak valid")
+	}
+
+	_, _, err = s.repo.ResolveTicket(ticketID, actorID)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.GetTicketDetail(idStr)
+}
+
+// GetPICCandidates mengambil daftar kandidat PIC dengan role Security dan Engineering
+func (s *HelpdeskService) GetPICCandidates() ([]PICOpsionItem, error) {
+	if s.userRepo == nil {
+		return []PICOpsionItem{}, nil
+	}
+
+	users, err := s.userRepo.GetPICCandidates()
+	if err != nil {
+		return nil, err
+	}
+
+	var result []PICOpsionItem
+	for _, u := range users {
+		result = append(result, PICOpsionItem{
+			ID:       u.ID,
+			Name:     u.Nama,
+			Role:     u.Role,
+			Position: u.Jabatan,
+		})
+	}
+
+	return result, nil
 }
 
 // Buat tiket helpdesk baru

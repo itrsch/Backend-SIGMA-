@@ -17,8 +17,9 @@ func main() {
 
 	// Menghapus tabel agar auto-migrate berjalan bersih dari awal
 	tables := []string{
-		"users", "sensors", "sensor_configurations", "sensor_telemetries",
-		"alarms", "notifications", "helpdesk_tickets", "audit_logs", "access_logs",
+		"helpdesk_ticket_histories", "helpdesk_tickets", "notifications", "alarms",
+		"sensor_telemetries", "sensor_configurations", "sensors",
+		"audit_logs", "access_logs", "users",
 	}
 
 	for _, table := range tables {
@@ -39,6 +40,7 @@ func main() {
 		&model.Alarm{},
 		&model.Notification{},
 		&model.HelpdeskTicket{},
+		&model.HelpdeskTicketHistory{},
 		&model.AuditLog{},
 		&model.AccessLog{},
 	)
@@ -46,6 +48,7 @@ func main() {
 
 	database.SeedUsers()
 	database.SeedSensors()
+	database.SeedHelpdeskTickets()
 
 	fmt.Println("Proses Reset Pabrik & Seeder Selesai 100%!")
 }

@@ -131,3 +131,12 @@ func (r *UserRepository) GetUserSummary() (total int64, active int64, totalRoles
 
 	return total, active, totalRoles, nil
 }
+
+// GetPICCandidates mengambil daftar pengguna aktif dengan role Security dan Engineering
+func (r *UserRepository) GetPICCandidates() ([]model.User, error) {
+	var users []model.User
+	err := database.DB.Where("LOWER(role) IN (?, ?) AND is_active = ?", strings.ToLower(model.RoleSecurity), strings.ToLower(model.RoleEngineering), true).
+		Order("nama asc").
+		Find(&users).Error
+	return users, err
+}

@@ -144,19 +144,39 @@ func (r *SensorRepository) SaveAnomalyTransaction(telemetry *model.SensorTelemet
 					desc = fmt.Sprintf("Sistem mendeteksi bahaya pada %s dengan nilai: %.2f. Harap segera ditindaklanjuti.", sensorName, value)
 				}
 
+				now := time.Now()
+				ticketTitle := desc
+				if ticketTitle == "" {
+					ticketTitle = fmt.Sprintf("Terdeteksi anomali pada %s", sensorName)
+				}
+
 				ticket := model.HelpdeskTicket{
 					ID:           uuid.New(),
 					TicketNumber: ticketNumber,
 					AlarmID:      alarm.ID,
 					Severity:     alarm.AlarmLevel,
-					Title:        fmt.Sprintf("[%s] %s Terdeteksi - Segera Lakukan Pengecekan!", alarm.AlarmLevel, sensorName),
-					Description:  desc,
+					Title:        ticketTitle,
+					Description:  ticketTitle,
 					Status:       model.TicketStatusAktif,
-					CreatedAt:    time.Now(),
+					CreatedAt:    now,
 				}
 
 				if err := tx.Create(&ticket).Error; err != nil {
 					return fmt.Errorf("gagal membuat tiket helpdesk: %w", err)
+				}
+
+				// Catat titik riwayat pertama (Tiket dibuat oleh Sistem)
+				initHist := model.HelpdeskTicketHistory{
+					ID:          uuid.New(),
+					TicketID:    ticket.ID,
+					Action:      "Tiket dibuat",
+					Description: "Tiket insiden dibuat dengan status " + ticket.Status,
+					Status:      ticket.Status,
+					ActorName:   "Sistem",
+					CreatedAt:   now,
+				}
+				if err := tx.Create(&initHist).Error; err != nil {
+					return fmt.Errorf("gagal mencatat riwayat awal tiket: %w", err)
 				}
 			}
 		}

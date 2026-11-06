@@ -179,8 +179,16 @@ func SetupRouter(
 		helpdesk := secure.Group("/helpdesk")
 		helpdesk.Use(middleware.RoleMiddleware(helpdeskViewUpdateRoles...))
 		{
+			helpdesk.GET("/pic-options", helpdeskHandler.GetPICCandidates)
+			helpdesk.GET("/my-pending-assignment", helpdeskHandler.GetPendingAssignment)
 			helpdesk.GET("/tickets", helpdeskHandler.GetTickets)
 			helpdesk.GET("/tickets/:id", helpdeskHandler.GetTicketDetail)
+			helpdesk.POST("/tickets/:id/assign", helpdeskHandler.AssignTicket)
+			helpdesk.PUT("/tickets/:id/assign", helpdeskHandler.AssignTicket)
+			helpdesk.POST("/tickets/:id/work", helpdeskHandler.StartWorkingTicket)
+			helpdesk.PUT("/tickets/:id/work", helpdeskHandler.StartWorkingTicket)
+			helpdesk.POST("/tickets/:id/feedback", helpdeskHandler.SubmitFeedback)
+			helpdesk.PUT("/tickets/:id/feedback", helpdeskHandler.SubmitFeedback)
 			helpdesk.PUT("/tickets/:id", helpdeskHandler.UpdateTicket)
 			helpdesk.PATCH("/tickets/:id", helpdeskHandler.PatchTicketStatus)
 		}
@@ -192,6 +200,8 @@ func SetupRouter(
 		helpdeskManage.Use(middleware.RoleMiddleware(helpdeskManageRoles...))
 		{
 			helpdeskManage.POST("/tickets", helpdeskHandler.CreateTicket)
+			helpdeskManage.POST("/tickets/:id/resolve", helpdeskHandler.ResolveTicket)
+			helpdeskManage.PUT("/tickets/:id/resolve", helpdeskHandler.ResolveTicket)
 			helpdeskManage.POST("/import", func(c *gin.Context) {
 				response.Success(c, http.StatusOK, "Import data helpdesk berhasil diproses", nil)
 			})

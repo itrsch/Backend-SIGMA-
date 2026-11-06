@@ -100,13 +100,21 @@ func TestRBACMatrix(t *testing.T) {
 		{"Helpdesk Create IT Support", "POST", "/api/secure/helpdesk/tickets", "IT Support", http.StatusCreated},
 		{"Helpdesk Create Security Forbidden", "POST", "/api/secure/helpdesk/tickets", "Security", http.StatusForbidden},
 
-		// 8. Audit Log (Super Admin, IT Support - Security & Engineering Forbidden)
+		// 8. Helpdesk Feedback (Security, Engineering, Super Admin, IT Support - Guest Forbidden)
+		{"Helpdesk Feedback Security Allowed", "POST", "/api/secure/helpdesk/tickets/test-id/feedback", "Security", http.StatusOK},
+		{"Helpdesk Feedback Guest Forbidden", "POST", "/api/secure/helpdesk/tickets/test-id/feedback", "Guest", http.StatusForbidden},
+
+		// 9. Helpdesk Resolve (Super Admin, IT Support - Security & Engineering Forbidden)
+		{"Helpdesk Resolve IT Support Allowed", "POST", "/api/secure/helpdesk/tickets/test-id/resolve", "IT Support", http.StatusOK},
+		{"Helpdesk Resolve Security Forbidden", "POST", "/api/secure/helpdesk/tickets/test-id/resolve", "Security", http.StatusForbidden},
+
+		// 10. Audit Log (Super Admin, IT Support - Security & Engineering Forbidden)
 		{"Audit Log Super Admin", "GET", "/api/secure/audit/logs", "Super Admin", http.StatusOK},
 		{"Audit Log IT Support", "GET", "/api/secure/audit/logs", "IT Support", http.StatusOK},
 		{"Audit Log Security Forbidden", "GET", "/api/secure/audit/logs", "Security", http.StatusForbidden},
 		{"Audit Log Engineering Forbidden", "GET", "/api/secure/audit/logs", "Engineering", http.StatusForbidden},
 
-		// 9. Strict Role Matching: Invalid/old role must be rejected with 403
+		// 11. Strict Role Matching: Invalid/old role must be rejected with 403
 		{"Old Role Facility/Engineering is now strictly Rejected", "GET", "/api/secure/sensor/history", "Facility/Engineering", http.StatusForbidden},
 	}
 
