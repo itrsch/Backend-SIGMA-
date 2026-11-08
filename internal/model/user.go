@@ -21,7 +21,7 @@ type User struct {
 	Role              string     `gorm:"not null" json:"role"`
 	SignatureURL      string     `gorm:"type:varchar(255);default:''" json:"signature_url"`
 	IsActive          bool       `gorm:"default:true" json:"is_active"`
-	LastLogin         *time.Time `json:"last_login,omitempty"`
+	LastLogin         *time.Time `json:"last_login"`
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
 }

@@ -41,7 +41,7 @@ type UserResponseItem struct {
 	Jabatan           string     `json:"jabatan"`
 	Unit              string     `json:"unit"`
 	SignatureURL      string     `json:"signature_url"`
-	LastLogin         *time.Time `json:"last_login,omitempty"`
+	LastLogin         *time.Time `json:"last_login"`
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
 }

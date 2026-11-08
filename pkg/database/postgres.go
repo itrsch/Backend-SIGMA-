@@ -491,6 +491,9 @@ func SeedUsers() {
 			sigURL := FormatSignatureURL(u.NIK)
 			DB.Model(&model.User{}).Where("id = ?", u.ID).Update("signature_url", sigURL)
 		}
+		// Bersihkan data dummy mock login agar data last_login murni riil (null jika belum pernah login)
+		mockLoginTime := time.Date(2026, 10, 27, 6, 35, 0, 0, time.UTC)
+		DB.Model(&model.User{}).Where("last_login = ?", mockLoginTime).Update("last_login", nil)
 		return
 	}
 

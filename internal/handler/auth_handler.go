@@ -50,6 +50,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 			"tipe_pegawai":        user.TipePegawai,
 			"id_telegram":         user.IDTelegram,
 			"is_telegram_enabled": user.IsTelegramEnabled,
+			"last_login":          user.LastLogin,
 		},
 	})
 }
