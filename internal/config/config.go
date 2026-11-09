@@ -29,10 +29,13 @@ type Config struct {
 var AppConfig Config
 
 func LoadConfig() {
-	// Coba load dari .env, abaikan jika tidak ada (untuk mode production)
-	err := godotenv.Load()
-	if err != nil {
-		log.Println("Peringatan: File .env tidak ditemukan, menggunakan environment OS bawaan")
+	// Coba load dari .env di root direktori atau relative path (misal jika dijalankan dari cmd/server)
+	if err := godotenv.Load(); err != nil {
+		if err2 := godotenv.Load("../../.env"); err2 != nil {
+			if err3 := godotenv.Load("../.env"); err3 != nil {
+				log.Println("Peringatan: File .env tidak ditemukan, menggunakan environment OS bawaan")
+			}
+		}
 	}
 
 	intervalMinStr := getEnv("TELEGRAM_REMINDER_INTERVAL_MINUTES", "5")
@@ -45,7 +48,7 @@ func LoadConfig() {
 		AppPort:                         getEnv("APP_PORT", "8081"),
 		DBHost:                          getEnv("DB_HOST", "localhost"),
 		DBUser:                          getEnv("DB_USER", "postgres"),
-		DBPassword:                      getEnv("DB_PASSWORD", "1234"),
+		DBPassword:                      getEnv("DB_PASSWORD", "123"),
 		DBName:                          getEnv("DB_NAME", "iot_server_room"),
 		DBPort:                          getEnv("DB_PORT", "5432"),
 		JWTSecret:                       getEnv("JWT_SECRET", "Rahasia_Super_Aman_Sistem_IoT_123!"),
