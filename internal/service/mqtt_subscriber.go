@@ -1,3 +1,4 @@
+
 package service
 
 import (
@@ -104,7 +105,7 @@ func parseBinarySensorValue(v interface{}) (float64, bool) {
 	case string:
 		s := strings.TrimSpace(strings.ToUpper(val))
 		if strings.Contains(s, "LEAK") || s == "TERDETEKSI" || s == "WET" || s == "1" || s == "BASAH" || s == "DANGER" || s == "ALARM" ||
-			s == "SMOKE" || s == "FIRE" || s == "OPEN" || s == "TERBUKA" || strings.Contains(s, "MOTION") || strings.Contains(s, "VIBRAT") {
+			s == "SMOKE" || s == "FIRE" || s == "OPEN" || s == "TERBUKA" || strings.Contains(s, "MOTION") || strings.Contains(s, "VIBRAT") || s == "ACTIVE" {
 			return 1.0, true
 		}
 		if s == "AMAN" || s == "STANDBY" || s == "NORMAL" || s == "0" || s == "DRY" || s == "KERING" || s == "OK" || s == "TIDAK ADA" ||
@@ -145,6 +146,12 @@ func (s *MQTTSubscriber) Start() {
 	opts.SetKeepAlive(60 * time.Second)
 	opts.SetPingTimeout(10 * time.Second)
 	opts.SetConnectTimeout(10 * time.Second)
+	if cfg.MQTTUser != "" {
+		opts.SetUsername(cfg.MQTTUser)
+	}
+	if cfg.MQTTPassword != "" {
+		opts.SetPassword(cfg.MQTTPassword)
+	}
 
 	opts.OnConnect = func(c mqtt.Client) {
 		log.Printf("[MQTT] Berhasil terhubung ke Broker: %s", cfg.MQTTBroker)
@@ -246,7 +253,7 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 	}
 	s.stateMu.Unlock()
 
-	if motionStr == "MOTION_ACTIVE" || motionStr == "MOTION_DETECTED" || motionStr == "1" || strings.Contains(motionStr, "MOTION") {
+	if motionStr == "MOTION_ACTIVE" || motionStr == "MOTION_DETECTED" || motionStr == "ACTIVE" || motionStr == "1" || strings.Contains(motionStr, "MOTION") {
 		if s.sensorService != nil {
 			s.sensorService.TriggerDetection("Deteksi Gerakan", now)
 			dur := s.sensorService.GetActiveDuration("Deteksi Gerakan", now)

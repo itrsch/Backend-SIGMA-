@@ -42,10 +42,10 @@ func LoadConfig() {
 	}
 
 	AppConfig = Config{
-		AppPort:                         getEnv("APP_PORT", "8080"),
+		AppPort:                         getEnv("APP_PORT", "8081"),
 		DBHost:                          getEnv("DB_HOST", "localhost"),
 		DBUser:                          getEnv("DB_USER", "postgres"),
-		DBPassword:                      getEnv("DB_PASSWORD", "123"),
+		DBPassword:                      getEnv("DB_PASSWORD", "1234"),
 		DBName:                          getEnv("DB_NAME", "iot_server_room"),
 		DBPort:                          getEnv("DB_PORT", "5432"),
 		JWTSecret:                       getEnv("JWT_SECRET", "Rahasia_Super_Aman_Sistem_IoT_123!"),
