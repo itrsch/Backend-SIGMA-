@@ -20,6 +20,17 @@ var (
 	lastSentMap = make(map[string]time.Time)
 	// Cooldown notifikasi per sensor dan severity
 	AlertCooldown = 5 * time.Minute
+
+	// Shared HTTP client dengan connection reuse & timeout aman
+	httpClient = &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			MaxIdleConns:        50,
+			MaxIdleConnsPerHost: 20,
+			IdleConnTimeout:     90 * time.Second,
+			TLSHandshakeTimeout: 10 * time.Second,
+		},
+	}
 )
 
 type TelegramMessageRequest struct {
@@ -47,8 +58,7 @@ func SendRawMessage(chatID, text string) error {
 		return err
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Post(url, "application/json", bytes.NewBuffer(body))
+	resp, err := httpClient.Post(url, "application/json", bytes.NewBuffer(body))
 	if err != nil {
 		return fmt.Errorf("gagal request ke Telegram API: %w", err)
 	}
