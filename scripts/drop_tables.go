@@ -49,6 +49,7 @@ func main() {
 	database.SeedUsers()
 	database.SeedSensors()
 	database.SeedHelpdeskTickets()
+	database.SeedAuditLogs()
 
 	fmt.Println("Proses Reset Pabrik & Seeder Selesai 100%!")
 }

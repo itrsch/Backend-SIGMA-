@@ -48,11 +48,16 @@ func main() {
 	database.SeedUsers()
 	database.SeedSensors()
 	database.SeedHelpdeskTickets()
+	database.SeedAuditLogs()
 
 	// 3. Inisialisasi dependency injection
 	userRepo := repository.NewUserRepository()
+	auditLogRepo := repository.NewAuditLogRepository(database.DB)
+	auditLogService := service.NewAuditLogService(auditLogRepo, userRepo)
+	auditLogHandler := handler.NewAuditLogHandler(auditLogService)
+
 	authService := service.NewAuthService(userRepo)
-	authHandler := handler.NewAuthHandler(authService)
+	authHandler := handler.NewAuthHandler(authService, auditLogService)
 
 	sensorRepo := repository.NewSensorRepository(database.DB)
 	sensorService := service.NewSensorService(sensorRepo)
@@ -81,8 +86,33 @@ func main() {
 	telegramBot := service.NewTelegramBotService(sensorService, sensorRepo)
 	telegramBot.StartBotListener()
 
-	// 4. Setup router dan HTTP server
-	r := router.SetupRouter(authHandler, sensorHandler, accessLogHandler, userHandler, helpdeskHandler)
+	// 4. Bersihkan dan rekonsiliasi sesi menggantung saat boot & jalankan background reaper
+	if auditLogService != nil {
+		if reapedCount, err := auditLogService.ReconcileHistoricalSessions(); err == nil && reapedCount > 0 {
+			log.Printf("[AUDIT LOG BOOT] Berhasil merekonsiliasi %d sesi menggantung di masa lalu", reapedCount)
+		}
+	}
+
+	stopReaper := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(1 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				if auditLogService != nil {
+					if reapedCount, err := auditLogService.ReconcileHistoricalSessions(); err == nil && reapedCount > 0 {
+						log.Printf("[AUDIT LOG REAPER] Otomatis merekonsiliasi %d sesi menggantung", reapedCount)
+					}
+				}
+			case <-stopReaper:
+				return
+			}
+		}
+	}()
+
+	// 5. Setup router dan HTTP server
+	r := router.SetupRouter(authHandler, sensorHandler, accessLogHandler, userHandler, helpdeskHandler, auditLogHandler, auditLogService)
 
 	port := config.AppConfig.AppPort
 	srv := &http.Server{
@@ -90,7 +120,7 @@ func main() {
 		Handler: r,
 	}
 
-	// 5. Jalankan server dengan graceful shutdown
+	// 6. Jalankan server dengan graceful shutdown
 	go func() {
 		fmt.Printf("Server IoT Backend berjalan di http://localhost:%s\n", port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -103,6 +133,7 @@ func main() {
 	<-quit
 
 	log.Println("Mematikan server secara aman (graceful shutdown)...")
+	close(stopReaper)
 	mqttSubscriber.Stop()
 	telegramBot.Stop()
 	telegramReminder.Stop()

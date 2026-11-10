@@ -74,9 +74,22 @@ func (r *UserRepository) GetAllUsers(search, role, status string, page, limit in
 		)
 	}
 
-	// 2. Filter role
+	// 2. Filter role (Mendukung single role maupun multiple roles dipisahkan koma)
 	if role = strings.TrimSpace(role); role != "" && !strings.EqualFold(role, "ALL") && !strings.EqualFold(role, "Semua Role") {
-		query = query.Where("LOWER(role) = ?", strings.ToLower(role))
+		if strings.Contains(role, ",") {
+			parts := strings.Split(role, ",")
+			var cleanRoles []string
+			for _, p := range parts {
+				if t := strings.TrimSpace(p); t != "" {
+					cleanRoles = append(cleanRoles, strings.ToLower(t))
+				}
+			}
+			if len(cleanRoles) > 0 {
+				query = query.Where("LOWER(role) IN (?)", cleanRoles)
+			}
+		} else {
+			query = query.Where("LOWER(role) = ?", strings.ToLower(role))
+		}
 	}
 
 	// 3. Filter status aktif/nonaktif

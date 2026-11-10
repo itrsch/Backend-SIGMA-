@@ -153,6 +153,12 @@ func (h *SensorHandler) UpdateSensorThreshold(c *gin.Context) {
 
 // Export riwayat sensor ke format Excel (.xlsx) atau PDF (.pdf)
 func (h *SensorHandler) ExportSensorHistory(c *gin.Context) {
+	format := strings.ToLower(strings.TrimSpace(c.DefaultQuery("format", "xlsx")))
+	if format != "xlsx" && format != "pdf" {
+		response.Error(c, http.StatusBadRequest, "Format ekspor tidak didukung. Format yang didukung: xlsx, pdf", "ERR_UNSUPPORTED_EXPORT_FORMAT", "")
+		return
+	}
+
 	if h.sensorService == nil {
 		response.Success(c, http.StatusOK, "Export riwayat data sensor berhasil digenerate", nil)
 		return
@@ -168,7 +174,6 @@ func (h *SensorHandler) ExportSensorHistory(c *gin.Context) {
 
 	startDate := c.Query("start_date")
 	endDate := c.Query("end_date")
-	format := c.DefaultQuery("format", "excel")
 
 	fileBytes, fileName, contentType, err := h.sensorService.ExportSensorHistory(sensorQuery, startDate, endDate, format)
 	if err != nil {

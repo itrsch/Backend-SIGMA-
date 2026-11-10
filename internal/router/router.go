@@ -8,10 +8,12 @@ import (
 	"server-room-auth/internal/handler"
 	"server-room-auth/internal/middleware"
 	"server-room-auth/internal/model"
+	"server-room-auth/internal/service"
 	"server-room-auth/pkg/response"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 func SetupRouter(
@@ -19,13 +21,27 @@ func SetupRouter(
 	sensorHandler *handler.SensorHandler,
 	accessLogHandler *handler.AccessLogHandler,
 	userHandler *handler.UserHandler,
-	helpdeskHandlers ...*handler.HelpdeskHandler,
+	extraHandlers ...any,
 ) *gin.Engine {
 	var helpdeskHandler *handler.HelpdeskHandler
-	if len(helpdeskHandlers) > 0 && helpdeskHandlers[0] != nil {
-		helpdeskHandler = helpdeskHandlers[0]
-	} else {
+	var auditLogHandler *handler.AuditLogHandler
+	var auditLogService *service.AuditLogService
+
+	for _, h := range extraHandlers {
+		switch v := h.(type) {
+		case *handler.HelpdeskHandler:
+			helpdeskHandler = v
+		case *handler.AuditLogHandler:
+			auditLogHandler = v
+		case *service.AuditLogService:
+			auditLogService = v
+		}
+	}
+	if helpdeskHandler == nil {
 		helpdeskHandler = &handler.HelpdeskHandler{}
+	}
+	if auditLogHandler == nil {
+		auditLogHandler = &handler.AuditLogHandler{}
 	}
 
 	r := gin.New()
@@ -61,10 +77,25 @@ func SetupRouter(
 	secure := api.Group("/secure")
 	secure.Use(middleware.AuthMiddleware())
 	{
-		// Logout
+		// Logout (Mendukung tombol logout manual maupun navigator.sendBeacon)
 		secure.POST("/logout", func(c *gin.Context) {
+			userIDStr := c.GetString("user_id")
+			if userID, err := uuid.Parse(userIDStr); err == nil && auditLogService != nil {
+				_ = auditLogService.RecordLogout(userID)
+			}
 			response.Success(c, http.StatusOK, "Logout berhasil.", nil)
 		})
+
+		// Ping Keep-Alive Heartbeat (Memperbarui waktu aktivitas terakhir di latar belakang)
+		pingHandler := func(c *gin.Context) {
+			userIDStr := c.GetString("user_id")
+			if userID, err := uuid.Parse(userIDStr); err == nil && auditLogService != nil {
+				_ = auditLogService.RecordActivity(userID)
+			}
+			response.Success(c, http.StatusOK, "pong", gin.H{"timestamp": time.Now().Unix()})
+		}
+		secure.GET("/ping", pingHandler)
+		secure.POST("/ping", pingHandler)
 
 		// 1. Dashboard (Semua 6 role)
 		dashboardRoles := []string{
@@ -217,8 +248,17 @@ func SetupRouter(
 		auditGroup := secure.Group("/audit")
 		auditGroup.Use(middleware.RoleMiddleware(auditLogRoles...))
 		{
-			auditGroup.GET("/logs", accessLogHandler.GetAuditLogs)
+			auditGroup.GET("/logs", auditLogHandler.GetAuditLogs)
 			auditGroup.GET("/access-logs", accessLogHandler.GetAccessLogs)
+		}
+
+		// Khusus Super Admin: Export & Import Riwayat Audit
+		auditAdminRoles := []string{model.RoleSuperAdmin}
+		auditAdminGroup := secure.Group("/audit")
+		auditAdminGroup.Use(middleware.RoleMiddleware(auditAdminRoles...))
+		{
+			auditAdminGroup.GET("/export", auditLogHandler.ExportAuditLogs)
+			auditAdminGroup.POST("/import", auditLogHandler.ImportAuditLogs)
 		}
 	}
 

@@ -134,9 +134,9 @@ func (s *SensorService) parseExcelRows(fileBytes []byte) ([]RawImportRow, error)
 					rowColMap["kondisi"] = cIdx
 				case strings.Contains(cleanVal, "keterangan") || strings.Contains(cleanVal, "pesan"):
 					rowColMap["keterangan"] = cIdx
-				case strings.Contains(cleanVal, "recorded_at"):
+				case strings.Contains(cleanVal, "recorded_at") || strings.Contains(cleanVal, "utc"):
 					rowColMap["recorded_at"] = cIdx
-				case strings.Contains(cleanVal, "waktu_wib") || strings.Contains(cleanVal, "waktu"):
+				case strings.Contains(cleanVal, "waktu_wib") || strings.Contains(cleanVal, "wib") || strings.Contains(cleanVal, "waktu"):
 					rowColMap["waktu_wib"] = cIdx
 				}
 			}
@@ -486,9 +486,19 @@ func (s *SensorService) saveImportedRows(rawRows []RawImportRow, formatName stri
 	}, nil
 }
 
-// Helper: parse string angka/desimal
+// Helper: parse string angka/desimal atau representasi diskrit ramah manusia
 func (s *SensorService) parseNumericValue(valStr string) (float64, error) {
 	valStr = strings.TrimSpace(valStr)
+	lower := strings.ToLower(valStr)
+
+	// Dukungan nilai diskrit ramah manusia
+	if strings.Contains(lower, "tidak") || strings.Contains(lower, "tertutup") || strings.Contains(lower, "aman") {
+		return 0.0, nil
+	}
+	if strings.Contains(lower, "terdeteksi") || strings.Contains(lower, "terbuka") || strings.Contains(lower, "aktif") || strings.Contains(lower, "bocor") || strings.Contains(lower, "bahaya") {
+		return 1.0, nil
+	}
+
 	valStr = strings.ReplaceAll(valStr, ",", ".")
 	// Hilangkan unit jika ada (misal °C, %, dll)
 	clean := regexp.MustCompile(`[-+]?[0-9]*\.?[0-9]+`).FindString(valStr)
@@ -498,8 +508,18 @@ func (s *SensorService) parseNumericValue(valStr string) (float64, error) {
 	return strconv.ParseFloat(clean, 64)
 }
 
-// Helper: ekstrak nilai float dari teks segmen PDF
+// Helper: ekstrak nilai float atau representasi diskrit dari teks segmen PDF
 func (s *SensorService) extractValueFromSegment(seg string) (float64, error) {
+	lower := strings.ToLower(seg)
+
+	// Cek teks diskrit ramah manusia
+	if strings.Contains(lower, "tidak terdeteksi") || strings.Contains(lower, "tertutup") || strings.Contains(lower, "aman") {
+		return 0.0, nil
+	}
+	if strings.Contains(lower, "terdeteksi") || strings.Contains(lower, "terbuka") || strings.Contains(lower, "aktif") || strings.Contains(lower, "bocor") || strings.Contains(lower, "bahaya") {
+		return 1.0, nil
+	}
+
 	matches := regexp.MustCompile(`[-+]?[0-9]*\.?[0-9]+`).FindAllString(seg, -1)
 	if len(matches) == 0 {
 		return 0.0, nil

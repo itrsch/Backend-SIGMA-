@@ -42,6 +42,11 @@ func InitDB() {
 		log.Fatalf("Gagal terhubung ke database: %v", err)
 	}
 
+	// Bersihkan kolom legacy yang sudah tidak digunakan di tabel audit_logs
+	DB.Exec("ALTER TABLE IF EXISTS audit_logs DROP COLUMN IF EXISTS activity")
+	DB.Exec("ALTER TABLE IF EXISTS audit_logs DROP COLUMN IF EXISTS module")
+	DB.Exec("ALTER TABLE IF EXISTS audit_logs DROP COLUMN IF EXISTS description")
+
 	fmt.Println("Koneksi database berhasil!")
 }
 
@@ -1017,4 +1022,189 @@ func SeedHelpdeskTickets() {
 	}
 
 	fmt.Println("Seeder: 16 data tiket helpdesk berhasil disuntikkan (8 tiket khusus ditugaskan ke Pak SUHARTONO)!")
+}
+
+// SeedAuditLogs menyuntikkan 12 data audit log aktivitas login & logout (03 Nov 2026) sesuai mockup UI
+func SeedAuditLogs() {
+	var count int64
+	DB.Model(&model.AuditLog{}).Count(&count)
+	if count > 0 {
+		return
+	}
+
+	loc, _ := time.LoadLocation("Asia/Jakarta")
+	if loc == nil {
+		loc = time.FixedZone("WIB", 7*3600)
+	}
+
+	// Cari user ID untuk relasi
+	var rani, agung, haris, didit, andre, suhartono, gesti, wahab, ageng, ruli model.User
+	DB.Where("nik = ?", "0518.02163").First(&rani)
+	DB.Where("nik = ?", "0715.02124").First(&agung)
+	DB.Where("nik = ?", "0523.02239").First(&haris)
+	DB.Where("nik = ?", "0624.02246").First(&didit)
+	DB.Where("nik = ?", "0309.02117").First(&andre)
+	DB.Where("nik = ?", "0220.02202").First(&suhartono)
+	DB.Where("nik = ?", "1024.00109").First(&gesti)
+	DB.Where("nik = ?", "52.002.223").First(&wahab)
+	DB.Where("nik = ?", "0816.02139").First(&ageng)
+	DB.Where("nik = ?", "0915.01133").First(&ruli)
+
+	makeTime := func(hour, min int) time.Time {
+		return time.Date(2026, 11, 3, hour, min, 0, 0, loc)
+	}
+
+	timePtr := func(t time.Time) *time.Time {
+		return &t
+	}
+
+	userPtr := func(u model.User) *uuid.UUID {
+		if u.ID != uuid.Nil {
+			return &u.ID
+		}
+		return nil
+	}
+
+	logs := []model.AuditLog{
+		// 1. Rani Ekasari Pratiwi (15:00 - 15:07)
+		{
+			ID:        uuid.New(),
+			UserID:    userPtr(rani),
+			Name:      "Rani Ekasari Pratiwi",
+			NIK:       "0518.02163",
+			Role:      "IT Support",
+			IPAddress: "192.168.1.15",
+			LoginAt:   makeTime(15, 0),
+			LogoutAt:  timePtr(makeTime(15, 7)),
+		},
+		// 2. Rani Ekasari Pratiwi (14:47 - 14:50)
+		{
+			ID:        uuid.New(),
+			UserID:    userPtr(rani),
+			Name:      "Rani Ekasari Pratiwi",
+			NIK:       "0518.02163",
+			Role:      "IT Support",
+			IPAddress: "192.168.1.15",
+			LoginAt:   makeTime(14, 47),
+			LogoutAt:  timePtr(makeTime(14, 50)),
+		},
+		// 3. Agung Sunaryo (14:45 - 15:45)
+		{
+			ID:        uuid.New(),
+			UserID:    userPtr(agung),
+			Name:      "Agung Sunaryo",
+			NIK:       "0715.02124",
+			Role:      "Super Admin",
+			IPAddress: "192.168.1.10",
+			LoginAt:   makeTime(14, 45),
+			LogoutAt:  timePtr(makeTime(15, 45)),
+		},
+		// 4. Haris Arifin (14:37 - 14:40)
+		{
+			ID:        uuid.New(),
+			UserID:    userPtr(haris),
+			Name:      "Haris Arifin",
+			NIK:       "0523.02239",
+			Role:      "IT Support",
+			IPAddress: "192.168.1.16",
+			LoginAt:   makeTime(14, 37),
+			LogoutAt:  timePtr(makeTime(14, 40)),
+		},
+		// 5. Didit Purwanto (14:29 - 14:35)
+		{
+			ID:        uuid.New(),
+			UserID:    userPtr(didit),
+			Name:      "Didit Purwanto",
+			NIK:       "0624.02246",
+			Role:      "Engineering",
+			IPAddress: "192.168.1.25",
+			LoginAt:   makeTime(14, 29),
+			LogoutAt:  timePtr(makeTime(14, 35)),
+		},
+		// 6. Andre Kartawidjaja (14:18 - 14:25)
+		{
+			ID:        uuid.New(),
+			UserID:    userPtr(andre),
+			Name:      "Andre Kartawidjaja",
+			NIK:       "0309.02117",
+			Role:      "Manajemen",
+			IPAddress: "192.168.1.5",
+			LoginAt:   makeTime(14, 18),
+			LogoutAt:  timePtr(makeTime(14, 25)),
+		},
+		// 7. Suhartono (14:05 - 14:07)
+		{
+			ID:        uuid.New(),
+			UserID:    userPtr(suhartono),
+			Name:      "Suhartono",
+			NIK:       "0220.02202",
+			Role:      "Security",
+			IPAddress: "192.168.1.30",
+			LoginAt:   makeTime(14, 5),
+			LogoutAt:  timePtr(makeTime(14, 7)),
+		},
+		// 8. Agung Sunaryo (07:00 - 12:00)
+		{
+			ID:        uuid.New(),
+			UserID:    userPtr(agung),
+			Name:      "Agung Sunaryo",
+			NIK:       "0715.02124",
+			Role:      "Super Admin",
+			IPAddress: "192.168.1.10",
+			LoginAt:   makeTime(7, 0),
+			LogoutAt:  timePtr(makeTime(12, 0)),
+		},
+		// 9. Gesti Holila (06:55 - 07:10)
+		{
+			ID:        uuid.New(),
+			UserID:    userPtr(gesti),
+			Name:      "Gesti Holila",
+			NIK:       "1024.00109",
+			Role:      "Security",
+			IPAddress: "192.168.1.31",
+			LoginAt:   makeTime(6, 55),
+			LogoutAt:  timePtr(makeTime(7, 10)),
+		},
+		// 10. Abdul Wahab (06:45 - 07:00)
+		{
+			ID:        uuid.New(),
+			UserID:    userPtr(wahab),
+			Name:      "Abdul Wahab",
+			NIK:       "52.002.223",
+			Role:      "Engineering",
+			IPAddress: "192.168.1.26",
+			LoginAt:   makeTime(6, 45),
+			LogoutAt:  timePtr(makeTime(7, 0)),
+		},
+		// 11. Ageng Supriadi (06:30 - 06:45)
+		{
+			ID:        uuid.New(),
+			UserID:    userPtr(ageng),
+			Name:      "Ageng Supriadi",
+			NIK:       "0816.02139",
+			Role:      "Engineering",
+			IPAddress: "192.168.1.27",
+			LoginAt:   makeTime(6, 30),
+			LogoutAt:  timePtr(makeTime(6, 45)),
+		},
+		// 12. dr. Fatkhur Ruli Malik Qilsi (06:00 - 06:30)
+		{
+			ID:        uuid.New(),
+			UserID:    userPtr(ruli),
+			Name:      "dr. Fatkhur Ruli Malik Qilsi",
+			NIK:       "0915.01133",
+			Role:      "Manajemen",
+			IPAddress: "192.168.1.2",
+			LoginAt:   makeTime(6, 0),
+			LogoutAt:  timePtr(makeTime(6, 30)),
+		},
+	}
+
+	for _, l := range logs {
+		if err := DB.Create(&l).Error; err != nil {
+			log.Printf("[AUDIT SEED ERROR] Gagal menyuntikkan audit log %s: %v", l.Name, err)
+		}
+	}
+
+	fmt.Println("Seeder: 12 data audit log aktivitas pengguna berhasil disuntikkan!")
 }

@@ -30,8 +30,48 @@ type ExportTelemetryRow struct {
 	RecordedAt  time.Time
 }
 
+// formatDisplaySensorValue memformat nilai sensor menjadi representasi ramah manusia
+func formatDisplaySensorValue(sensorName, sensorType, unit string, val float64, status, kondisi string) string {
+	if status == "Offline" || kondisi == "-" || kondisi == "Offline" {
+		return "-"
+	}
+
+	switch sensorName {
+	case "Deteksi Asap", "Deteksi Kebocoran Air", "Deteksi Getaran", "Deteksi Gerakan":
+		if val >= 1.0 {
+			return "Terdeteksi"
+		}
+		return "Tidak Terdeteksi"
+	case "Pintu Ruang Server":
+		if val >= 1.0 {
+			return "Terbuka"
+		}
+		return "Tertutup"
+	default:
+		if sensorType == "Suhu" || sensorType == "Kelembapan" {
+			if unit != "" {
+				return fmt.Sprintf("%.1f %s", val, unit)
+			}
+			return fmt.Sprintf("%.1f", val)
+		}
+		if val == float64(int(val)) {
+			return fmt.Sprintf("%d", int(val))
+		}
+		return fmt.Sprintf("%.2f", val)
+	}
+}
+
 // ExportSensorHistory mengekspor data riwayat sensor ke format Excel (.xlsx) atau PDF (.pdf)
 func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateStr, format string) ([]byte, string, string, error) {
+	// 0. Validasi format ekspor ketat di awal (fail-fast: hanya xlsx dan pdf)
+	format = strings.ToLower(strings.TrimSpace(format))
+	if format == "" {
+		format = "xlsx"
+	}
+	if format != "xlsx" && format != "pdf" {
+		return nil, "", "", fmt.Errorf("format ekspor tidak didukung (%s), format yang didukung: xlsx, pdf", format)
+	}
+
 	// 1. Ambil semua sensor dari database
 	allSensors, err := s.sensorRepo.GetAllSensorsWithConfig()
 	if err != nil {
@@ -183,7 +223,6 @@ func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateSt
 	fileBaseName := fmt.Sprintf("%s %s", baseTitle, dateSuffix)
 
 	// 8. Generate sesuai format yang diminta
-	format = strings.ToLower(strings.TrimSpace(format))
 	if format == "pdf" {
 		fileName := fmt.Sprintf("%s.pdf", fileBaseName)
 		pdfBytes, err := s.generateExportPDF(allRows, selectedSensors, startDate, endDate, now)
@@ -193,7 +232,7 @@ func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateSt
 		return pdfBytes, fileName, "application/pdf", nil
 	}
 
-	// Default: Excel (.xlsx)
+	// Format Excel (.xlsx)
 	fileName := fmt.Sprintf("%s.xlsx", fileBaseName)
 	excelBytes, err := s.generateExportExcel(dataPerSensor, selectedSensors, startDate, endDate, now)
 	if err != nil {
@@ -634,8 +673,8 @@ func (s *SensorService) generateExportExcel(dataPerSensor map[string][]ExportTel
 	f.SetColWidth(sheetRingkasan, "E", "E", 16)
 	f.SetColWidth(sheetRingkasan, "F", "I", 14)
 
-	// === SHEET 2 S/D N: PER SENSOR ===
-	tableHeaders := []string{"No", "sensor_id", "sensor_code", "sensor_name", "sensor_value", "unit", "status", "kondisi", "keterangan", "recorded_at", "waktu_wib"}
+	// === SHEET 2 S/D N: PER SENSOR (Wajib 100% Bahasa Manusia Title Case) ===
+	tableHeaders := []string{"No", "Waktu", "Kode Sensor", "Nama Sensor", "Nilai", "Status", "Kondisi", "Keterangan"}
 
 	for _, sensor := range selectedSensors {
 		code := SensorCodeMap[sensor.SensorName]
@@ -656,118 +695,109 @@ func (s *SensorService) generateExportExcel(dataPerSensor map[string][]ExportTel
 		f.SetRowHeight(sheetName, 8, 10)
 
 		// Header info sensor (Baris 9)
-		_ = f.MergeCell(sheetName, "A9", "K9")
+		_ = f.MergeCell(sheetName, "A9", "H9")
 		f.SetCellValue(sheetName, "A9", fmt.Sprintf("RIWAYAT DATA TELEMETRI SENSOR: %s (%s)", strings.ToUpper(sensor.SensorName), code))
 		f.SetCellStyle(sheetName, "A9", "A9", metaTitleStyle)
 		f.SetRowHeight(sheetName, 9, 24)
 		f.SetRowHeight(sheetName, 10, 8)
 
-		// Metadata Baris 11 (A11:B11 = Label, C11:E11 = Value, F11:G11 = Label, H11:K11 = Value)
+		// Metadata Baris 11
 		_ = f.MergeCell(sheetName, "A11", "B11")
-		f.SetCellValue(sheetName, "A11", "ID Sensor (UUID)")
-		_ = f.MergeCell(sheetName, "C11", "E11")
-		f.SetCellValue(sheetName, "C11", ": "+sensor.ID.String())
+		f.SetCellValue(sheetName, "A11", "Rentang Tanggal")
+		_ = f.MergeCell(sheetName, "C11", "D11")
+		f.SetCellValue(sheetName, "C11", ": "+periodeStr)
 
-		_ = f.MergeCell(sheetName, "F11", "G11")
-		f.SetCellValue(sheetName, "F11", "Tanggal Cetak")
-		_ = f.MergeCell(sheetName, "H11", "K11")
-		f.SetCellValue(sheetName, "H11", ": "+now.Format("02/01/2006 15:04:05")+" WIB")
+		_ = f.MergeCell(sheetName, "E11", "F11")
+		f.SetCellValue(sheetName, "E11", "Tanggal Cetak")
+		_ = f.MergeCell(sheetName, "G11", "H11")
+		f.SetCellValue(sheetName, "G11", ": "+now.Format("02/01/2006 15:04:05")+" WIB")
 
 		// Metadata Baris 12
 		_ = f.MergeCell(sheetName, "A12", "B12")
 		f.SetCellValue(sheetName, "A12", "Tipe & Satuan")
-		_ = f.MergeCell(sheetName, "C12", "E12")
+		_ = f.MergeCell(sheetName, "C12", "D12")
 		f.SetCellValue(sheetName, "C12", fmt.Sprintf(": %s (%s)", sensor.SensorType, sensor.Unit))
 
-		_ = f.MergeCell(sheetName, "F12", "G12")
-		f.SetCellValue(sheetName, "F12", "Jumlah Data")
-		_ = f.MergeCell(sheetName, "H12", "K12")
-		f.SetCellValue(sheetName, "H12", fmt.Sprintf(": %d Rekaman", len(rows)))
+		_ = f.MergeCell(sheetName, "E12", "F12")
+		f.SetCellValue(sheetName, "E12", "Jumlah Data")
+		_ = f.MergeCell(sheetName, "G12", "H12")
+		f.SetCellValue(sheetName, "G12", fmt.Sprintf(": %d Rekaman", len(rows)))
 
-		// Metadata Baris 13
-		_ = f.MergeCell(sheetName, "A13", "B13")
-		f.SetCellValue(sheetName, "A13", "Rentang Tanggal")
-		_ = f.MergeCell(sheetName, "C13", "E13")
-		f.SetCellValue(sheetName, "C13", ": "+periodeStr)
-
-		f.SetCellStyle(sheetName, "A11", "B13", metaLabelStyle)
-		f.SetCellStyle(sheetName, "C11", "E13", metaValStyle)
-		f.SetCellStyle(sheetName, "F11", "G12", metaLabelStyle)
-		f.SetCellStyle(sheetName, "H11", "K12", metaValStyle)
+		f.SetCellStyle(sheetName, "A11", "B12", metaLabelStyle)
+		f.SetCellStyle(sheetName, "C11", "D12", metaValStyle)
+		f.SetCellStyle(sheetName, "E11", "F12", metaLabelStyle)
+		f.SetCellStyle(sheetName, "G11", "H12", metaValStyle)
 		f.SetRowHeight(sheetName, 11, 20)
 		f.SetRowHeight(sheetName, 12, 20)
-		f.SetRowHeight(sheetName, 13, 20)
-		f.SetRowHeight(sheetName, 14, 10)
+		f.SetRowHeight(sheetName, 13, 6)
+		f.SetRowHeight(sheetName, 14, 8)
 
 		// Header kolom tabel (Row 15)
 		for colIdx, h := range tableHeaders {
 			cell, _ := excelize.CoordinatesToCellName(colIdx+1, 15)
 			f.SetCellValue(sheetName, cell, h)
 		}
-		f.SetCellStyle(sheetName, "A15", "K15", headerStyle)
+		f.SetCellStyle(sheetName, "A15", "H15", headerStyle)
 		f.SetRowHeight(sheetName, 15, 26)
 
 		rowIdx := 16
 		for i, r := range rows {
 			f.SetCellValue(sheetName, fmt.Sprintf("A%d", rowIdx), i+1)
-			f.SetCellValue(sheetName, fmt.Sprintf("B%d", rowIdx), r.SensorID)
+			f.SetCellValue(sheetName, fmt.Sprintf("B%d", rowIdx), r.RecordedAt.Format("02/01/2006 15:04:05"))
 			f.SetCellValue(sheetName, fmt.Sprintf("C%d", rowIdx), r.SensorCode)
 			f.SetCellValue(sheetName, fmt.Sprintf("D%d", rowIdx), r.SensorName)
-			if r.Status == "Offline" || r.Kondisi == "-" || r.Kondisi == "Offline" {
-				f.SetCellValue(sheetName, fmt.Sprintf("E%d", rowIdx), "-")
-				f.SetCellValue(sheetName, fmt.Sprintf("H%d", rowIdx), "-")
-			} else {
-				f.SetCellValue(sheetName, fmt.Sprintf("E%d", rowIdx), r.SensorValue)
-				f.SetCellValue(sheetName, fmt.Sprintf("H%d", rowIdx), r.Kondisi)
-			}
-			f.SetCellValue(sheetName, fmt.Sprintf("F%d", rowIdx), r.Unit)
-			f.SetCellValue(sheetName, fmt.Sprintf("G%d", rowIdx), r.Status)
-			f.SetCellValue(sheetName, fmt.Sprintf("I%d", rowIdx), r.Keterangan)
-			f.SetCellValue(sheetName, fmt.Sprintf("J%d", rowIdx), r.RecordedAt.Format(time.RFC3339))
-			f.SetCellValue(sheetName, fmt.Sprintf("K%d", rowIdx), r.RecordedAt.Format("02/01/2006 15:04:05"))
 
-			f.SetCellStyle(sheetName, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("A%d", rowIdx), cellCenter)
-			f.SetCellStyle(sheetName, fmt.Sprintf("B%d", rowIdx), fmt.Sprintf("D%d", rowIdx), cellLeft)
-			f.SetCellStyle(sheetName, fmt.Sprintf("E%d", rowIdx), fmt.Sprintf("F%d", rowIdx), cellCenter)
+			dispVal := formatDisplaySensorValue(r.SensorName, r.SensorType, r.Unit, r.SensorValue, r.Status, r.Kondisi)
+			f.SetCellValue(sheetName, fmt.Sprintf("E%d", rowIdx), dispVal)
+
+			f.SetCellValue(sheetName, fmt.Sprintf("F%d", rowIdx), r.Status)
+
+			displayKondisi := r.Kondisi
+			if r.Status == "Offline" || r.Kondisi == "-" || r.Kondisi == "Offline" {
+				displayKondisi = "-"
+			}
+			f.SetCellValue(sheetName, fmt.Sprintf("G%d", rowIdx), displayKondisi)
+
+			f.SetCellValue(sheetName, fmt.Sprintf("H%d", rowIdx), r.Keterangan)
+
+			f.SetCellStyle(sheetName, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("C%d", rowIdx), cellCenter)
+			f.SetCellStyle(sheetName, fmt.Sprintf("D%d", rowIdx), fmt.Sprintf("D%d", rowIdx), cellLeft)
+			f.SetCellStyle(sheetName, fmt.Sprintf("E%d", rowIdx), fmt.Sprintf("E%d", rowIdx), cellCenter)
 
 			if r.Status == "Offline" {
-				f.SetCellStyle(sheetName, fmt.Sprintf("G%d", rowIdx), fmt.Sprintf("G%d", rowIdx), statusOffline)
+				f.SetCellStyle(sheetName, fmt.Sprintf("F%d", rowIdx), fmt.Sprintf("F%d", rowIdx), statusOffline)
 			} else {
-				f.SetCellStyle(sheetName, fmt.Sprintf("G%d", rowIdx), fmt.Sprintf("G%d", rowIdx), statusOnline)
+				f.SetCellStyle(sheetName, fmt.Sprintf("F%d", rowIdx), fmt.Sprintf("F%d", rowIdx), statusOnline)
 			}
 
-			if r.Status == "Offline" || r.Kondisi == "-" || r.Kondisi == "Offline" {
-				f.SetCellStyle(sheetName, fmt.Sprintf("H%d", rowIdx), fmt.Sprintf("H%d", rowIdx), kondisiOffline)
+			if displayKondisi == "-" {
+				f.SetCellStyle(sheetName, fmt.Sprintf("G%d", rowIdx), fmt.Sprintf("G%d", rowIdx), kondisiOffline)
 			} else {
 				switch r.Kondisi {
 				case "Normal":
-					f.SetCellStyle(sheetName, fmt.Sprintf("H%d", rowIdx), fmt.Sprintf("H%d", rowIdx), kondisiNormal)
+					f.SetCellStyle(sheetName, fmt.Sprintf("G%d", rowIdx), fmt.Sprintf("G%d", rowIdx), kondisiNormal)
 				case "Peringatan":
-					f.SetCellStyle(sheetName, fmt.Sprintf("H%d", rowIdx), fmt.Sprintf("H%d", rowIdx), kondisiPeringatan)
+					f.SetCellStyle(sheetName, fmt.Sprintf("G%d", rowIdx), fmt.Sprintf("G%d", rowIdx), kondisiPeringatan)
 				case "Kritis":
-					f.SetCellStyle(sheetName, fmt.Sprintf("H%d", rowIdx), fmt.Sprintf("H%d", rowIdx), kondisiKritis)
+					f.SetCellStyle(sheetName, fmt.Sprintf("G%d", rowIdx), fmt.Sprintf("G%d", rowIdx), kondisiKritis)
 				default:
-					f.SetCellStyle(sheetName, fmt.Sprintf("H%d", rowIdx), fmt.Sprintf("H%d", rowIdx), cellCenter)
+					f.SetCellStyle(sheetName, fmt.Sprintf("G%d", rowIdx), fmt.Sprintf("G%d", rowIdx), cellCenter)
 				}
 			}
 
-			f.SetCellStyle(sheetName, fmt.Sprintf("I%d", rowIdx), fmt.Sprintf("I%d", rowIdx), cellLeft)
-			f.SetCellStyle(sheetName, fmt.Sprintf("J%d", rowIdx), fmt.Sprintf("K%d", rowIdx), cellCenter)
+			f.SetCellStyle(sheetName, fmt.Sprintf("H%d", rowIdx), fmt.Sprintf("H%d", rowIdx), cellLeft)
 			f.SetRowHeight(sheetName, rowIdx, 21)
 			rowIdx++
 		}
 
 		f.SetColWidth(sheetName, "A", "A", 6)
-		f.SetColWidth(sheetName, "B", "B", 38)
+		f.SetColWidth(sheetName, "B", "B", 22)
 		f.SetColWidth(sheetName, "C", "C", 14)
 		f.SetColWidth(sheetName, "D", "D", 26)
-		f.SetColWidth(sheetName, "E", "E", 14)
-		f.SetColWidth(sheetName, "F", "F", 10)
-		f.SetColWidth(sheetName, "G", "G", 12)
-		f.SetColWidth(sheetName, "H", "H", 14)
-		f.SetColWidth(sheetName, "I", "I", 42)
-		f.SetColWidth(sheetName, "J", "J", 28)
-		f.SetColWidth(sheetName, "K", "K", 22)
+		f.SetColWidth(sheetName, "E", "E", 18)
+		f.SetColWidth(sheetName, "F", "F", 12)
+		f.SetColWidth(sheetName, "G", "G", 14)
+		f.SetColWidth(sheetName, "H", "H", 42)
 
 		_ = f.SetPanes(sheetName, &excelize.Panes{
 			Freeze:      true,
@@ -881,7 +911,7 @@ func (s *SensorService) generateExportPDF(rows []ExportTelemetryRow, selectedSen
 
 	pdf.Ln(4)
 
-	// Helper function Header Tabel (Total 7+27+14+37+13+14+17+57 = 186mm)
+	// Helper function Header Tabel (Total 7+26+18+31+24+14+17+49 = 186mm)
 	printHeader := func() {
 		pdf.SetFillColor(55, 65, 81) // Dark Slate / Charcoal #374151
 		pdf.SetTextColor(255, 255, 255)
@@ -889,13 +919,13 @@ func (s *SensorService) generateExportPDF(rows []ExportTelemetryRow, selectedSen
 		pdf.SetDrawColor(156, 163, 175)
 
 		pdf.CellFormat(7, 7, "No", "1", 0, "C", true, 0, "")
-		pdf.CellFormat(27, 7, "Waktu (WIB)", "1", 0, "C", true, 0, "")
-		pdf.CellFormat(14, 7, "Kode", "1", 0, "C", true, 0, "")
-		pdf.CellFormat(37, 7, "Nama Sensor", "1", 0, "C", true, 0, "")
-		pdf.CellFormat(13, 7, "Nilai", "1", 0, "C", true, 0, "")
+		pdf.CellFormat(26, 7, "Waktu", "1", 0, "C", true, 0, "")
+		pdf.CellFormat(18, 7, "Kode Sensor", "1", 0, "C", true, 0, "")
+		pdf.CellFormat(31, 7, "Nama Sensor", "1", 0, "C", true, 0, "")
+		pdf.CellFormat(24, 7, "Nilai", "1", 0, "C", true, 0, "")
 		pdf.CellFormat(14, 7, "Status", "1", 0, "C", true, 0, "")
 		pdf.CellFormat(17, 7, "Kondisi", "1", 0, "C", true, 0, "")
-		pdf.CellFormat(57, 7, "Keterangan", "1", 1, "C", true, 0, "")
+		pdf.CellFormat(49, 7, "Keterangan", "1", 1, "C", true, 0, "")
 	}
 
 	printHeader()
@@ -920,28 +950,26 @@ func (s *SensorService) generateExportPDF(rows []ExportTelemetryRow, selectedSen
 		pdf.SetTextColor(55, 65, 81)
 		pdf.SetFont("Times", "", 8.0)
 		pdf.CellFormat(7, 6, fmt.Sprintf("%d", i+1), "1", 0, "C", true, 0, "")
-		pdf.CellFormat(27, 6, r.RecordedAt.Format("02/01/2006 15:04:05"), "1", 0, "C", true, 0, "")
-		pdf.CellFormat(14, 6, r.SensorCode, "1", 0, "C", true, 0, "")
+		pdf.CellFormat(26, 6, r.RecordedAt.Format("02/01/2006 15:04:05"), "1", 0, "C", true, 0, "")
+		pdf.CellFormat(18, 6, r.SensorCode, "1", 0, "C", true, 0, "")
 
-		// Nama Sensor dengan lebar 37mm & font auto-fit agar tidak terpotong
+		// Nama Sensor dengan lebar 31mm & font auto-fit agar tidak terpotong
 		nameStr := " " + tr(r.SensorName)
 		pdf.SetFont("Times", "", 8.0)
-		if pdf.GetStringWidth(nameStr) > 35 {
-			pdf.SetFont("Times", "", 7.2)
+		if pdf.GetStringWidth(nameStr) > 29 {
+			pdf.SetFont("Times", "", 7.0)
 		}
-		pdf.CellFormat(37, 6, nameStr, "1", 0, "L", true, 0, "")
+		pdf.CellFormat(31, 6, nameStr, "1", 0, "L", true, 0, "")
 		pdf.SetFont("Times", "", 8.0)
 
 		// Nilai
-		var valStr string
-		if r.Status == "Offline" || r.Kondisi == "-" || r.Kondisi == "Offline" {
-			valStr = "-"
-		} else if r.SensorType == "Suhu" || r.SensorType == "Kelembapan" {
-			valStr = fmt.Sprintf("%.1f %s", r.SensorValue, r.Unit)
-		} else {
-			valStr = fmt.Sprintf("%d", int(r.SensorValue))
+		valStr := formatDisplaySensorValue(r.SensorName, r.SensorType, r.Unit, r.SensorValue, r.Status, r.Kondisi)
+		valTr := tr(valStr)
+		if pdf.GetStringWidth(valTr) > 22 {
+			pdf.SetFont("Times", "", 7.2)
 		}
-		pdf.CellFormat(13, 6, tr(valStr), "1", 0, "C", true, 0, "")
+		pdf.CellFormat(24, 6, valTr, "1", 0, "C", true, 0, "")
+		pdf.SetFont("Times", "", 8.0)
 
 		// Status (Online / Offline)
 		if r.Status == "Offline" {
@@ -979,13 +1007,13 @@ func (s *SensorService) generateExportPDF(rows []ExportTelemetryRow, selectedSen
 		pdf.SetFont("Times", "", 7.5)
 		ketStr := " " + tr(r.Keterangan)
 		// Sesuaikan ukuran font dinamis jika teks sangat panjang agar tidak terpotong
-		if pdf.GetStringWidth(ketStr) > 55 {
+		if pdf.GetStringWidth(ketStr) > 47 {
 			pdf.SetFont("Times", "", 6.8)
-			if pdf.GetStringWidth(ketStr) > 55 {
+			if pdf.GetStringWidth(ketStr) > 47 {
 				pdf.SetFont("Times", "", 6.2)
 			}
 		}
-		pdf.CellFormat(57, 6, ketStr, "1", 1, "L", true, 0, "")
+		pdf.CellFormat(49, 6, ketStr, "1", 1, "L", true, 0, "")
 		pdf.SetFont("Times", "", 8.5)
 	}
 

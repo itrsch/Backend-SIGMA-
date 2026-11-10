@@ -1,0 +1,276 @@
+package repository
+
+import (
+	"strings"
+	"time"
+
+	"server-room-auth/internal/model"
+	"server-room-auth/pkg/database"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+type AuditLogRepository struct {
+	db *gorm.DB
+}
+
+func NewAuditLogRepository(db ...*gorm.DB) *AuditLogRepository {
+	d := database.DB
+	if len(db) > 0 && db[0] != nil {
+		d = db[0]
+	}
+	return &AuditLogRepository{db: d}
+}
+
+// Simpan data audit log baru
+func (r *AuditLogRepository) Create(log *model.AuditLog) error {
+	return r.db.Create(log).Error
+}
+
+// Catat waktu logout untuk sesi user yang masih aktif
+func (r *AuditLogRepository) UpdateLogout(userID uuid.UUID, logoutTime time.Time) error {
+	var latestActive model.AuditLog
+	err := r.db.Where("user_id = ? AND logout_at IS NULL", userID).
+		Order("login_at desc").
+		First(&latestActive).Error
+
+	if err != nil {
+		return err
+	}
+
+	return r.db.Model(&latestActive).Update("logout_at", logoutTime).Error
+}
+
+// UpdateLastActivity memperbarui waktu aktivitas terakhir untuk sesi aktif user
+func (r *AuditLogRepository) UpdateLastActivity(userID uuid.UUID, activityTime time.Time) error {
+	return r.db.Model(&model.AuditLog{}).
+		Where("user_id = ? AND logout_at IS NULL", userID).
+		Update("updated_at", activityTime).Error
+}
+
+// ClosePreviousActiveSessions menutup seluruh sesi lama user yang belum ditutup sebelum sesi baru dibuat
+func (r *AuditLogRepository) ClosePreviousActiveSessions(userID uuid.UUID, fallbackLogoutTime time.Time) (int64, error) {
+	var unclosed []model.AuditLog
+	err := r.db.Where("user_id = ? AND logout_at IS NULL", userID).Order("login_at ASC").Find(&unclosed).Error
+	if err != nil || len(unclosed) == 0 {
+		return 0, err
+	}
+
+	var affected int64
+	n := len(unclosed)
+	for i := 0; i < n; i++ {
+		curr := unclosed[i]
+		var closeTime time.Time
+		if i < n-1 {
+			nextLogin := unclosed[i+1].LoginAt
+			closeTime = nextLogin
+			if nextLogin.Sub(curr.LoginAt) > 8*time.Hour {
+				if curr.UpdatedAt.After(curr.LoginAt) && curr.UpdatedAt.Before(nextLogin) {
+					closeTime = curr.UpdatedAt
+				} else {
+					closeTime = curr.LoginAt.Add(2 * time.Hour)
+				}
+			} else if curr.UpdatedAt.After(curr.LoginAt) && curr.UpdatedAt.Before(nextLogin) {
+				closeTime = curr.UpdatedAt
+			}
+		} else {
+			closeTime = fallbackLogoutTime
+			if curr.UpdatedAt.After(curr.LoginAt) && curr.UpdatedAt.Before(fallbackLogoutTime) {
+				closeTime = curr.UpdatedAt
+			} else if fallbackLogoutTime.Sub(curr.LoginAt) > 24*time.Hour || curr.LoginAt.YearDay() != fallbackLogoutTime.YearDay() {
+				closeTime = curr.LoginAt.Add(2 * time.Hour)
+			}
+		}
+		if err := r.db.Model(&model.AuditLog{}).Where("id = ?", curr.ID).Update("logout_at", closeTime).Error; err == nil {
+			affected++
+		}
+	}
+	return affected, nil
+}
+
+// ReconcileHistoricalSessions membersihkan dan merekonsiliasi seluruh sesi menggantung di masa lalu
+func (r *AuditLogRepository) ReconcileHistoricalSessions() (int64, error) {
+	var unclosed []model.AuditLog
+	err := r.db.Where("logout_at IS NULL").Order("user_id ASC, login_at ASC").Find(&unclosed).Error
+	if err != nil || len(unclosed) == 0 {
+		return 0, err
+	}
+
+	var affected int64
+	now := time.Now()
+
+	grouped := make(map[uuid.UUID][]model.AuditLog)
+	var nilUserLogs []model.AuditLog
+	for _, l := range unclosed {
+		if l.UserID == nil || *l.UserID == uuid.Nil {
+			nilUserLogs = append(nilUserLogs, l)
+		} else {
+			grouped[*l.UserID] = append(grouped[*l.UserID], l)
+		}
+	}
+
+	for _, logs := range grouped {
+		n := len(logs)
+		for i := 0; i < n; i++ {
+			curr := logs[i]
+			if i < n-1 {
+				nextLogin := logs[i+1].LoginAt
+				closeTime := nextLogin
+				if nextLogin.Sub(curr.LoginAt) > 8*time.Hour {
+					if curr.UpdatedAt.After(curr.LoginAt) && curr.UpdatedAt.Before(nextLogin) {
+						closeTime = curr.UpdatedAt
+					} else {
+						closeTime = curr.LoginAt.Add(2 * time.Hour)
+					}
+				} else if curr.UpdatedAt.After(curr.LoginAt) && curr.UpdatedAt.Before(nextLogin) {
+					closeTime = curr.UpdatedAt
+				}
+				if err := r.db.Model(&model.AuditLog{}).Where("id = ?", curr.ID).Update("logout_at", closeTime).Error; err == nil {
+					affected++
+				}
+			} else {
+				// Sesi terakhir dari user ini: tutup jika beda hari atau > 24 jam
+				if now.Sub(curr.LoginAt) > 24*time.Hour || curr.LoginAt.YearDay() != now.YearDay() || curr.LoginAt.Year() != now.Year() {
+					closeTime := curr.LoginAt.Add(2 * time.Hour)
+					if curr.UpdatedAt.After(curr.LoginAt) && curr.UpdatedAt.Before(now) {
+						closeTime = curr.UpdatedAt
+					}
+					if err := r.db.Model(&model.AuditLog{}).Where("id = ?", curr.ID).Update("logout_at", closeTime).Error; err == nil {
+						affected++
+					}
+				}
+			}
+		}
+	}
+
+	for _, l := range nilUserLogs {
+		if now.Sub(l.LoginAt) > 24*time.Hour || l.LoginAt.YearDay() != now.YearDay() || l.LoginAt.Year() != now.Year() {
+			closeTime := l.LoginAt.Add(2 * time.Hour)
+			if l.UpdatedAt.After(l.LoginAt) && l.UpdatedAt.Before(now) {
+				closeTime = l.UpdatedAt
+			}
+			if err := r.db.Model(&model.AuditLog{}).Where("id = ?", l.ID).Update("logout_at", closeTime).Error; err == nil {
+				affected++
+			}
+		}
+	}
+
+	return affected, nil
+}
+
+// ReapExpiredSessions menyapu dan menutup seluruh sesi menggantung di database yang melebihi batas waktu token JWT
+func (r *AuditLogRepository) ReapExpiredSessions(maxDuration time.Duration) (int64, error) {
+	cutoff := time.Now().Add(-maxDuration)
+	var expiredLogs []model.AuditLog
+	err := r.db.Where("logout_at IS NULL AND login_at <= ?", cutoff).Find(&expiredLogs).Error
+	if err != nil || len(expiredLogs) == 0 {
+		return 0, err
+	}
+
+	var affected int64
+	for _, log := range expiredLogs {
+		closeTime := log.LoginAt.Add(maxDuration)
+		if log.UpdatedAt.After(log.LoginAt) && log.UpdatedAt.Before(time.Now()) {
+			closeTime = log.UpdatedAt
+		}
+		if err := r.db.Model(&model.AuditLog{}).Where("id = ?", log.ID).Update("logout_at", closeTime).Error; err == nil {
+			affected++
+		}
+	}
+	return affected, nil
+}
+
+// Ambil daftar audit log dengan filter pencarian, role, rentang tanggal, dan paginasi
+func (r *AuditLogRepository) GetAll(search, role, startDate, endDate string, page, limit int) ([]model.AuditLog, int64, error) {
+	var logs []model.AuditLog
+	var total int64
+
+	query := r.buildFilteredQuery(search, role, startDate, endDate)
+
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	query = query.Order("login_at desc")
+
+	if limit > 0 {
+		if page <= 0 {
+			page = 1
+		}
+		offset := (page - 1) * limit
+		query = query.Offset(offset).Limit(limit)
+	}
+
+	if err := query.Find(&logs).Error; err != nil {
+		return nil, 0, err
+	}
+
+	return logs, total, nil
+}
+
+// Ambil semua data audit log untuk ekspor tanpa limit paginasi
+func (r *AuditLogRepository) GetAllForExport(search, role, startDate, endDate string) ([]model.AuditLog, error) {
+	var logs []model.AuditLog
+	query := r.buildFilteredQuery(search, role, startDate, endDate)
+	err := query.Order("login_at desc").Limit(10000).Find(&logs).Error
+	return logs, err
+}
+
+// Simpan banyak data sekaligus (untuk import)
+func (r *AuditLogRepository) BatchInsert(logs []model.AuditLog) error {
+	if len(logs) == 0 {
+		return nil
+	}
+	return r.db.Create(&logs).Error
+}
+
+// Helper filter query
+func (r *AuditLogRepository) buildFilteredQuery(search, role, startDate, endDate string) *gorm.DB {
+	query := r.db.Model(&model.AuditLog{})
+
+	// Filter pencarian nama atau NIK
+	if search = strings.TrimSpace(search); search != "" {
+		likeTerm := "%" + strings.ToLower(search) + "%"
+		query = query.Where("LOWER(name) LIKE ? OR LOWER(nik) LIKE ? OR ip_address LIKE ?", likeTerm, likeTerm, likeTerm)
+	}
+
+	// Filter role (mendukung single role maupun multiple role dipisahkan koma, identik dengan sensor)
+	if role = strings.TrimSpace(role); role != "" && !strings.EqualFold(role, "ALL") && !strings.EqualFold(role, "Semua Role") {
+		if strings.Contains(role, ",") {
+			parts := strings.Split(role, ",")
+			var lowerRoles []string
+			for _, p := range parts {
+				if trimmed := strings.TrimSpace(p); trimmed != "" {
+					lowerRoles = append(lowerRoles, strings.ToLower(trimmed))
+				}
+			}
+			if len(lowerRoles) > 0 {
+				query = query.Where("LOWER(role) IN ?", lowerRoles)
+			}
+		} else {
+			query = query.Where("LOWER(role) = ?", strings.ToLower(role))
+		}
+	}
+
+	loc, _ := time.LoadLocation("Asia/Jakarta")
+	if loc == nil {
+		loc = time.FixedZone("WIB", 7*3600)
+	}
+
+	// Filter rentang tanggal
+	if startDate = strings.TrimSpace(startDate); startDate != "" {
+		if t, err := time.ParseInLocation("2006-01-02", startDate, loc); err == nil {
+			query = query.Where("login_at >= ?", t)
+		}
+	}
+	if endDate = strings.TrimSpace(endDate); endDate != "" {
+		if t, err := time.ParseInLocation("2006-01-02", endDate, loc); err == nil {
+			endOfDay := time.Date(t.Year(), t.Month(), t.Day(), 23, 59, 59, 999999999, loc)
+			query = query.Where("login_at <= ?", endOfDay)
+		}
+	}
+
+	return query
+}
+

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"log"
 	"net/http"
 
 	"server-room-auth/internal/service"
@@ -10,11 +11,19 @@ import (
 )
 
 type AuthHandler struct {
-	authService *service.AuthService
+	authService     *service.AuthService
+	auditLogService *service.AuditLogService
 }
 
-func NewAuthHandler(service *service.AuthService) *AuthHandler {
-	return &AuthHandler{authService: service}
+func NewAuthHandler(authService *service.AuthService, auditLogService ...*service.AuditLogService) *AuthHandler {
+	var as *service.AuditLogService
+	if len(auditLogService) > 0 && auditLogService[0] != nil {
+		as = auditLogService[0]
+	}
+	return &AuthHandler{
+		authService:     authService,
+		auditLogService: as,
+	}
 }
 
 type LoginRequest struct {
@@ -36,6 +45,13 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	if err != nil {
 		response.Error(c, http.StatusUnauthorized, err.Error(), "ERR_AUTH_FAILED", "")
 		return
+	}
+
+	// Catat aktivitas login ke audit log
+	if h.auditLogService != nil {
+		if _, err := h.auditLogService.RecordLogin(&user.ID, user.Nama, user.GetNIK(), user.Role, c.ClientIP()); err != nil {
+			log.Printf("[AUDIT LOG ERROR] Gagal mencatat riwayat login: %v", err)
+		}
 	}
 
 	response.Success(c, http.StatusOK, "Login berhasil", gin.H{

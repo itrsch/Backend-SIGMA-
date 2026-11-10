@@ -114,8 +114,25 @@ func TestRBACMatrix(t *testing.T) {
 		{"Audit Log Security Forbidden", "GET", "/api/secure/audit/logs", "Security", http.StatusForbidden},
 		{"Audit Log Engineering Forbidden", "GET", "/api/secure/audit/logs", "Engineering", http.StatusForbidden},
 
-		// 11. Strict Role Matching: Invalid/old role must be rejected with 403
+		// 11. Audit Log Export & Import (Super Admin Allowed, IT Support Forbidden)
+		{"Audit Log Export Super Admin", "GET", "/api/secure/audit/export", "Super Admin", http.StatusOK},
+		{"Audit Log Export PDF Super Admin", "GET", "/api/secure/audit/export?format=pdf", "Super Admin", http.StatusOK},
+		{"Audit Log Export Invalid Format Rejected", "GET", "/api/secure/audit/export?format=excel", "Super Admin", http.StatusBadRequest},
+		{"Audit Log Export IT Support Forbidden", "GET", "/api/secure/audit/export", "IT Support", http.StatusForbidden},
+		{"Audit Log Import IT Support Forbidden", "POST", "/api/secure/audit/import", "IT Support", http.StatusForbidden},
+
+		// 12. Sensor Export Strict Format (xlsx & pdf allowed, excel rejected)
+		{"Sensor Export Default XLSX Super Admin", "GET", "/api/secure/sensor/export", "Super Admin", http.StatusOK},
+		{"Sensor Export PDF Super Admin", "GET", "/api/secure/sensor/export?format=pdf", "Super Admin", http.StatusOK},
+		{"Sensor Export Invalid Format Rejected", "GET", "/api/secure/sensor/export?format=excel", "Super Admin", http.StatusBadRequest},
+
+		// 13. Strict Role Matching: Invalid/old role must be rejected with 403
 		{"Old Role Facility/Engineering is now strictly Rejected", "GET", "/api/secure/sensor/history", "Facility/Engineering", http.StatusForbidden},
+
+		// 14. Session Lifecycle: Logout & Ping Keep-Alive Heartbeat
+		{"Session Logout Super Admin", "POST", "/api/secure/logout", "Super Admin", http.StatusOK},
+		{"Session Ping GET IT Support", "GET", "/api/secure/ping", "IT Support", http.StatusOK},
+		{"Session Ping POST Security", "POST", "/api/secure/ping", "Security", http.StatusOK},
 	}
 
 	for _, tt := range tests {

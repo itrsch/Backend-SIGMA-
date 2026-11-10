@@ -231,14 +231,42 @@ func TestGenerateExportExcelAndPDF(t *testing.T) {
 		t.Errorf("SMK-01 count mismatch: Normal=%s, Kritis=%s", valNormSmk, valCritSmk)
 	}
 
-	// Verify metadata labels
+	// Verify metadata labels (Sheet 1 & Detail symmetrical at A11)
 	lblRingkasan, _ := f.GetCellValue("Ringkasan", "A11")
 	if lblRingkasan != "Rentang Tanggal" {
 		t.Errorf("Ringkasan A11 = %s; want 'Rentang Tanggal'", lblRingkasan)
 	}
-	lblDetail, _ := f.GetCellValue("SHU-01", "A13")
+	lblDetail, _ := f.GetCellValue("SHU-01", "A11")
 	if lblDetail != "Rentang Tanggal" {
-		t.Errorf("SHU-01 A13 = %s; want 'Rentang Tanggal'", lblDetail)
+		t.Errorf("SHU-01 A11 = %s; want 'Rentang Tanggal'", lblDetail)
+	}
+
+	// Verify Detail sheet headers (Pure Mirror with PDF: 8 columns)
+	hWaktu, _ := f.GetCellValue("SHU-01", "B15")
+	hKode, _ := f.GetCellValue("SHU-01", "C15")
+	hNilai, _ := f.GetCellValue("SHU-01", "E15")
+	hKet, _ := f.GetCellValue("SHU-01", "H15")
+	if hWaktu != "Waktu" {
+		t.Errorf("SHU-01 B15 = %s; want 'Waktu'", hWaktu)
+	}
+	if hKode != "Kode Sensor" {
+		t.Errorf("SHU-01 C15 = %s; want 'Kode Sensor'", hKode)
+	}
+	if hNilai != "Nilai" {
+		t.Errorf("SHU-01 E15 = %s; want 'Nilai'", hNilai)
+	}
+	if hKet != "Keterangan" {
+		t.Errorf("SHU-01 H15 = %s; want 'Keterangan'", hKet)
+	}
+
+	// Verify human-friendly display value on detail sheet
+	valShu16, _ := f.GetCellValue("SHU-01", "E16")
+	if valShu16 != "24.5 °C" {
+		t.Errorf("SHU-01 E16 = %s; want '24.5 °C'", valShu16)
+	}
+	valSmk16, _ := f.GetCellValue("SMK-01", "E16")
+	if valSmk16 != "Terdeteksi" {
+		t.Errorf("SMK-01 E16 = %s; want 'Terdeteksi'", valSmk16)
 	}
 
 	// 2. Test PDF Generation
@@ -248,6 +276,22 @@ func TestGenerateExportExcelAndPDF(t *testing.T) {
 	}
 	if len(pdfBytes) == 0 {
 		t.Fatal("generateExportPDF produced empty bytes")
+	}
+}
+
+func TestSensorExportFormatStrictness(t *testing.T) {
+	svc := &SensorService{}
+
+	// format = excel harus ditolak
+	_, _, _, err := svc.ExportSensorHistory("", "", "", "excel")
+	if err == nil {
+		t.Error("expected error for format='excel', got nil")
+	}
+
+	// format = csv harus ditolak
+	_, _, _, err = svc.ExportSensorHistory("", "", "", "csv")
+	if err == nil {
+		t.Error("expected error for format='csv', got nil")
 	}
 }
 
