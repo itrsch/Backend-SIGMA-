@@ -2,9 +2,10 @@ package service
 
 import (
 	"bytes"
-	"encoding/csv"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jung-kurt/gofpdf"
+	"github.com/ledongthuc/pdf"
 	"github.com/xuri/excelize/v2"
 )
 
@@ -602,10 +604,10 @@ func (s *AuditLogService) generateExportExcel(logs []model.AuditLog, role, start
 	// Baris Data Riwayat Sesi (Row 16+) - Format sama persis dengan PDF
 	for idx, log := range logs {
 		r := idx + 16
-		loginWIB := log.LoginAt.In(loc).Format("02/01/2006 15:04")
+		loginWIB := log.LoginAt.In(loc).Format("02/01/2006 15:04:05")
 		logoutWIB := "-"
 		if log.LogoutAt != nil {
-			logoutWIB = log.LogoutAt.In(loc).Format("02/01/2006 15:04")
+			logoutWIB = log.LogoutAt.In(loc).Format("02/01/2006 15:04:05")
 		}
 
 		cStyleCenter := cellCenter
@@ -770,10 +772,10 @@ func (s *AuditLogService) generateExportPDF(logs []model.AuditLog, role, startDa
 			pdf.SetDrawColor(156, 163, 175)
 		}
 
-		loginStr := l.LoginAt.In(loc).Format("02/01/2006 15:04")
+		loginStr := l.LoginAt.In(loc).Format("02/01/2006 15:04:05")
 		logoutStr := "-"
 		if l.LogoutAt != nil {
-			logoutStr = l.LogoutAt.In(loc).Format("02/01/2006 15:04")
+			logoutStr = l.LogoutAt.In(loc).Format("02/01/2006 15:04:05")
 		}
 
 		if i%2 == 1 {
@@ -801,29 +803,42 @@ func (s *AuditLogService) generateExportPDF(logs []model.AuditLog, role, startDa
 	return buf.Bytes(), nil
 }
 
-// ImportAuditLogs membaca berkas Excel atau CSV untuk menyimpan riwayat audit log
-func (s *AuditLogService) ImportAuditLogs(fileBytes []byte, filename string) (int, int, error) {
+// AuditLogImportResult merangkum hasil impor riwayat audit log
+type AuditLogImportResult struct {
+	TotalRecords    int `json:"total_records"`
+	ImportedRecords int `json:"imported_records"`
+	SkippedRecords  int `json:"skipped_records"`
+	FailedRecords   int `json:"failed_records"`
+}
+
+// ImportAuditLogs membaca berkas Excel (.xlsx) atau PDF (.pdf) untuk menyimpan riwayat audit log dengan deduplikasi data
+func (s *AuditLogService) ImportAuditLogs(fileBytes []byte, filename string) (*AuditLogImportResult, error) {
 	if len(fileBytes) == 0 {
-		return 0, 0, errors.New("berkas kosong")
+		return nil, errors.New("berkas kosong")
 	}
 
-	if strings.HasSuffix(strings.ToLower(filename), ".csv") {
-		return s.importCSV(fileBytes)
+	ext := strings.ToLower(filepath.Ext(filename))
+	if ext != ".xlsx" && ext != ".pdf" {
+		return nil, fmt.Errorf("format berkas tidak didukung (%s). Format yang didukung: .xlsx, .pdf", ext)
+	}
+
+	if ext == ".pdf" {
+		return s.importPDF(fileBytes)
 	}
 
 	return s.importExcel(fileBytes)
 }
 
-func (s *AuditLogService) importExcel(fileBytes []byte) (int, int, error) {
+func (s *AuditLogService) importExcel(fileBytes []byte) (*AuditLogImportResult, error) {
 	f, err := excelize.OpenReader(bytes.NewReader(fileBytes))
 	if err != nil {
-		return 0, 0, fmt.Errorf("gagal membaca format excel: %w", err)
+		return nil, fmt.Errorf("gagal membaca format excel: %w", err)
 	}
 	defer f.Close()
 
 	sheets := f.GetSheetList()
 	if len(sheets) == 0 {
-		return 0, 0, errors.New("tidak ada sheet pada berkas excel")
+		return nil, errors.New("tidak ada sheet pada berkas excel")
 	}
 
 	var dataRows [][]string
@@ -859,7 +874,7 @@ func (s *AuditLogService) importExcel(fileBytes []byte) (int, int, error) {
 		var err error
 		dataRows, err = f.GetRows(sheets[0])
 		if err != nil || len(dataRows) < 2 {
-			return 0, 0, errors.New("berkas excel tidak memiliki baris data")
+			return nil, errors.New("berkas excel tidak memiliki baris data")
 		}
 	}
 	rows := dataRows
@@ -900,7 +915,7 @@ func (s *AuditLogService) importExcel(fileBytes []byte) (int, int, error) {
 	}
 
 	if headerRow == -1 {
-		return 0, 0, errors.New("header kolom tidak dikenali (wajib memiliki kolom Nama dan Waktu Login)")
+		return nil, errors.New("header kolom tidak dikenali (wajib memiliki kolom Nama dan Waktu Login)")
 	}
 
 	loc, _ := time.LoadLocation("Asia/Jakarta")
@@ -910,6 +925,8 @@ func (s *AuditLogService) importExcel(fileBytes []byte) (int, int, error) {
 
 	var validLogs []model.AuditLog
 	failedCount := 0
+	skippedCount := 0
+	batchSeen := make(map[string]bool)
 
 	for rIdx := headerRow + 1; rIdx < len(rows); rIdx++ {
 		row := rows[rIdx]
@@ -949,6 +966,33 @@ func (s *AuditLogService) importExcel(fileBytes []byte) (int, int, error) {
 			continue
 		}
 
+		// Lacak dan cegah duplikasi di dalam batch berkas yang sama
+		keyID := strings.TrimSpace(nik)
+		if keyID == "" {
+			keyID = strings.ToLower(strings.TrimSpace(name))
+		}
+		var timeKey string
+		if loginTime.Second() == 0 && loginTime.Nanosecond() == 0 {
+			timeKey = loginTime.Format("200601021504")
+		} else {
+			timeKey = loginTime.Format("20060102150405")
+		}
+		batchKey := fmt.Sprintf("%s_%s", keyID, timeKey)
+		if batchSeen[batchKey] {
+			skippedCount++
+			continue
+		}
+		batchSeen[batchKey] = true
+
+		// Cek apakah data sudah ada di database (deduplikasi data yang sudah pernah tersimpan)
+		if s.repo != nil {
+			exists, err := s.repo.CheckAuditLogExists(nik, name, loginTime)
+			if err == nil && exists {
+				skippedCount++
+				continue
+			}
+		}
+
 		var logoutTime *time.Time
 		if logoutStr != "" && logoutStr != "-" {
 			if t, err := parseFlexTime(logoutStr, loc); err == nil {
@@ -977,114 +1021,152 @@ func (s *AuditLogService) importExcel(fileBytes []byte) (int, int, error) {
 
 	if s.repo != nil && len(validLogs) > 0 {
 		if err := s.repo.BatchInsert(validLogs); err != nil {
-			return 0, len(validLogs), fmt.Errorf("gagal menyimpan data impor ke database: %w", err)
+			return nil, fmt.Errorf("gagal menyimpan data impor ke database: %w", err)
 		}
 	}
 
-	return len(validLogs), failedCount, nil
+	return &AuditLogImportResult{
+		TotalRecords:    len(validLogs) + skippedCount + failedCount,
+		ImportedRecords: len(validLogs),
+		SkippedRecords:  skippedCount,
+		FailedRecords:   failedCount,
+	}, nil
 }
 
-func (s *AuditLogService) importCSV(fileBytes []byte) (int, int, error) {
-	r := csv.NewReader(bytes.NewReader(fileBytes))
+func (s *AuditLogService) importPDF(fileBytes []byte) (*AuditLogImportResult, error) {
+	reader, err := pdf.NewReader(bytes.NewReader(fileBytes), int64(len(fileBytes)))
+	if err != nil {
+		return nil, fmt.Errorf("gagal membaca format pdf: %w", err)
+	}
+
+	totalPage := reader.NumPage()
+	if totalPage == 0 {
+		return nil, errors.New("berkas pdf tidak memiliki halaman")
+	}
+
 	loc, _ := time.LoadLocation("Asia/Jakarta")
 	if loc == nil {
 		loc = time.FixedZone("WIB", 7*3600)
 	}
 
-	rows, err := r.ReadAll()
-	if err != nil {
-		return 0, 0, fmt.Errorf("gagal membaca format csv: %w", err)
-	}
-	if len(rows) < 2 {
-		return 0, 0, errors.New("berkas csv kosong atau tidak memiliki data")
-	}
-
-	headerMap := make(map[string]int)
-	for i, col := range rows[0] {
-		clean := strings.ToLower(strings.TrimSpace(col))
-		switch {
-		case strings.Contains(clean, "nama") || strings.Contains(clean, "name"):
-			headerMap["name"] = i
-		case strings.Contains(clean, "nik"):
-			headerMap["nik"] = i
-		case strings.Contains(clean, "ip"):
-			headerMap["ip_address"] = i
-		case strings.Contains(clean, "role"):
-			headerMap["role"] = i
-		case strings.Contains(clean, "login"):
-			headerMap["login_at"] = i
-		case strings.Contains(clean, "logout"):
-			headerMap["logout_at"] = i
-		}
-	}
+	// Regex mendeteksi baris data audit log dari teks PDF:
+	// Format: [No] [Nama] [NIK] [IP Address] [Role] [Waktu Login] [Waktu Logout]
+	auditRowRegex := regexp.MustCompile(`(?:\b|\s+)(\d+)\s+([A-Za-z\s\.,']+?)\s+([A-Za-z0-9\.\-]+)\s+((?:\d{1,3}\.){3}\d{1,3}|[a-fA-F0-9\.:]+)\s+(Super Admin|IT Support|Engineering|Security|Manajemen|Guest)\s+(\d{2}/\d{2}/\d{4}\s+\d{2}:\d{2}(?::\d{2})?)\s+(\d{2}/\d{2}/\d{4}\s+\d{2}:\d{2}(?::\d{2})?|-)(?:\s+|\b)`)
 
 	var validLogs []model.AuditLog
 	failedCount := 0
+	skippedCount := 0
+	batchSeen := make(map[string]bool)
 
-	for rIdx := 1; rIdx < len(rows); rIdx++ {
-		row := rows[rIdx]
-		if len(row) == 0 {
+	for pageIdx := 1; pageIdx <= totalPage; pageIdx++ {
+		p := reader.Page(pageIdx)
+		if p.V.IsNull() || p.V.Key("Contents").Kind() == pdf.Null {
 			continue
 		}
 
-		getVal := func(key string) string {
-			if idx, ok := headerMap[key]; ok && idx < len(row) {
-				return strings.TrimSpace(row[idx])
-			}
-			return ""
-		}
-
-		name := getVal("name")
-		nik := getVal("nik")
-		ip := getVal("ip_address")
-		role := getVal("role")
-		loginStr := getVal("login_at")
-		logoutStr := getVal("logout_at")
-
-		if name == "" || loginStr == "" {
-			failedCount++
-			continue
-		}
-
-		loginTime, err := parseFlexTime(loginStr, loc)
+		rows, err := p.GetTextByRow()
 		if err != nil {
-			failedCount++
 			continue
 		}
 
-		var logoutTime *time.Time
-		if logoutStr != "" && logoutStr != "-" {
-			if t, err := parseFlexTime(logoutStr, loc); err == nil {
-				logoutTime = &t
-			}
-		}
+		var pageBuilder strings.Builder
+		for _, row := range rows {
+			sort.Slice(row.Content, func(i, j int) bool {
+				return row.Content[i].X < row.Content[j].X
+			})
 
-		var userID *uuid.UUID
-		if nik != "" && s.userRepo != nil {
-			if u, err := s.userRepo.FindByNIK(nik); err == nil && u != nil {
-				userID = &u.ID
+			for _, item := range row.Content {
+				str := strings.TrimSpace(item.S)
+				if str != "" {
+					pageBuilder.WriteString(str)
+					pageBuilder.WriteString(" ")
+				}
 			}
+			pageBuilder.WriteString("\n")
 		}
+		pageText := pageBuilder.String()
 
-		validLogs = append(validLogs, model.AuditLog{
-			ID:        uuid.New(),
-			UserID:    userID,
-			Name:      name,
-			NIK:       nik,
-			Role:      role,
-			IPAddress: ip,
-			LoginAt:   loginTime,
-			LogoutAt:  logoutTime,
-		})
+		matches := auditRowRegex.FindAllStringSubmatch(pageText, -1)
+		for _, match := range matches {
+			name := strings.TrimSpace(match[2])
+			nik := strings.TrimSpace(match[3])
+			ip := strings.TrimSpace(match[4])
+			role := strings.TrimSpace(match[5])
+			loginStr := strings.TrimSpace(match[6])
+			logoutStr := strings.TrimSpace(match[7])
+
+			loginTime, err := parseFlexTime(loginStr, loc)
+			if err != nil {
+				failedCount++
+				continue
+			}
+
+			// Lacak dan cegah duplikasi di dalam batch berkas yang sama
+			keyID := strings.TrimSpace(nik)
+			if keyID == "" {
+				keyID = strings.ToLower(strings.TrimSpace(name))
+			}
+			var timeKey string
+			if loginTime.Second() == 0 && loginTime.Nanosecond() == 0 {
+				timeKey = loginTime.Format("200601021504")
+			} else {
+				timeKey = loginTime.Format("20060102150405")
+			}
+			batchKey := fmt.Sprintf("%s_%s", keyID, timeKey)
+			if batchSeen[batchKey] {
+				skippedCount++
+				continue
+			}
+			batchSeen[batchKey] = true
+
+			// Cek apakah data sudah ada di database (deduplikasi data historis)
+			if s.repo != nil {
+				exists, err := s.repo.CheckAuditLogExists(nik, name, loginTime)
+				if err == nil && exists {
+					skippedCount++
+					continue
+				}
+			}
+
+			var logoutTime *time.Time
+			if logoutStr != "" && logoutStr != "-" {
+				if t, err := parseFlexTime(logoutStr, loc); err == nil {
+					logoutTime = &t
+				}
+			}
+
+			var userID *uuid.UUID
+			if nik != "" && s.userRepo != nil {
+				if u, err := s.userRepo.FindByNIK(nik); err == nil && u != nil {
+					userID = &u.ID
+				}
+			}
+
+			validLogs = append(validLogs, model.AuditLog{
+				ID:        uuid.New(),
+				UserID:    userID,
+				Name:      name,
+				NIK:       nik,
+				Role:      role,
+				IPAddress: ip,
+				LoginAt:   loginTime,
+				LogoutAt:  logoutTime,
+			})
+		}
 	}
 
 	if s.repo != nil && len(validLogs) > 0 {
 		if err := s.repo.BatchInsert(validLogs); err != nil {
-			return 0, len(validLogs), fmt.Errorf("gagal menyimpan data impor csv ke database: %w", err)
+			return nil, fmt.Errorf("gagal menyimpan data impor pdf ke database: %w", err)
 		}
 	}
 
-	return len(validLogs), failedCount, nil
+	return &AuditLogImportResult{
+		TotalRecords:    len(validLogs) + skippedCount + failedCount,
+		ImportedRecords: len(validLogs),
+		SkippedRecords:  skippedCount,
+		FailedRecords:   failedCount,
+	}, nil
 }
 
 // parseFlexTime memparsing format tanggal yang umum digunakan

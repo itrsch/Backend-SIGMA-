@@ -47,6 +47,9 @@ func InitDB() {
 	DB.Exec("ALTER TABLE IF EXISTS audit_logs DROP COLUMN IF EXISTS module")
 	DB.Exec("ALTER TABLE IF EXISTS audit_logs DROP COLUMN IF EXISTS description")
 
+	// Pastikan index performa pada tabel alarms terpasang
+	DB.Exec("CREATE INDEX IF NOT EXISTS idx_alarms_sensor_telemetry_id ON alarms (sensor_telemetry_id);")
+
 	fmt.Println("Koneksi database berhasil!")
 }
 

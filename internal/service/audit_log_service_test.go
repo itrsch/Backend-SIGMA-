@@ -248,12 +248,12 @@ func TestAuditLogExcelHospitalStandardGeneration(t *testing.T) {
 	}
 
 	// Pastikan importExcel dapat membaca berkas ini kembali (Roundtrip)
-	importedCount, failedCount, err := svc.importExcel(excelBytes)
+	result, err := svc.importExcel(excelBytes)
 	if err != nil {
 		t.Fatalf("importExcel failed to read generated excel: %v", err)
 	}
-	if importedCount != 2 {
-		t.Errorf("expected importedCount 2, got %d (failed: %d)", importedCount, failedCount)
+	if result.ImportedRecords != 2 {
+		t.Errorf("expected ImportedRecords 2, got %d (failed: %d, skipped: %d)", result.ImportedRecords, result.FailedRecords, result.SkippedRecords)
 	}
 }
 
@@ -373,6 +373,104 @@ func TestAuditLogServiceActivityAndReaperNilSafe(t *testing.T) {
 	reconciled, err := svc.ReconcileHistoricalSessions()
 	if err != nil || reconciled != 0 {
 		t.Errorf("expected 0 count and nil error on nil repo ReconcileHistoricalSessions, got %d, %v", reconciled, err)
+	}
+}
+
+func TestAuditLogImportDeduplication(t *testing.T) {
+	svc := &AuditLogService{}
+
+	// Format .csv harus ditolak secara ketat
+	_, err := svc.ImportAuditLogs([]byte("No,Nama\n1,Test"), "test.csv")
+	if err == nil {
+		t.Error("expected error for csv import, got nil")
+	}
+
+	// Buat Excel dengan 2 baris data sama persis (duplikat dalam satu berkas)
+	f := excelize.NewFile()
+	sheet := "Riwayat Sesi"
+	f.SetSheetName("Sheet1", sheet)
+	headers := []string{"No", "Nama Pengguna", "NIK", "IP Address", "Role", "Waktu Login", "Waktu Logout"}
+	for i, h := range headers {
+		cell, _ := excelize.CoordinatesToCellName(i+1, 15)
+		f.SetCellValue(sheet, cell, h)
+	}
+
+	// Baris 16
+	f.SetCellValue(sheet, "A16", 1)
+	f.SetCellValue(sheet, "B16", "Rani Ekasari Pratiwi")
+	f.SetCellValue(sheet, "C16", "0518.02163")
+	f.SetCellValue(sheet, "D16", "192.168.1.15")
+	f.SetCellValue(sheet, "E16", "IT Support")
+	f.SetCellValue(sheet, "F16", "03/11/2026 15:00:00")
+	f.SetCellValue(sheet, "G16", "03/11/2026 15:07:00")
+
+	// Baris 17 (Identik / Duplikat dari Baris 16)
+	f.SetCellValue(sheet, "A17", 2)
+	f.SetCellValue(sheet, "B17", "Rani Ekasari Pratiwi")
+	f.SetCellValue(sheet, "C17", "0518.02163")
+	f.SetCellValue(sheet, "D17", "192.168.1.15")
+	f.SetCellValue(sheet, "E17", "IT Support")
+	f.SetCellValue(sheet, "F17", "03/11/2026 15:00:00")
+	f.SetCellValue(sheet, "G17", "03/11/2026 15:07:00")
+
+	buf, err := f.WriteToBuffer()
+	if err != nil {
+		t.Fatalf("failed to write buffer: %v", err)
+	}
+
+	res, err := svc.ImportAuditLogs(buf.Bytes(), "audit_dedup.xlsx")
+	if err != nil {
+		t.Fatalf("ImportAuditLogs failed: %v", err)
+	}
+
+	if res.ImportedRecords != 1 {
+		t.Errorf("expected 1 imported record, got %d", res.ImportedRecords)
+	}
+	if res.SkippedRecords != 1 {
+		t.Errorf("expected 1 skipped duplicate record, got %d", res.SkippedRecords)
+	}
+	if res.TotalRecords != 2 {
+		t.Errorf("expected 2 total records, got %d", res.TotalRecords)
+	}
+}
+
+func TestAuditLogPDFImportRoundtrip(t *testing.T) {
+	loc := time.FixedZone("WIB", 7*3600)
+	svc := &AuditLogService{}
+
+	now := time.Date(2026, 11, 3, 14, 0, 0, 0, loc)
+	logout := now.Add(30 * time.Minute)
+	dummyLogs := []model.AuditLog{
+		{
+			Name:      "Rani Ekasari Pratiwi",
+			NIK:       "0518.02163",
+			Role:      "IT Support",
+			IPAddress: "192.168.1.15",
+			LoginAt:   now,
+			LogoutAt:  &logout,
+		},
+		{
+			Name:      "Agung Sunaryo",
+			NIK:       "0715.02124",
+			Role:      "Super Admin",
+			IPAddress: "192.168.1.10",
+			LoginAt:   now.Add(-2 * time.Hour),
+			LogoutAt:  nil,
+		},
+	}
+
+	pdfBytes, err := svc.generateExportPDF(dummyLogs, "IT Support", "2026-11-03", "2026-11-04", loc)
+	if err != nil {
+		t.Fatalf("generateExportPDF failed: %v", err)
+	}
+
+	res, err := svc.ImportAuditLogs(pdfBytes, "audit.pdf")
+	if err != nil {
+		t.Fatalf("ImportAuditLogs(PDF) failed: %v", err)
+	}
+
+	if res.ImportedRecords != 2 {
+		t.Errorf("expected 2 imported records from PDF, got %d (failed: %d, skipped: %d)", res.ImportedRecords, res.FailedRecords, res.SkippedRecords)
 	}
 }
 

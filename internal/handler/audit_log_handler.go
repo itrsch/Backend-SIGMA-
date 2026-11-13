@@ -92,12 +92,13 @@ func (h *AuditLogHandler) ExportAuditLogs(c *gin.Context) {
 	c.Data(http.StatusOK, contentType, fileBytes)
 }
 
-// Impor riwayat audit log dari berkas Excel (.xlsx) atau CSV (.csv)
+// Impor riwayat audit log dari berkas Excel (.xlsx) atau PDF (.pdf)
 func (h *AuditLogHandler) ImportAuditLogs(c *gin.Context) {
 	if h.auditLogService == nil {
 		response.Success(c, http.StatusOK, "Riwayat audit log berhasil diimpor (test mode)", gin.H{
 			"total_records":    0,
 			"imported_records": 0,
+			"skipped_records":  0,
 			"failed_records":   0,
 		})
 		return
@@ -110,8 +111,8 @@ func (h *AuditLogHandler) ImportAuditLogs(c *gin.Context) {
 	}
 
 	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
-	if ext != ".xlsx" && ext != ".csv" {
-		response.Error(c, http.StatusBadRequest, "Format berkas tidak didukung. Format yang didukung: .xlsx, .csv", "ERR_UNSUPPORTED_FILE_FORMAT", "")
+	if ext != ".xlsx" && ext != ".pdf" {
+		response.Error(c, http.StatusBadRequest, "Format berkas tidak didukung. Format yang didukung: .xlsx, .pdf", "ERR_UNSUPPORTED_FILE_FORMAT", "")
 		return
 	}
 
@@ -128,15 +129,13 @@ func (h *AuditLogHandler) ImportAuditLogs(c *gin.Context) {
 		return
 	}
 
-	imported, failed, err := h.auditLogService.ImportAuditLogs(fileBytes, fileHeader.Filename)
+	result, err := h.auditLogService.ImportAuditLogs(fileBytes, fileHeader.Filename)
 	if err != nil {
 		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_IMPORT_FAILED", "")
 		return
 	}
 
-	response.Success(c, http.StatusOK, fmt.Sprintf("Riwayat audit log berhasil diimpor (%d data tersimpan)", imported), gin.H{
-		"total_records":    imported + failed,
-		"imported_records": imported,
-		"failed_records":   failed,
-	})
+	msg := fmt.Sprintf("Riwayat audit log berhasil diimpor (%d data baru disimpan, %d data duplikat dilewati)",
+		result.ImportedRecords, result.SkippedRecords)
+	response.Success(c, http.StatusOK, msg, result)
 }

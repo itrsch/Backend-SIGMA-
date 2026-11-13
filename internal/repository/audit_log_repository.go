@@ -225,6 +225,39 @@ func (r *AuditLogRepository) BatchInsert(logs []model.AuditLog) error {
 	return r.db.Create(&logs).Error
 }
 
+// CheckAuditLogExists memeriksa apakah sesi audit log pengguna pada waktu login tertentu sudah ada di database
+func (r *AuditLogRepository) CheckAuditLogExists(nik, name string, loginAt time.Time) (bool, error) {
+	if r == nil || r.db == nil {
+		return false, nil
+	}
+	var count int64
+
+	// Jika waktu login yang diparse tidak memiliki detik (Second == 0 dan Nanosecond == 0),
+	// kita periksa rentang 1 menit penuh (00 s/d 59 detik) untuk mencocokkan data yang diekspor tanpa detik.
+	// Jika memiliki informasi detik spesifik, gunakan jendela toleransi +- 2 detik.
+	var startWindow, endWindow time.Time
+	if loginAt.Second() == 0 && loginAt.Nanosecond() == 0 {
+		startWindow = time.Date(loginAt.Year(), loginAt.Month(), loginAt.Day(), loginAt.Hour(), loginAt.Minute(), 0, 0, loginAt.Location())
+		endWindow = time.Date(loginAt.Year(), loginAt.Month(), loginAt.Day(), loginAt.Hour(), loginAt.Minute(), 59, 999999999, loginAt.Location())
+	} else {
+		startWindow = loginAt.Add(-2 * time.Second)
+		endWindow = loginAt.Add(2 * time.Second)
+	}
+
+	query := r.db.Model(&model.AuditLog{}).Where("login_at BETWEEN ? AND ?", startWindow, endWindow)
+	cleanNIK := strings.TrimSpace(nik)
+	cleanName := strings.ToLower(strings.TrimSpace(name))
+
+	if cleanNIK != "" {
+		query = query.Where("nik = ?", cleanNIK)
+	} else if cleanName != "" {
+		query = query.Where("LOWER(name) = ?", cleanName)
+	}
+
+	err := query.Count(&count).Error
+	return count > 0, err
+}
+
 // Helper filter query
 func (r *AuditLogRepository) buildFilteredQuery(search, role, startDate, endDate string) *gorm.DB {
 	query := r.db.Model(&model.AuditLog{})

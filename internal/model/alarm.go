@@ -11,7 +11,7 @@ type Alarm struct {
 	ID                uuid.UUID        `gorm:"type:uuid;primaryKey" json:"id"`
 	SensorID          uuid.UUID        `gorm:"type:uuid;not null;index" json:"sensor_id"`
 	Sensor            *Sensor          `gorm:"foreignKey:SensorID" json:"sensor,omitempty"`
-	SensorTelemetryID uuid.UUID        `gorm:"type:uuid;not null" json:"sensor_telemetry_id"` // Referensi ke data yang memicu alarm
+	SensorTelemetryID uuid.UUID        `gorm:"type:uuid;not null;index" json:"sensor_telemetry_id"` // Referensi ke data yang memicu alarm
 	SensorTelemetry   *SensorTelemetry `gorm:"foreignKey:SensorTelemetryID" json:"sensor_telemetry,omitempty"`
 	AlarmLevel        string           `gorm:"not null" json:"alarm_level"`   // Normal, Peringatan, Kritis
 	Message           string           `gorm:"type:text" json:"message"`      // Pesan Sistem Telemetri Alami
