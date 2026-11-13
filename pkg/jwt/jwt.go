@@ -20,12 +20,25 @@ func InitJWTSecret(secret string) {
 	JWTSecret = []byte(secret)
 }
 
-// Buat token JWT
+// Buat token JWT dengan jti yang digenerate otomatis
 func GenerateJWT(nik, role string, userID ...string) (string, error) {
+	token, _, err := GenerateJWTWithJTI(nik, role, userID...)
+	return token, err
+}
+
+// Buat token JWT dan kembalikan jti sesi
+func GenerateJWTWithJTI(nik, role string, userID ...string) (string, string, error) {
+	sessionJTI := uuid.New().String()
+	token, err := GenerateJWTWithCustomJTI(nik, role, sessionJTI, userID...)
+	return token, sessionJTI, err
+}
+
+// Buat token JWT dengan jti spesifik
+func GenerateJWTWithCustomJTI(nik, role, sessionJTI string, userID ...string) (string, error) {
 	now := time.Now()
 	claims := jwt.MapClaims{
 		"iss":  TokenIssuer,
-		"jti":  uuid.New().String(),
+		"jti":  sessionJTI,
 		"iat":  now.Unix(),
 		"exp":  now.Add(TokenDuration).Unix(),
 		"nbf":  now.Unix(),
@@ -39,7 +52,8 @@ func GenerateJWT(nik, role string, userID ...string) (string, error) {
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(JWTSecret)
+	signedToken, err := token.SignedString(JWTSecret)
+	return signedToken, err
 }
 
 // Verifikasi dan parse token JWT

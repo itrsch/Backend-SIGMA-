@@ -41,16 +41,18 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	// Simpan NIK ke context untuk audit logger
 	c.Set("attempted_nik", req.NIK)
 
-	token, user, err := h.authService.Login(req.NIK, req.Password)
+	token, sessionJTI, user, err := h.authService.Login(req.NIK, req.Password)
 	if err != nil {
 		response.Error(c, http.StatusUnauthorized, err.Error(), "ERR_AUTH_FAILED", "")
 		return
 	}
 
-	// Catat aktivitas login ke audit log
+	// Catat aktivitas login ke audit log (wajib sukses sebelum menerbitkan token)
 	if h.auditLogService != nil {
-		if _, err := h.auditLogService.RecordLogin(&user.ID, user.Nama, user.GetNIK(), user.Role, c.ClientIP()); err != nil {
+		if _, err := h.auditLogService.RecordLogin(&user.ID, user.Nama, user.GetNIK(), user.Role, c.ClientIP(), sessionJTI); err != nil {
 			log.Printf("[AUDIT LOG ERROR] Gagal mencatat riwayat login: %v", err)
+			response.Error(c, http.StatusInternalServerError, "Gagal menginisialisasi sesi login", "ERR_AUDIT_LOG_FAILED", "")
+			return
 		}
 	}
 

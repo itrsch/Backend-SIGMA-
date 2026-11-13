@@ -1,13 +1,16 @@
 package router
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"server-room-auth/internal/handler"
 	"server-room-auth/internal/middleware"
 	"server-room-auth/internal/model"
+	"server-room-auth/internal/repository"
 	"server-room-auth/internal/service"
 	"server-room-auth/pkg/response"
 
@@ -26,6 +29,7 @@ func SetupRouter(
 	var helpdeskHandler *handler.HelpdeskHandler
 	var auditLogHandler *handler.AuditLogHandler
 	var auditLogService *service.AuditLogService
+	var customSessionChecker middleware.SessionChecker
 
 	for _, h := range extraHandlers {
 		switch v := h.(type) {
@@ -35,6 +39,8 @@ func SetupRouter(
 			auditLogHandler = v
 		case *service.AuditLogService:
 			auditLogService = v
+		case middleware.SessionChecker:
+			customSessionChecker = v
 		}
 	}
 	if helpdeskHandler == nil {
@@ -75,27 +81,108 @@ func SetupRouter(
 
 	// Rute terproteksi JWT
 	secure := api.Group("/secure")
-	secure.Use(middleware.AuthMiddleware())
+	var sessionChecker middleware.SessionChecker
+	if customSessionChecker != nil {
+		sessionChecker = customSessionChecker
+	} else if auditLogService != nil {
+		sessionChecker = auditLogService
+	}
+	secure.Use(middleware.AuthMiddleware(sessionChecker))
 	{
-		// Logout (Mendukung tombol logout manual maupun navigator.sendBeacon)
+		// Logout (Mendukung penutupan sesi manual maupun pemanggilan berulang secara idempoten)
 		secure.POST("/logout", func(c *gin.Context) {
-			userIDStr := c.GetString("user_id")
-			if userID, err := uuid.Parse(userIDStr); err == nil && auditLogService != nil {
-				_ = auditLogService.RecordLogout(userID)
+			jti := c.GetString("jti")
+			if jti != "" && auditLogService != nil {
+				_ = auditLogService.RecordLogoutByJTI(jti)
+			} else {
+				userIDStr := c.GetString("user_id")
+				if userID, err := uuid.Parse(userIDStr); err == nil && auditLogService != nil {
+					_ = auditLogService.RecordLogout(userID)
+				}
 			}
 			response.Success(c, http.StatusOK, "Logout berhasil.", nil)
 		})
 
-		// Ping Keep-Alive Heartbeat (Memperbarui waktu aktivitas terakhir di latar belakang)
-		pingHandler := func(c *gin.Context) {
+		// Ping Keep-Alive Heartbeat (Mendukung tab_id UUID dan legacy ping tanpa body)
+		handlePing := func(c *gin.Context) {
+			jti := c.GetString("jti")
+
+			// Jika request adalah POST dan memiliki body JSON
+			if c.Request.Method == http.MethodPost && c.Request.ContentLength > 0 {
+				var req struct {
+					TabID *string `json:"tab_id"`
+				}
+				if err := c.ShouldBindJSON(&req); err != nil {
+					response.Error(c, http.StatusBadRequest, "Format payload tidak valid (tab_id harus berupa UUID)", "ERR_INVALID_PAYLOAD", "")
+					return
+				}
+
+				if req.TabID != nil {
+					tabUUID, err := uuid.Parse(strings.TrimSpace(*req.TabID))
+					if err != nil || tabUUID == uuid.Nil {
+						response.Error(c, http.StatusBadRequest, "tab_id tidak valid (harus berupa UUID)", "ERR_INVALID_PAYLOAD", "")
+						return
+					}
+
+					if jti != "" && auditLogService != nil {
+						if err := auditLogService.RecordTabPing(jti, tabUUID); err != nil {
+							if errors.Is(err, repository.ErrSessionAlreadyClosed) {
+								response.Error(c, http.StatusUnauthorized, "Sesi anda telah berakhir atau ditutup", "ERR_SESSION_CLOSED", "")
+								return
+							}
+						}
+					}
+					response.Success(c, http.StatusOK, "pong", gin.H{"timestamp": time.Now().Unix()})
+					return
+				}
+			}
+
+			// Jalur legacy ping (GET atau POST tanpa tab_id)
+			if jti != "" && auditLogService != nil {
+				if isClosed, err := auditLogService.IsSessionClosed(jti); err == nil && isClosed {
+					response.Error(c, http.StatusUnauthorized, "Sesi anda telah berakhir atau ditutup", "ERR_SESSION_CLOSED", "")
+					return
+				}
+			}
 			userIDStr := c.GetString("user_id")
 			if userID, err := uuid.Parse(userIDStr); err == nil && auditLogService != nil {
 				_ = auditLogService.RecordActivity(userID)
 			}
 			response.Success(c, http.StatusOK, "pong", gin.H{"timestamp": time.Now().Unix()})
 		}
-		secure.GET("/ping", pingHandler)
-		secure.POST("/ping", pingHandler)
+		secure.GET("/ping", handlePing)
+		secure.POST("/ping", handlePing)
+
+		// Session Leave (Menandai tab telah ditutup sebelum window unload)
+		secure.POST("/session/leave", func(c *gin.Context) {
+			var req struct {
+				TabID string `json:"tab_id" binding:"required"`
+			}
+			if err := c.ShouldBindJSON(&req); err != nil {
+				response.Error(c, http.StatusBadRequest, "Format payload tidak valid (tab_id wajib diisi)", "ERR_INVALID_PAYLOAD", "")
+				return
+			}
+
+			tabUUID, err := uuid.Parse(strings.TrimSpace(req.TabID))
+			if err != nil || tabUUID == uuid.Nil {
+				response.Error(c, http.StatusBadRequest, "tab_id tidak valid (harus berupa UUID)", "ERR_INVALID_PAYLOAD", "")
+				return
+			}
+
+			jti := c.GetString("jti")
+			if jti != "" && auditLogService != nil {
+				if err := auditLogService.RecordTabLeave(jti, tabUUID); err != nil {
+					if errors.Is(err, repository.ErrSessionAlreadyClosed) {
+						response.Error(c, http.StatusUnauthorized, "Sesi anda telah berakhir atau ditutup", "ERR_SESSION_CLOSED", "")
+						return
+					}
+					response.Error(c, http.StatusInternalServerError, "Gagal menandai penutupan tab", "ERR_SESSION_LEAVE", err.Error())
+					return
+				}
+			}
+
+			response.Success(c, http.StatusOK, "Tab berhasil ditandai keluar", nil)
+		})
 
 		// 1. Dashboard (Semua 6 role)
 		dashboardRoles := []string{

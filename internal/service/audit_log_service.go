@@ -56,27 +56,34 @@ type AuditLogListResponse struct {
 	Pagination response.PaginationMeta `json:"pagination"`
 }
 
-// RecordLogin mencatat aktivitas login pengguna baru
-func (s *AuditLogService) RecordLogin(userID *uuid.UUID, name, nik, role, ipAddress string) (*model.AuditLog, error) {
+// RecordLogin mencatat aktivitas login pengguna baru beserta session_jti
+func (s *AuditLogService) RecordLogin(userID *uuid.UUID, name, nik, role, ipAddress string, sessionJTI ...string) (*model.AuditLog, error) {
 	cleanIP := strings.TrimSpace(ipAddress)
 	if cleanIP == "" || cleanIP == "::1" {
 		cleanIP = "127.0.0.1"
 	}
 
-	// Rekonsiliasi otomatis: tutup sesi lama milik user yang masih menggantung
+	// Rekonsiliasi otomatis: tutup sesi legacy lama milik user yang masih menggantung
 	if s.repo != nil && userID != nil && *userID != uuid.Nil {
 		_, _ = s.repo.ClosePreviousActiveSessions(*userID, time.Now())
 	}
 
+	var jtiPtr *string
+	if len(sessionJTI) > 0 && strings.TrimSpace(sessionJTI[0]) != "" {
+		cleaned := strings.TrimSpace(sessionJTI[0])
+		jtiPtr = &cleaned
+	}
+
 	newLog := &model.AuditLog{
-		ID:        uuid.New(),
-		UserID:    userID,
-		Name:      strings.TrimSpace(name),
-		NIK:       strings.TrimSpace(nik),
-		Role:      strings.TrimSpace(role),
-		IPAddress: cleanIP,
-		LoginAt:   time.Now(),
-		LogoutAt:  nil,
+		ID:         uuid.New(),
+		UserID:     userID,
+		SessionJTI: jtiPtr,
+		Name:       strings.TrimSpace(name),
+		NIK:        strings.TrimSpace(nik),
+		Role:       strings.TrimSpace(role),
+		IPAddress:  cleanIP,
+		LoginAt:    time.Now(),
+		LogoutAt:   nil,
 	}
 
 	if err := s.repo.Create(newLog); err != nil {
@@ -86,12 +93,52 @@ func (s *AuditLogService) RecordLogin(userID *uuid.UUID, name, nik, role, ipAddr
 	return newLog, nil
 }
 
-// RecordLogout memperbarui waktu logout untuk sesi aktif pengguna
+// RecordLogout memperbarui waktu logout untuk sesi aktif pengguna (legacy)
 func (s *AuditLogService) RecordLogout(userID uuid.UUID) error {
 	if s.repo == nil {
 		return nil
 	}
 	return s.repo.UpdateLogout(userID, time.Now())
+}
+
+// RecordLogoutByJTI menutup sesi berdasarkan session_jti token JWT
+func (s *AuditLogService) RecordLogoutByJTI(sessionJTI string) error {
+	if s == nil || s.repo == nil || sessionJTI == "" {
+		return nil
+	}
+	return s.repo.LogoutSessionByJTI(sessionJTI, time.Now())
+}
+
+// RecordTabPing mencatat atau memperbarui detak jantung (heartbeat) tab browser
+func (s *AuditLogService) RecordTabPing(sessionJTI string, tabID uuid.UUID) error {
+	if s == nil || s.repo == nil || sessionJTI == "" {
+		return nil
+	}
+	return s.repo.UpsertTabPresence(sessionJTI, tabID, time.Now())
+}
+
+// RecordTabLeave mencatat penutupan tab tanpa langsung mematikan audit log sesi
+func (s *AuditLogService) RecordTabLeave(sessionJTI string, tabID uuid.UUID) error {
+	if s == nil || s.repo == nil || sessionJTI == "" {
+		return nil
+	}
+	return s.repo.MarkTabLeave(sessionJTI, tabID, time.Now())
+}
+
+// IsSessionClosed memeriksa apakah sesi dengan session_jti sudah ditutup
+func (s *AuditLogService) IsSessionClosed(sessionJTI string) (bool, error) {
+	if s == nil || s.repo == nil || sessionJTI == "" {
+		return false, nil
+	}
+	return s.repo.IsSessionClosed(sessionJTI)
+}
+
+// ReapInactivePresences menyapu dan merekonsiliasi seluruh sesi yang tab presencenya sudah tidak aktif
+func (s *AuditLogService) ReapInactivePresences() (int64, error) {
+	if s == nil || s.repo == nil {
+		return 0, nil
+	}
+	return s.repo.ReapInactivePresences(time.Now())
 }
 
 // RecordActivity memperbarui waktu aktivitas terakhir sesi pengguna

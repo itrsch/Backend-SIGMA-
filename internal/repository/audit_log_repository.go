@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -10,6 +11,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
+
+var ErrSessionAlreadyClosed = errors.New("sesi sudah berakhir atau ditutup")
 
 type AuditLogRepository struct {
 	db *gorm.DB
@@ -49,10 +52,10 @@ func (r *AuditLogRepository) UpdateLastActivity(userID uuid.UUID, activityTime t
 		Update("updated_at", activityTime).Error
 }
 
-// ClosePreviousActiveSessions menutup seluruh sesi lama user yang belum ditutup sebelum sesi baru dibuat
+// ClosePreviousActiveSessions menutup seluruh sesi lama user legacy (tanpa jti) yang belum ditutup
 func (r *AuditLogRepository) ClosePreviousActiveSessions(userID uuid.UUID, fallbackLogoutTime time.Time) (int64, error) {
 	var unclosed []model.AuditLog
-	err := r.db.Where("user_id = ? AND logout_at IS NULL", userID).Order("login_at ASC").Find(&unclosed).Error
+	err := r.db.Where("user_id = ? AND logout_at IS NULL AND session_jti IS NULL", userID).Order("login_at ASC").Find(&unclosed).Error
 	if err != nil || len(unclosed) == 0 {
 		return 0, err
 	}
@@ -89,10 +92,10 @@ func (r *AuditLogRepository) ClosePreviousActiveSessions(userID uuid.UUID, fallb
 	return affected, nil
 }
 
-// ReconcileHistoricalSessions membersihkan dan merekonsiliasi seluruh sesi menggantung di masa lalu
+// ReconcileHistoricalSessions membersihkan dan merekonsiliasi seluruh sesi legacy menggantung di masa lalu
 func (r *AuditLogRepository) ReconcileHistoricalSessions() (int64, error) {
 	var unclosed []model.AuditLog
-	err := r.db.Where("logout_at IS NULL").Order("user_id ASC, login_at ASC").Find(&unclosed).Error
+	err := r.db.Where("logout_at IS NULL AND session_jti IS NULL").Order("user_id ASC, login_at ASC").Find(&unclosed).Error
 	if err != nil || len(unclosed) == 0 {
 		return 0, err
 	}
@@ -179,6 +182,263 @@ func (r *AuditLogRepository) ReapExpiredSessions(maxDuration time.Duration) (int
 		}
 	}
 	return affected, nil
+}
+
+// FindSessionByJTI mencari data audit log berdasarkan session_jti
+func (r *AuditLogRepository) FindSessionByJTI(sessionJTI string) (*model.AuditLog, error) {
+	if r == nil || r.db == nil || sessionJTI == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	var log model.AuditLog
+	err := r.db.Where("session_jti = ?", sessionJTI).First(&log).Error
+	if err != nil {
+		return nil, err
+	}
+	return &log, nil
+}
+
+// IsSessionClosed memeriksa apakah sesi dengan session_jti sudah ditutup (logout_at != nil)
+func (r *AuditLogRepository) IsSessionClosed(sessionJTI string) (bool, error) {
+	if r == nil || r.db == nil || sessionJTI == "" {
+		return false, nil
+	}
+	var log model.AuditLog
+	err := r.db.Select("id, logout_at").Where("session_jti = ?", sessionJTI).First(&log).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return log.LogoutAt != nil, nil
+}
+
+// UpsertTabPresence memperbarui heartbeat atau meregistrasikan tab baru untuk sesi
+func (r *AuditLogRepository) UpsertTabPresence(sessionJTI string, tabID uuid.UUID, seenAt time.Time) error {
+	if r == nil || r.db == nil || sessionJTI == "" || tabID == uuid.Nil {
+		return nil
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var auditLog model.AuditLog
+		if err := tx.Set("gorm:query_option", "FOR UPDATE").Where("session_jti = ?", sessionJTI).First(&auditLog).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		if auditLog.LogoutAt != nil {
+			return ErrSessionAlreadyClosed
+		}
+
+		var presence model.SessionPresence
+		err := tx.Where("session_jti = ? AND tab_id = ?", sessionJTI, tabID).First(&presence).Error
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				newPresence := model.SessionPresence{
+					ID:         uuid.New(),
+					SessionJTI: sessionJTI,
+					TabID:      tabID,
+					LastSeenAt: seenAt,
+					ClosedAt:   nil,
+				}
+				if err := tx.Create(&newPresence).Error; err != nil {
+					return err
+				}
+			} else {
+				return err
+			}
+		} else {
+			if err := tx.Model(&presence).Updates(map[string]interface{}{
+				"last_seen_at": seenAt,
+				"closed_at":    nil,
+			}).Error; err != nil {
+				return err
+			}
+		}
+
+		return tx.Model(&auditLog).Update("updated_at", seenAt).Error
+	})
+}
+
+// MarkTabLeave menandai tab telah ditutup tanpa langsung menutup audit log sesi
+func (r *AuditLogRepository) MarkTabLeave(sessionJTI string, tabID uuid.UUID, closedAt time.Time) error {
+	if r == nil || r.db == nil || sessionJTI == "" || tabID == uuid.Nil {
+		return nil
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var auditLog model.AuditLog
+		if err := tx.Set("gorm:query_option", "FOR UPDATE").Where("session_jti = ?", sessionJTI).First(&auditLog).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		if auditLog.LogoutAt != nil {
+			return ErrSessionAlreadyClosed
+		}
+
+		var presence model.SessionPresence
+		err := tx.Where("session_jti = ? AND tab_id = ?", sessionJTI, tabID).First(&presence).Error
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				newPresence := model.SessionPresence{
+					ID:         uuid.New(),
+					SessionJTI: sessionJTI,
+					TabID:      tabID,
+					LastSeenAt: closedAt,
+					ClosedAt:   &closedAt,
+				}
+				return tx.Create(&newPresence).Error
+			}
+			return err
+		}
+
+		// Request leave duplikat tidak boleh menggeser closed_at yang sudah ada
+		if presence.ClosedAt == nil {
+			return tx.Model(&presence).Update("closed_at", closedAt).Error
+		}
+		return nil
+	})
+}
+
+// LogoutSessionByJTI menutup sesi audit log dan menandai seluruh tab presence selesai (idempoten)
+func (r *AuditLogRepository) LogoutSessionByJTI(sessionJTI string, logoutTime time.Time) error {
+	if r == nil || r.db == nil || sessionJTI == "" {
+		return nil
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var auditLog model.AuditLog
+		if err := tx.Set("gorm:query_option", "FOR UPDATE").Where("session_jti = ?", sessionJTI).First(&auditLog).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+
+		// Idempoten: tutup jika belum ditutup, pertahankan jika sudah ada logout_at pertama
+		if auditLog.LogoutAt == nil {
+			if err := tx.Model(&auditLog).Update("logout_at", logoutTime).Error; err != nil {
+				return err
+			}
+		}
+
+		return tx.Model(&model.SessionPresence{}).
+			Where("session_jti = ? AND closed_at IS NULL", sessionJTI).
+			Update("closed_at", logoutTime).Error
+	})
+}
+
+// ReapInactivePresences menyapu seluruh sesi modern dengan jti yang tidak memiliki tab aktif
+func (r *AuditLogRepository) ReapInactivePresences(now time.Time) (int64, error) {
+	if r == nil || r.db == nil {
+		return 0, nil
+	}
+
+	var activeSessions []model.AuditLog
+	err := r.db.Where("logout_at IS NULL AND session_jti IS NOT NULL").Find(&activeSessions).Error
+	if err != nil || len(activeSessions) == 0 {
+		return 0, err
+	}
+
+	var closedCount int64
+	for _, s := range activeSessions {
+		sessionCopy := s
+		err := r.db.Transaction(func(tx *gorm.DB) error {
+			var log model.AuditLog
+			if err := tx.Set("gorm:query_option", "FOR UPDATE").Where("id = ?", sessionCopy.ID).First(&log).Error; err != nil {
+				return err
+			}
+			if log.LogoutAt != nil || log.SessionJTI == nil {
+				return nil
+			}
+
+			jti := *log.SessionJTI
+
+			// 1. Kedaluwarsa JWT (24 jam)
+			if now.Sub(log.LoginAt) > 24*time.Hour {
+				closeTime := log.LoginAt.Add(24 * time.Hour)
+				if closeTime.After(now) {
+					closeTime = now
+				}
+				if err := tx.Model(&log).Update("logout_at", closeTime).Error; err != nil {
+					return err
+				}
+				_ = tx.Model(&model.SessionPresence{}).Where("session_jti = ? AND closed_at IS NULL", jti).Update("closed_at", closeTime).Error
+				closedCount++
+				return nil
+			}
+
+			var presences []model.SessionPresence
+			if err := tx.Where("session_jti = ?", jti).Find(&presences).Error; err != nil {
+				return err
+			}
+
+			// 2. Belum ada tab sama sekali (baru login)
+			if len(presences) == 0 {
+				if now.Sub(log.LoginAt) > 120*time.Second {
+					if err := tx.Model(&log).Update("logout_at", log.LoginAt).Error; err != nil {
+						return err
+					}
+					closedCount++
+				}
+				return nil
+			}
+
+			// 3. Ada rekaman tab presence
+			var activeTabCount int
+			var maxClosedAt *time.Time
+			maxActivity := log.LoginAt
+
+			for _, p := range presences {
+				if p.LastSeenAt.After(maxActivity) {
+					maxActivity = p.LastSeenAt
+				}
+				if p.ClosedAt != nil {
+					if p.ClosedAt.After(maxActivity) {
+						maxActivity = *p.ClosedAt
+					}
+					if maxClosedAt == nil || p.ClosedAt.After(*maxClosedAt) {
+						maxClosedAt = p.ClosedAt
+					}
+				}
+
+				// Tab aktif: closed_at == nil DAN heartbeat <= 120 detik
+				if p.ClosedAt == nil && now.Sub(p.LastSeenAt) <= 120*time.Second {
+					activeTabCount++
+				}
+			}
+
+			// Selama ada minimal satu tab aktif, jangan tutup sesi
+			if activeTabCount > 0 {
+				return nil
+			}
+
+			// Jika semua tab telah leave, tunggu minimal 15 detik sejak leave terakhir
+			if maxClosedAt != nil && now.Sub(*maxClosedAt) < 15*time.Second {
+				return nil
+			}
+
+			// Batasi maxActivity antara LoginAt dan now
+			if maxActivity.Before(log.LoginAt) {
+				maxActivity = log.LoginAt
+			}
+			if maxActivity.After(now) {
+				maxActivity = now
+			}
+
+			if err := tx.Model(&log).Update("logout_at", maxActivity).Error; err != nil {
+				return err
+			}
+			_ = tx.Model(&model.SessionPresence{}).Where("session_jti = ? AND closed_at IS NULL", jti).Update("closed_at", maxActivity).Error
+			closedCount++
+			return nil
+		})
+		if err != nil {
+			continue
+		}
+	}
+
+	return closedCount, nil
 }
 
 // Ambil daftar audit log dengan filter pencarian, role, rentang tanggal, dan paginasi

@@ -18,33 +18,35 @@ func NewAuthService(repo *repository.UserRepository) *AuthService {
 	return &AuthService{userRepo: repo}
 }
 
-func (s *AuthService) Login(nik, password string) (string, *model.User, error) {
+func (s *AuthService) Login(nik, password string) (string, string, *model.User, error) {
 	// Cek NIK
 	user, err := s.userRepo.FindByNIK(nik)
 	if err != nil {
-		return "", nil, errors.New("NIK yang anda masukkan tidak terdaftar")
+		return "", "", nil, errors.New("NIK yang anda masukkan tidak terdaftar")
 	}
 
 	// Cek status akun aktif
 	if !user.IsActive {
-		return "", nil, errors.New("Akun pengguna sedang dinonaktifkan")
+		return "", "", nil, errors.New("Akun pengguna sedang dinonaktifkan")
 	}
 
 	// Cek password
 	if user.PasswordHash == "" || !utils.CheckPasswordHash(password, user.PasswordHash) {
-		return "", nil, errors.New("Password yang anda masukkan salah")
+		return "", "", nil, errors.New("Password yang anda masukkan salah")
 	}
 
 	// Update waktu login terakhir
 	now := time.Now()
 	user.LastLogin = &now
-	_ = s.userRepo.UpdateUser(user)
-
-	// Buat token sesi
-	token, err := jwt.GenerateJWT(user.GetNIK(), user.Role, user.ID.String())
-	if err != nil {
-		return "", nil, errors.New("Gagal menghasilkan token sesi")
+	if err := s.userRepo.UpdateUser(user); err != nil {
+		return "", "", nil, errors.New("Gagal memperbarui waktu login terakhir pengguna")
 	}
 
-	return token, user, nil
+	// Buat token sesi beserta jti sesi
+	token, sessionJTI, err := jwt.GenerateJWTWithJTI(user.GetNIK(), user.Role, user.ID.String())
+	if err != nil {
+		return "", "", nil, errors.New("Gagal menghasilkan token sesi")
+	}
+
+	return token, sessionJTI, user, nil
 }

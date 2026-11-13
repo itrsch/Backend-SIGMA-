@@ -39,6 +39,7 @@ func main() {
 		&model.HelpdeskTicket{},
 		&model.HelpdeskTicketHistory{},
 		&model.AuditLog{},
+		&model.SessionPresence{},
 		&model.AccessLog{},
 	); err != nil {
 		log.Fatalf("Gagal migrasi skema database: %v", err)
@@ -111,6 +112,25 @@ func main() {
 		}
 	}()
 
+	// 4b. Background session checker setiap 15 detik untuk memantau tab presence dan menutup sesi ditinggalkan
+	stopPresenceReaper := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				if auditLogService != nil {
+					if reapedCount, err := auditLogService.ReapInactivePresences(); err == nil && reapedCount > 0 {
+						log.Printf("[AUDIT LOG REAPER] Otomatis menutup %d sesi tab yang sudah tidak aktif", reapedCount)
+					}
+				}
+			case <-stopPresenceReaper:
+				return
+			}
+		}
+	}()
+
 	// 5. Setup router dan HTTP server
 	r := router.SetupRouter(authHandler, sensorHandler, accessLogHandler, userHandler, helpdeskHandler, auditLogHandler, auditLogService)
 
@@ -134,6 +154,7 @@ func main() {
 
 	log.Println("Mematikan server secara aman (graceful shutdown)...")
 	close(stopReaper)
+	close(stopPresenceReaper)
 	mqttSubscriber.Stop()
 	telegramBot.Stop()
 	telegramReminder.Stop()

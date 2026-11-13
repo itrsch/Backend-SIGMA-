@@ -3,6 +3,7 @@ package router_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"server-room-auth/internal/handler"
@@ -147,5 +148,140 @@ func TestRBACMatrix(t *testing.T) {
 				t.Errorf("%s: Expected status %d, got %d", tt.name, tt.expectedStatus, w.Code)
 			}
 		})
+	}
+}
+
+type mockSessionChecker struct {
+	closedSessions map[string]bool
+}
+
+func (m *mockSessionChecker) IsSessionClosed(sessionJTI string) (bool, error) {
+	if m == nil || m.closedSessions == nil {
+		return false, nil
+	}
+	return m.closedSessions[sessionJTI], nil
+}
+
+func TestSessionPresenceAndLifecycleEndpoints(t *testing.T) {
+	r := setupTestRouter()
+	authHeader := getAuthHeader("Super Admin")
+
+	// 1. POST /api/secure/ping dengan tab_id UUID valid -> 200 OK
+	validBody := `{"tab_id":"550e8400-e29b-41d4-a716-446655440000"}`
+	req, _ := http.NewRequest("POST", "/api/secure/ping", strings.NewReader(validBody))
+	req.Header.Set("Authorization", authHeader)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Errorf("POST /api/secure/ping valid tab_id expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 2. POST /api/secure/ping dengan tab_id bukan UUID -> 400 Bad Request
+	invalidBody := `{"tab_id":"bukan-uuid"}`
+	req, _ = http.NewRequest("POST", "/api/secure/ping", strings.NewReader(invalidBody))
+	req.Header.Set("Authorization", authHeader)
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("POST /api/secure/ping invalid tab_id expected 400, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 3. POST /api/secure/session/leave dengan tab_id UUID valid -> 200 OK
+	req, _ = http.NewRequest("POST", "/api/secure/session/leave", strings.NewReader(validBody))
+	req.Header.Set("Authorization", authHeader)
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Errorf("POST /api/secure/session/leave valid tab_id expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 4. POST /api/secure/session/leave dengan tab_id bukan UUID -> 400 Bad Request
+	req, _ = http.NewRequest("POST", "/api/secure/session/leave", strings.NewReader(invalidBody))
+	req.Header.Set("Authorization", authHeader)
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("POST /api/secure/session/leave invalid tab_id expected 400, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 5. POST /api/secure/session/leave tanpa body -> 400 Bad Request
+	req, _ = http.NewRequest("POST", "/api/secure/session/leave", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", authHeader)
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("POST /api/secure/session/leave empty body expected 400, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 6. POST /api/secure/logout idempoten (panggilan pertama & kedua tetap 200)
+	for i := 1; i <= 2; i++ {
+		req, _ = http.NewRequest("POST", "/api/secure/logout", nil)
+		req.Header.Set("Authorization", authHeader)
+		w = httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Errorf("POST /api/secure/logout iteration %d expected 200, got %d: %s", i, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestClosedSessionRejection(t *testing.T) {
+	jwt.InitJWTSecret("test-secret-key-1234567890123456")
+	closedJTI := "session-closed-123"
+	token, err := jwt.GenerateJWTWithCustomJTI("12345", "Super Admin", closedJTI)
+	if err != nil {
+		t.Fatalf("failed to generate jwt: %v", err)
+	}
+	closedAuthHeader := "Bearer " + token
+
+	checker := &mockSessionChecker{
+		closedSessions: map[string]bool{
+			closedJTI: true,
+		},
+	}
+
+	r := router.SetupRouter(&handler.AuthHandler{}, &handler.SensorHandler{}, &handler.AccessLogHandler{}, &handler.UserHandler{}, checker)
+
+	// 1. GET Dashboard pada sesi tertutup -> Wajib 401 Unauthorized
+	req, _ := http.NewRequest("GET", "/api/secure/dashboard/status", nil)
+	req.Header.Set("Authorization", closedAuthHeader)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("Closed session dashboard expected 401, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 2. POST Ping pada sesi tertutup -> Wajib 401 Unauthorized
+	req, _ = http.NewRequest("POST", "/api/secure/ping", strings.NewReader(`{"tab_id":"550e8400-e29b-41d4-a716-446655440000"}`))
+	req.Header.Set("Authorization", closedAuthHeader)
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("Closed session ping expected 401, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 3. POST Leave pada sesi tertutup -> Wajib 401 Unauthorized
+	req, _ = http.NewRequest("POST", "/api/secure/session/leave", strings.NewReader(`{"tab_id":"550e8400-e29b-41d4-a716-446655440000"}`))
+	req.Header.Set("Authorization", closedAuthHeader)
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("Closed session leave expected 401, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 4. POST Logout pada sesi tertutup -> Pengecualian Idempoten (Tetap 200 OK)
+	req, _ = http.NewRequest("POST", "/api/secure/logout", nil)
+	req.Header.Set("Authorization", closedAuthHeader)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Errorf("Closed session logout exception expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 }
