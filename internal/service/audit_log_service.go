@@ -56,16 +56,11 @@ type AuditLogListResponse struct {
 	Pagination response.PaginationMeta `json:"pagination"`
 }
 
-// RecordLogin mencatat aktivitas login pengguna baru beserta session_jti
+// RecordLogin mencatat aktivitas login pengguna baru beserta session_jti dan menutup sesi sebelumnya secara atomik
 func (s *AuditLogService) RecordLogin(userID *uuid.UUID, name, nik, role, ipAddress string, sessionJTI ...string) (*model.AuditLog, error) {
 	cleanIP := strings.TrimSpace(ipAddress)
 	if cleanIP == "" || cleanIP == "::1" {
 		cleanIP = "127.0.0.1"
-	}
-
-	// Rekonsiliasi otomatis: tutup sesi legacy lama milik user yang masih menggantung
-	if s.repo != nil && userID != nil && *userID != uuid.Nil {
-		_, _ = s.repo.ClosePreviousActiveSessions(*userID, time.Now())
 	}
 
 	var jtiPtr *string
@@ -73,6 +68,8 @@ func (s *AuditLogService) RecordLogin(userID *uuid.UUID, name, nik, role, ipAddr
 		cleaned := strings.TrimSpace(sessionJTI[0])
 		jtiPtr = &cleaned
 	}
+
+	loginTime := time.Now()
 
 	newLog := &model.AuditLog{
 		ID:         uuid.New(),
@@ -82,12 +79,21 @@ func (s *AuditLogService) RecordLogin(userID *uuid.UUID, name, nik, role, ipAddr
 		NIK:        strings.TrimSpace(nik),
 		Role:       strings.TrimSpace(role),
 		IPAddress:  cleanIP,
-		LoginAt:    time.Now(),
+		LoginAt:    loginTime,
 		LogoutAt:   nil,
 	}
 
-	if err := s.repo.Create(newLog); err != nil {
-		return nil, fmt.Errorf("gagal mencatat audit login: %w", err)
+	if s != nil && s.repo != nil {
+		if userID != nil && *userID != uuid.Nil {
+			// Penggantian sesi aktif secara atomik dan serial dengan database row lock
+			if err := s.repo.ReplaceActiveSessionTx(*userID, newLog, loginTime); err != nil {
+				return nil, fmt.Errorf("gagal memproses sesi login: %w", err)
+			}
+		} else {
+			if err := s.repo.Create(newLog); err != nil {
+				return nil, fmt.Errorf("gagal mencatat audit login: %w", err)
+			}
+		}
 	}
 
 	return newLog, nil

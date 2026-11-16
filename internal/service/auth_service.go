@@ -2,7 +2,6 @@ package service
 
 import (
 	"errors"
-	"time"
 
 	"server-room-auth/internal/model"
 	"server-room-auth/internal/repository"
@@ -33,13 +32,6 @@ func (s *AuthService) Login(nik, password string) (string, string, *model.User, 
 	// Cek password
 	if user.PasswordHash == "" || !utils.CheckPasswordHash(password, user.PasswordHash) {
 		return "", "", nil, errors.New("Password yang anda masukkan salah")
-	}
-
-	// Update waktu login terakhir
-	now := time.Now()
-	user.LastLogin = &now
-	if err := s.userRepo.UpdateUser(user); err != nil {
-		return "", "", nil, errors.New("Gagal memperbarui waktu login terakhir pengguna")
 	}
 
 	// Buat token sesi beserta jti sesi

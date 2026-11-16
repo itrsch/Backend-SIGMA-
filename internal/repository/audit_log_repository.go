@@ -2,6 +2,7 @@ package repository
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var ErrSessionAlreadyClosed = errors.New("sesi sudah berakhir atau ditutup")
@@ -31,7 +33,7 @@ func (r *AuditLogRepository) Create(log *model.AuditLog) error {
 	return r.db.Create(log).Error
 }
 
-// Catat waktu logout untuk sesi user yang masih aktif
+// Catat waktu logout untuk sesi user yang masih aktif (idempoten)
 func (r *AuditLogRepository) UpdateLogout(userID uuid.UUID, logoutTime time.Time) error {
 	var latestActive model.AuditLog
 	err := r.db.Where("user_id = ? AND logout_at IS NULL", userID).
@@ -39,10 +41,82 @@ func (r *AuditLogRepository) UpdateLogout(userID uuid.UUID, logoutTime time.Time
 		First(&latestActive).Error
 
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
 		return err
 	}
 
 	return r.db.Model(&latestActive).Update("logout_at", logoutTime).Error
+}
+
+// ReplaceActiveSessionTx menutup seluruh sesi aktif sebelumnya milik user dan membuat sesi baru secara atomik dalam satu transaksi
+func (r *AuditLogRepository) ReplaceActiveSessionTx(userID uuid.UUID, newLog *model.AuditLog, loginTime time.Time) error {
+	if r == nil || r.db == nil {
+		return errors.New("koneksi database bernilai nil")
+	}
+
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		// 1. Serialisasi login bersamaan: kunci baris user dengan FOR UPDATE
+		var user model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", userID).First(&user).Error; err != nil {
+			return fmt.Errorf("gagal mengunci data pengguna untuk sesi: %w", err)
+		}
+
+		// 2. Cari seluruh sesi aktif milik user ini yang belum ditutup (logout_at IS NULL)
+		var activeSessions []model.AuditLog
+		if err := tx.Where("user_id = ? AND logout_at IS NULL", userID).Find(&activeSessions).Error; err != nil {
+			return fmt.Errorf("gagal memeriksa sesi aktif sebelumnya: %w", err)
+		}
+
+		// 3. Tutup seluruh sesi aktif sebelumnya menggunakan waktu login baru (loginTime)
+		if len(activeSessions) > 0 {
+			var activeJTIs []string
+			var activeIDs []uuid.UUID
+			for _, s := range activeSessions {
+				activeIDs = append(activeIDs, s.ID)
+				if s.SessionJTI != nil && *s.SessionJTI != "" {
+					activeJTIs = append(activeJTIs, *s.SessionJTI)
+				}
+			}
+
+			// Update logout_at = loginTime untuk semua sesi aktif sebelumnya
+			if err := tx.Model(&model.AuditLog{}).
+				Where("id IN (?) AND logout_at IS NULL", activeIDs).
+				Updates(map[string]interface{}{
+					"logout_at":  loginTime,
+					"updated_at": loginTime,
+				}).Error; err != nil {
+				return fmt.Errorf("gagal menutup sesi aktif sebelumnya: %w", err)
+			}
+
+			// Tutup seluruh tab presence yang masih terbuka dari sesi-sesi tersebut
+			if len(activeJTIs) > 0 {
+				if err := tx.Model(&model.SessionPresence{}).
+					Where("session_jti IN (?) AND closed_at IS NULL", activeJTIs).
+					Updates(map[string]interface{}{
+						"closed_at":    loginTime,
+						"last_seen_at": loginTime,
+					}).Error; err != nil {
+					return fmt.Errorf("gagal menutup presence tab sesi sebelumnya: %w", err)
+				}
+			}
+		}
+
+		// 4. Masukkan audit log sesi baru
+		newLog.LoginAt = loginTime
+		newLog.LogoutAt = nil
+		if err := tx.Create(newLog).Error; err != nil {
+			return fmt.Errorf("gagal menyimpan sesi login baru: %w", err)
+		}
+
+		// 5. Update last_login pada user secara atomik
+		if err := tx.Model(&model.User{}).Where("id = ?", userID).Update("last_login", loginTime).Error; err != nil {
+			return fmt.Errorf("gagal memperbarui last_login pengguna: %w", err)
+		}
+
+		return nil
+	})
 }
 
 // UpdateLastActivity memperbarui waktu aktivitas terakhir untuk sesi aktif user
