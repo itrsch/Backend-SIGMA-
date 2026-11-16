@@ -240,6 +240,27 @@ func (h *SensorHandler) GetAlarms(c *gin.Context) {
 	response.Success(c, http.StatusOK, "Daftar alarm/peringatan berhasil dimuat", alarms)
 }
 
+// GetActiveCriticalAlarm mengambil data alarm kritis aktif terbaru untuk modal popup
+func (h *SensorHandler) GetActiveCriticalAlarm(c *gin.Context) {
+	if h.sensorService == nil {
+		response.Success(c, http.StatusOK, "Tidak ada alarm kritis aktif saat ini", nil)
+		return
+	}
+
+	alarm, err := h.sensorService.GetActiveCriticalAlarm()
+	if err != nil {
+		response.Error(c, http.StatusInternalServerError, "Gagal memuat alarm kritis aktif", "ERR_FETCH_ACTIVE_ALARM", err.Error())
+		return
+	}
+
+	if alarm == nil {
+		response.Success(c, http.StatusOK, "Tidak ada alarm kritis aktif saat ini", nil)
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Data alarm kritis aktif berhasil dimuat", alarm)
+}
+
 // Ambil data tabel Manajemen Sensor
 func (h *SensorHandler) GetSensorManagement(c *gin.Context) {
 	if h.sensorService == nil {

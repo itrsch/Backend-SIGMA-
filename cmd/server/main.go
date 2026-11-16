@@ -49,7 +49,6 @@ func main() {
 	database.SeedUsers()
 	database.SeedSensors()
 	database.SeedHelpdeskTickets()
-	database.SeedAuditLogs()
 
 	// 3. Inisialisasi dependency injection
 	userRepo := repository.NewUserRepository()

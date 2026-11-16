@@ -52,10 +52,10 @@ func (r *AuditLogRepository) UpdateLastActivity(userID uuid.UUID, activityTime t
 		Update("updated_at", activityTime).Error
 }
 
-// ClosePreviousActiveSessions menutup seluruh sesi lama user legacy (tanpa jti) yang belum ditutup
+// ClosePreviousActiveSessions menutup seluruh sesi aktif sebelumnya milik user yang belum ditutup
 func (r *AuditLogRepository) ClosePreviousActiveSessions(userID uuid.UUID, fallbackLogoutTime time.Time) (int64, error) {
 	var unclosed []model.AuditLog
-	err := r.db.Where("user_id = ? AND logout_at IS NULL AND session_jti IS NULL", userID).Order("login_at ASC").Find(&unclosed).Error
+	err := r.db.Where("user_id = ? AND logout_at IS NULL", userID).Order("login_at ASC").Find(&unclosed).Error
 	if err != nil || len(unclosed) == 0 {
 		return 0, err
 	}
@@ -87,15 +87,20 @@ func (r *AuditLogRepository) ClosePreviousActiveSessions(userID uuid.UUID, fallb
 		}
 		if err := r.db.Model(&model.AuditLog{}).Where("id = ?", curr.ID).Update("logout_at", closeTime).Error; err == nil {
 			affected++
+			if curr.SessionJTI != nil && *curr.SessionJTI != "" {
+				_ = r.db.Model(&model.SessionPresence{}).
+					Where("session_jti = ? AND closed_at IS NULL", *curr.SessionJTI).
+					Update("closed_at", closeTime).Error
+			}
 		}
 	}
 	return affected, nil
 }
 
-// ReconcileHistoricalSessions membersihkan dan merekonsiliasi seluruh sesi legacy menggantung di masa lalu
+// ReconcileHistoricalSessions membersihkan dan merekonsiliasi seluruh sesi menggantung di masa lalu
 func (r *AuditLogRepository) ReconcileHistoricalSessions() (int64, error) {
 	var unclosed []model.AuditLog
-	err := r.db.Where("logout_at IS NULL AND session_jti IS NULL").Order("user_id ASC, login_at ASC").Find(&unclosed).Error
+	err := r.db.Where("logout_at IS NULL").Order("user_id ASC, login_at ASC").Find(&unclosed).Error
 	if err != nil || len(unclosed) == 0 {
 		return 0, err
 	}
@@ -131,6 +136,11 @@ func (r *AuditLogRepository) ReconcileHistoricalSessions() (int64, error) {
 				}
 				if err := r.db.Model(&model.AuditLog{}).Where("id = ?", curr.ID).Update("logout_at", closeTime).Error; err == nil {
 					affected++
+					if curr.SessionJTI != nil && *curr.SessionJTI != "" {
+						_ = r.db.Model(&model.SessionPresence{}).
+							Where("session_jti = ? AND closed_at IS NULL", *curr.SessionJTI).
+							Update("closed_at", closeTime).Error
+					}
 				}
 			} else {
 				// Sesi terakhir dari user ini: tutup jika beda hari atau > 24 jam
@@ -141,6 +151,11 @@ func (r *AuditLogRepository) ReconcileHistoricalSessions() (int64, error) {
 					}
 					if err := r.db.Model(&model.AuditLog{}).Where("id = ?", curr.ID).Update("logout_at", closeTime).Error; err == nil {
 						affected++
+						if curr.SessionJTI != nil && *curr.SessionJTI != "" {
+							_ = r.db.Model(&model.SessionPresence{}).
+								Where("session_jti = ? AND closed_at IS NULL", *curr.SessionJTI).
+								Update("closed_at", closeTime).Error
+						}
 					}
 				}
 			}
@@ -155,6 +170,11 @@ func (r *AuditLogRepository) ReconcileHistoricalSessions() (int64, error) {
 			}
 			if err := r.db.Model(&model.AuditLog{}).Where("id = ?", l.ID).Update("logout_at", closeTime).Error; err == nil {
 				affected++
+				if l.SessionJTI != nil && *l.SessionJTI != "" {
+					_ = r.db.Model(&model.SessionPresence{}).
+						Where("session_jti = ? AND closed_at IS NULL", *l.SessionJTI).
+						Update("closed_at", closeTime).Error
+				}
 			}
 		}
 	}
@@ -179,6 +199,11 @@ func (r *AuditLogRepository) ReapExpiredSessions(maxDuration time.Duration) (int
 		}
 		if err := r.db.Model(&model.AuditLog{}).Where("id = ?", log.ID).Update("logout_at", closeTime).Error; err == nil {
 			affected++
+			if log.SessionJTI != nil && *log.SessionJTI != "" {
+				_ = r.db.Model(&model.SessionPresence{}).
+					Where("session_jti = ? AND closed_at IS NULL", *log.SessionJTI).
+					Update("closed_at", closeTime).Error
+			}
 		}
 	}
 	return affected, nil

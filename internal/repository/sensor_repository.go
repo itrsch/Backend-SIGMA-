@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -331,6 +332,37 @@ func (r *SensorRepository) GetAlarms(status string, limit int) ([]model.Alarm, e
 	}
 	err := query.Find(&alarms).Error
 	return alarms, err
+}
+
+// GetActiveCriticalAlarm mengambil satu alarm kritis aktif terbaru yang belum ditugaskan kepada PIC
+func (r *SensorRepository) GetActiveCriticalAlarm() (*model.Alarm, *model.HelpdeskTicket, error) {
+	var alarms []model.Alarm
+	err := r.db.Preload("Sensor").Preload("SensorTelemetry").
+		Where("status = ? AND alarm_level = ?", model.AlarmStatusAktif, model.SeverityKritis).
+		Order("triggered_at desc").
+		Limit(10).
+		Find(&alarms).Error
+	if err != nil || len(alarms) == 0 {
+		return nil, nil, err
+	}
+
+	for i := range alarms {
+		var ticket model.HelpdeskTicket
+		errTicket := r.db.Where("alarm_id = ?", alarms[i].ID).Order("created_at desc").First(&ticket).Error
+		if errTicket != nil && !errors.Is(errTicket, gorm.ErrRecordNotFound) {
+			continue
+		}
+		// Jika belum ada tiket, kembalikan alarm ini
+		if errors.Is(errTicket, gorm.ErrRecordNotFound) || ticket.ID == uuid.Nil {
+			return &alarms[i], nil, nil
+		}
+		// Jika tiket masih belum ditugaskan (AssignedTo == nil) dan statusnya Aktif
+		if ticket.AssignedTo == nil && ticket.Status != model.TicketStatusSelesai && ticket.Status != "Selesai" {
+			return &alarms[i], &ticket, nil
+		}
+	}
+
+	return nil, nil, nil
 }
 
 // Ambil alarm berdasarkan daftar ID telemetri

@@ -511,19 +511,19 @@ func SeedUsers() {
 	passGuest, _ := utils.HashPassword("guest123")
 
 	users := []model.User{
-		{ID: uuid.New(), NIK: "0421.00005", Nama: "ARIFIN EFENDI", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeInternal, NoHP: "081233109975", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0421.00005")},
-		{ID: uuid.New(), NIK: "0621.00016", Nama: "RAHMAT RIYANTO", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "082139599950", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0621.00016")},
-		{ID: uuid.New(), NIK: "0621.00015", Nama: "MOCHAMAD RONI", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "085311048313", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0621.00015")},
-		{ID: uuid.New(), NIK: "0220.02202", Nama: "SUHARTONO", Jabatan: "Koordinator-Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "085784536927", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0220.02202")},
-		{ID: uuid.New(), NIK: "0222.00055", Nama: "MOCH. JAILANI", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "081238904343", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0222.00055")},
-		{ID: uuid.New(), NIK: "0222.00052", Nama: "HADI WIJAYA", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "082336726008", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0222.00052")},
-		{ID: uuid.New(), NIK: "0422.00067", Nama: "BELLA KURNIA CRISTA", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "085943441801", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0422.00067")},
-		{ID: uuid.New(), NIK: "0224.00096", Nama: "RISKI ADI PUTRA", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeInternal, NoHP: "081252532093", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0224.00096")},
-		{ID: uuid.New(), NIK: "1024.00109", Nama: "GESTI HOLILA", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "089530367474", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("1024.00109")},
+		{ID: uuid.New(), NIK: "0421.00005", Nama: "Arifin Efendi", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeInternal, NoHP: "081233109975", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0421.00005")},
+		{ID: uuid.New(), NIK: "0621.00016", Nama: "Rahmat Riyanto", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "082139599950", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0621.00016")},
+		{ID: uuid.New(), NIK: "0621.00015", Nama: "Mochamad Roni", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "085311048313", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0621.00015")},
+		{ID: uuid.New(), NIK: "0220.02202", Nama: "Suhartono", Jabatan: "Koordinator-Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "085784536927", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0220.02202")},
+		{ID: uuid.New(), NIK: "0222.00055", Nama: "Moch. Jailani", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "081238904343", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0222.00055")},
+		{ID: uuid.New(), NIK: "0222.00052", Nama: "Hadi Wijaya", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "082336726008", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0222.00052")},
+		{ID: uuid.New(), NIK: "0422.00067", Nama: "Bella Kurnia Crista", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "085943441801", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0422.00067")},
+		{ID: uuid.New(), NIK: "0224.00096", Nama: "Riski Adi Putra", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeInternal, NoHP: "081252532093", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0224.00096")},
+		{ID: uuid.New(), NIK: "1024.00109", Nama: "Gesti Holila", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "089530367474", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("1024.00109")},
 		{ID: uuid.New(), NIK: "0125.00113", Nama: "Edo Candra Putra", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "0", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0125.00113")},
 		{ID: uuid.New(), NIK: "0518.02163", Nama: "Rani Ekasari Pratiwi, Amd.", Jabatan: "IT Support", Unit: "IT", TipePegawai: model.EmployeeTypeInternal, NoHP: "082234514825", Role: "IT Support", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0518.02163")},
 		{ID: uuid.New(), NIK: "0715.02124", Nama: "Agung Sunaryo, S.Kom", Jabatan: "Penanggung Jawab Informasi dan Teknologi", Unit: "IT", TipePegawai: model.EmployeeTypeInternal, NoHP: "08990523963", Role: "Super Admin", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0715.02124")},
-		{ID: uuid.New(), NIK: "0432.00000", Nama: "Nabiel", Jabatan: "Penanggung Jawab Informasi dan Teknologi", Unit: "IT", TipePegawai: model.EmployeeTypeInternal, NoHP: "081335531338", Role: "Super Admin", PasswordHash: passDefault, IDTelegram: "5398922591", IsTelegramEnabled: true, SignatureURL: FormatSignatureURL("0432.00000")},
+		{ID: uuid.New(), NIK: "0432.00000", Nama: "Nabil", Jabatan: "Penanggung Jawab Informasi dan Teknologi", Unit: "IT", TipePegawai: model.EmployeeTypeInternal, NoHP: "081335531338", Role: "Super Admin", PasswordHash: passDefault, IDTelegram: "5398922591", IsTelegramEnabled: true, SignatureURL: FormatSignatureURL("0432.00000")},
 		{ID: uuid.New(), NIK: "0523.02239", Nama: "Haris Arifin, S.Kom", Jabatan: "IT Support", Unit: "IT", TipePegawai: model.EmployeeTypeInternal, NoHP: "082338833248", Role: "IT Support", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0523.02239")},
 		{ID: uuid.New(), NIK: "0624.02246", Nama: "Didit Purwanto", Jabatan: "Umum RT", Unit: "Umum RT", TipePegawai: model.EmployeeTypeInternal, NoHP: "082142846778", Role: "Engineering", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0624.02246")},
 		{ID: uuid.New(), NIK: "0416.02134", Nama: "Ali Ridho Arifi", Jabatan: "Umum RT-IPSRS", Unit: "IPSRS", TipePegawai: model.EmployeeTypeInternal, NoHP: "082132222123", Role: "Engineering", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0416.02134")},
@@ -532,10 +532,10 @@ func SeedUsers() {
 		{ID: uuid.New(), NIK: "52.002.223", Nama: "Abdul Wahab", Jabatan: "Umum RT-IPSRS", Unit: "IPSRS", TipePegawai: model.EmployeeTypeInternal, NoHP: "085233151284", Role: "Engineering", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("52.002.223")},
 		{ID: uuid.New(), NIK: "0816.02139", Nama: "Ageng Supriadi", Jabatan: "Ka. Unit-Umum RT", Unit: "Umum RT", TipePegawai: model.EmployeeTypeInternal, NoHP: "085233796252", Role: "Engineering", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0816.02139")},
 		{ID: uuid.New(), NIK: "0325.02251", Nama: "Dimas Adi Firmansyah", Jabatan: "Umum RT-IPSRS", Unit: "IPSRS", TipePegawai: model.EmployeeTypeInternal, NoHP: "081276805711", Role: "Engineering", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0325.02251")},
-		{ID: uuid.New(), NIK: "0915.01133", Nama: "dr. Fatkhur Ruli Malik Qilsi", Jabatan: "Direktur", Unit: "Direksi", TipePegawai: model.EmployeeTypeInternal, NoHP: "081326992108", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0915.01133")},
+		{ID: uuid.New(), NIK: "0915.01133", Nama: "Dr. Fatkhur Ruli Malik Qilsi", Jabatan: "Direktur", Unit: "Direksi", TipePegawai: model.EmployeeTypeInternal, NoHP: "081326992108", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0915.01133")},
 		{ID: uuid.New(), NIK: "0309.02117", Nama: "Andre Kartawidjaja, B.Sc", Jabatan: "Ka. Umum dan Keuangan", Unit: "Direksi", TipePegawai: model.EmployeeTypeInternal, NoHP: "081230351153", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0309.02117")},
-		{ID: uuid.New(), NIK: "0317.01158", Nama: "dr. Dhea Anyssa Rachmati", Jabatan: "Ka. Bidang Yanmed", Unit: "Pelayanan Medik", TipePegawai: model.EmployeeTypeInternal, NoHP: "082244996959", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0317.01158")},
-		{ID: uuid.New(), NIK: "102.402.322", Nama: "dr. Andritta Febriana, Sp.MK", Jabatan: "Ka. Bidang Jangmed", Unit: "Penunjang Medik", TipePegawai: model.EmployeeTypeInternal, NoHP: "081332019999", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("102.402.322")},
+		{ID: uuid.New(), NIK: "0317.01158", Nama: "Dr. Dhea Anyssa Rachmati", Jabatan: "Ka. Bidang Yanmed", Unit: "Pelayanan Medik", TipePegawai: model.EmployeeTypeInternal, NoHP: "082244996959", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("0317.01158")},
+		{ID: uuid.New(), NIK: "102.402.322", Nama: "Dr. Andritta Febriana, Sp.MK", Jabatan: "Ka. Bidang Jangmed", Unit: "Penunjang Medik", TipePegawai: model.EmployeeTypeInternal, NoHP: "081332019999", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("102.402.322")},
 		{ID: uuid.New(), NIK: "guest", Nama: "Guest", Jabatan: "-", Unit: "-", TipePegawai: model.EmployeeTypeEksternal, NoHP: "-", Role: "Guest", PasswordHash: passGuest, IDTelegram: "", IsTelegramEnabled: false, SignatureURL: FormatSignatureURL("guest")},
 	}
 
@@ -616,7 +616,7 @@ func SeedHelpdeskTickets() {
 			keterangan:     "Terdeteksi kebocoran air pada ruang server",
 			timeOffset:     -72 * time.Hour,
 			assignedTo:     suhartonoID,
-			assignedToName: "SUHARTONO",
+			assignedToName: "Suhartono",
 			assignedBy:     agungID,
 			assignedByName: "Agung Sunaryo, S.Kom",
 			notes:          "Cek pipa pendingin AC",
@@ -661,7 +661,7 @@ func SeedHelpdeskTickets() {
 			keterangan:     "Kelembapan pada ruang server mencapai 75 %",
 			timeOffset:     -40 * time.Hour,
 			assignedTo:     suhartonoID,
-			assignedToName: "SUHARTONO",
+			assignedToName: "Suhartono",
 			assignedBy:     agungID,
 			assignedByName: "Agung Sunaryo, S.Kom",
 			notes:          "Nyalakan alat dehumidifier",
@@ -706,7 +706,7 @@ func SeedHelpdeskTickets() {
 			keterangan:     "Terdeteksi getaran pada ruang server",
 			timeOffset:     -18 * time.Hour,
 			assignedTo:     suhartonoID,
-			assignedToName: "SUHARTONO",
+			assignedToName: "Suhartono",
 			assignedBy:     agungID,
 			assignedByName: "Agung Sunaryo, S.Kom",
 			notes:          "Cek getaran ruang server",
@@ -736,7 +736,7 @@ func SeedHelpdeskTickets() {
 			keterangan:     "Terdeteksi kebocoran air pada ruang server",
 			timeOffset:     -10 * time.Hour,
 			assignedTo:     suhartonoID,
-			assignedToName: "SUHARTONO",
+			assignedToName: "Suhartono",
 			assignedBy:     agungID,
 			assignedByName: "Agung Sunaryo, S.Kom",
 			notes:          "Cek talang air luar",
@@ -766,7 +766,7 @@ func SeedHelpdeskTickets() {
 			keterangan:     "Pintu pada ruang server kebuka",
 			timeOffset:     -4 * time.Hour,
 			assignedTo:     suhartonoID,
-			assignedToName: "SUHARTONO",
+			assignedToName: "Suhartono",
 			assignedBy:     agungID,
 			assignedByName: "Agung Sunaryo, S.Kom",
 			notes:          "Pastikan pintu tertutup rapat",
@@ -805,7 +805,7 @@ func SeedHelpdeskTickets() {
 			keterangan:     "Suhu pada ruang server mencapai 30 °C",
 			timeOffset:     -1 * time.Hour,
 			assignedTo:     suhartonoID,
-			assignedToName: "SUHARTONO",
+			assignedToName: "Suhartono",
 			assignedBy:     agungID,
 			assignedByName: "Agung Sunaryo, S.Kom",
 			notes:          "Segera ditanganin ya mas, ada di ruang server...",
@@ -820,7 +820,7 @@ func SeedHelpdeskTickets() {
 			keterangan:     "Terdeteksi getaran pada ruang server",
 			timeOffset:     -30 * time.Minute,
 			assignedTo:     suhartonoID,
-			assignedToName: "SUHARTONO",
+			assignedToName: "Suhartono",
 			assignedBy:     agungID,
 			assignedByName: "Agung Sunaryo, S.Kom",
 			notes:          "Segera ditangani mas ada getaran di ruang server",
@@ -834,7 +834,7 @@ func SeedHelpdeskTickets() {
 			keterangan:     "Terdeteksi gerakan pada ruang server",
 			timeOffset:     -10 * time.Minute,
 			assignedTo:     suhartonoID,
-			assignedToName: "SUHARTONO",
+			assignedToName: "Suhartono",
 			assignedBy:     agungID,
 			assignedByName: "Agung Sunaryo, S.Kom",
 			notes:          "Segera periksa ruang server ya mas Suhartono...",
@@ -1026,190 +1026,5 @@ func SeedHelpdeskTickets() {
 		}
 	}
 
-	fmt.Println("Seeder: 16 data tiket helpdesk berhasil disuntikkan (8 tiket khusus ditugaskan ke Pak SUHARTONO)!")
-}
-
-// SeedAuditLogs menyuntikkan 12 data audit log aktivitas login & logout (03 Nov 2026) sesuai mockup UI
-func SeedAuditLogs() {
-	var count int64
-	DB.Model(&model.AuditLog{}).Count(&count)
-	if count > 0 {
-		return
-	}
-
-	loc, _ := time.LoadLocation("Asia/Jakarta")
-	if loc == nil {
-		loc = time.FixedZone("WIB", 7*3600)
-	}
-
-	// Cari user ID untuk relasi
-	var rani, agung, haris, didit, andre, suhartono, gesti, wahab, ageng, ruli model.User
-	DB.Where("nik = ?", "0518.02163").First(&rani)
-	DB.Where("nik = ?", "0715.02124").First(&agung)
-	DB.Where("nik = ?", "0523.02239").First(&haris)
-	DB.Where("nik = ?", "0624.02246").First(&didit)
-	DB.Where("nik = ?", "0309.02117").First(&andre)
-	DB.Where("nik = ?", "0220.02202").First(&suhartono)
-	DB.Where("nik = ?", "1024.00109").First(&gesti)
-	DB.Where("nik = ?", "52.002.223").First(&wahab)
-	DB.Where("nik = ?", "0816.02139").First(&ageng)
-	DB.Where("nik = ?", "0915.01133").First(&ruli)
-
-	makeTime := func(hour, min int) time.Time {
-		return time.Date(2026, 11, 3, hour, min, 0, 0, loc)
-	}
-
-	timePtr := func(t time.Time) *time.Time {
-		return &t
-	}
-
-	userPtr := func(u model.User) *uuid.UUID {
-		if u.ID != uuid.Nil {
-			return &u.ID
-		}
-		return nil
-	}
-
-	logs := []model.AuditLog{
-		// 1. Rani Ekasari Pratiwi (15:00 - 15:07)
-		{
-			ID:        uuid.New(),
-			UserID:    userPtr(rani),
-			Name:      "Rani Ekasari Pratiwi",
-			NIK:       "0518.02163",
-			Role:      "IT Support",
-			IPAddress: "192.168.1.15",
-			LoginAt:   makeTime(15, 0),
-			LogoutAt:  timePtr(makeTime(15, 7)),
-		},
-		// 2. Rani Ekasari Pratiwi (14:47 - 14:50)
-		{
-			ID:        uuid.New(),
-			UserID:    userPtr(rani),
-			Name:      "Rani Ekasari Pratiwi",
-			NIK:       "0518.02163",
-			Role:      "IT Support",
-			IPAddress: "192.168.1.15",
-			LoginAt:   makeTime(14, 47),
-			LogoutAt:  timePtr(makeTime(14, 50)),
-		},
-		// 3. Agung Sunaryo (14:45 - 15:45)
-		{
-			ID:        uuid.New(),
-			UserID:    userPtr(agung),
-			Name:      "Agung Sunaryo",
-			NIK:       "0715.02124",
-			Role:      "Super Admin",
-			IPAddress: "192.168.1.10",
-			LoginAt:   makeTime(14, 45),
-			LogoutAt:  timePtr(makeTime(15, 45)),
-		},
-		// 4. Haris Arifin (14:37 - 14:40)
-		{
-			ID:        uuid.New(),
-			UserID:    userPtr(haris),
-			Name:      "Haris Arifin",
-			NIK:       "0523.02239",
-			Role:      "IT Support",
-			IPAddress: "192.168.1.16",
-			LoginAt:   makeTime(14, 37),
-			LogoutAt:  timePtr(makeTime(14, 40)),
-		},
-		// 5. Didit Purwanto (14:29 - 14:35)
-		{
-			ID:        uuid.New(),
-			UserID:    userPtr(didit),
-			Name:      "Didit Purwanto",
-			NIK:       "0624.02246",
-			Role:      "Engineering",
-			IPAddress: "192.168.1.25",
-			LoginAt:   makeTime(14, 29),
-			LogoutAt:  timePtr(makeTime(14, 35)),
-		},
-		// 6. Andre Kartawidjaja (14:18 - 14:25)
-		{
-			ID:        uuid.New(),
-			UserID:    userPtr(andre),
-			Name:      "Andre Kartawidjaja",
-			NIK:       "0309.02117",
-			Role:      "Manajemen",
-			IPAddress: "192.168.1.5",
-			LoginAt:   makeTime(14, 18),
-			LogoutAt:  timePtr(makeTime(14, 25)),
-		},
-		// 7. Suhartono (14:05 - 14:07)
-		{
-			ID:        uuid.New(),
-			UserID:    userPtr(suhartono),
-			Name:      "Suhartono",
-			NIK:       "0220.02202",
-			Role:      "Security",
-			IPAddress: "192.168.1.30",
-			LoginAt:   makeTime(14, 5),
-			LogoutAt:  timePtr(makeTime(14, 7)),
-		},
-		// 8. Agung Sunaryo (07:00 - 12:00)
-		{
-			ID:        uuid.New(),
-			UserID:    userPtr(agung),
-			Name:      "Agung Sunaryo",
-			NIK:       "0715.02124",
-			Role:      "Super Admin",
-			IPAddress: "192.168.1.10",
-			LoginAt:   makeTime(7, 0),
-			LogoutAt:  timePtr(makeTime(12, 0)),
-		},
-		// 9. Gesti Holila (06:55 - 07:10)
-		{
-			ID:        uuid.New(),
-			UserID:    userPtr(gesti),
-			Name:      "Gesti Holila",
-			NIK:       "1024.00109",
-			Role:      "Security",
-			IPAddress: "192.168.1.31",
-			LoginAt:   makeTime(6, 55),
-			LogoutAt:  timePtr(makeTime(7, 10)),
-		},
-		// 10. Abdul Wahab (06:45 - 07:00)
-		{
-			ID:        uuid.New(),
-			UserID:    userPtr(wahab),
-			Name:      "Abdul Wahab",
-			NIK:       "52.002.223",
-			Role:      "Engineering",
-			IPAddress: "192.168.1.26",
-			LoginAt:   makeTime(6, 45),
-			LogoutAt:  timePtr(makeTime(7, 0)),
-		},
-		// 11. Ageng Supriadi (06:30 - 06:45)
-		{
-			ID:        uuid.New(),
-			UserID:    userPtr(ageng),
-			Name:      "Ageng Supriadi",
-			NIK:       "0816.02139",
-			Role:      "Engineering",
-			IPAddress: "192.168.1.27",
-			LoginAt:   makeTime(6, 30),
-			LogoutAt:  timePtr(makeTime(6, 45)),
-		},
-		// 12. dr. Fatkhur Ruli Malik Qilsi (06:00 - 06:30)
-		{
-			ID:        uuid.New(),
-			UserID:    userPtr(ruli),
-			Name:      "dr. Fatkhur Ruli Malik Qilsi",
-			NIK:       "0915.01133",
-			Role:      "Manajemen",
-			IPAddress: "192.168.1.2",
-			LoginAt:   makeTime(6, 0),
-			LogoutAt:  timePtr(makeTime(6, 30)),
-		},
-	}
-
-	for _, l := range logs {
-		if err := DB.Create(&l).Error; err != nil {
-			log.Printf("[AUDIT SEED ERROR] Gagal menyuntikkan audit log %s: %v", l.Name, err)
-		}
-	}
-
-	fmt.Println("Seeder: 12 data audit log aktivitas pengguna berhasil disuntikkan!")
+	fmt.Println("Seeder: 16 data tiket helpdesk berhasil disuntikkan (8 tiket khusus ditugaskan ke Pak Suhartono)!")
 }

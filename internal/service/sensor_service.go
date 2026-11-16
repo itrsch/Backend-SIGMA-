@@ -924,6 +924,89 @@ func (s *SensorService) GetAlarms(status string, limit int) ([]model.Alarm, erro
 	return alarms, nil
 }
 
+// ActiveCriticalAlarmResponse merepresentasikan data alarm kritis aktif untuk modal popup
+type ActiveCriticalAlarmResponse struct {
+	ID           uuid.UUID  `json:"id"`
+	TicketID     *uuid.UUID `json:"ticket_id"`
+	TicketNumber string     `json:"ticket_number"`
+	SensorID     uuid.UUID  `json:"sensor_id"`
+	SensorCode   string     `json:"sensor_code"`
+	SensorName   string     `json:"sensor_name"`
+	SensorType   string     `json:"sensor_type"`
+	Unit         string     `json:"unit"`
+	CurrentValue float64    `json:"current_value"`
+	Status       string     `json:"status"`
+	Condition    string     `json:"condition"`
+	Message      string     `json:"message"`
+	TriggeredAt  time.Time  `json:"triggered_at"`
+}
+
+// GetActiveCriticalAlarm mengambil satu alarm kritis aktif terbaru beserta tiket helpdesk
+func (s *SensorService) GetActiveCriticalAlarm() (*ActiveCriticalAlarmResponse, error) {
+	if s == nil || s.sensorRepo == nil {
+		return nil, nil
+	}
+
+	alarm, ticket, err := s.sensorRepo.GetActiveCriticalAlarm()
+	if err != nil {
+		return nil, err
+	}
+	if alarm == nil {
+		return nil, nil
+	}
+
+	sensorName := ""
+	sensorType := ""
+	unit := ""
+	sensorID := alarm.SensorID
+	if alarm.Sensor != nil {
+		sensorName = alarm.Sensor.SensorName
+		sensorType = alarm.Sensor.SensorType
+		unit = alarm.Sensor.Unit
+		sensorID = alarm.Sensor.ID
+	}
+
+	val := 0.0
+	if alarm.SensorTelemetry != nil {
+		val = alarm.SensorTelemetry.SensorValue
+	}
+
+	msg := alarm.Message
+	if msg == "" {
+		msg = utils.GenerateTelemetryMessage(sensorName, sensorType, val, 0)
+	}
+
+	sensorCode := SensorCodeMap[sensorName]
+	if sensorCode == "" {
+		sensorCode = "SENSOR"
+	}
+
+	var ticketIDPtr *uuid.UUID
+	ticketNumber := ""
+	if ticket != nil && ticket.ID != uuid.Nil {
+		ticketIDPtr = &ticket.ID
+		ticketNumber = ticket.TicketNumber
+	}
+
+	res := &ActiveCriticalAlarmResponse{
+		ID:           alarm.ID,
+		TicketID:     ticketIDPtr,
+		TicketNumber: ticketNumber,
+		SensorID:     sensorID,
+		SensorCode:   sensorCode,
+		SensorName:   sensorName,
+		SensorType:   sensorType,
+		Unit:         unit,
+		CurrentValue: val,
+		Status:       alarm.Status,
+		Condition:    alarm.AlarmLevel,
+		Message:      msg,
+		TriggeredAt:  alarm.TriggeredAt,
+	}
+
+	return res, nil
+}
+
 // Request pembaruan threshold sensor
 type ThresholdConfigInput struct {
 	SeverityLevel string   `json:"severity_level" binding:"required"`

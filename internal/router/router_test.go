@@ -71,6 +71,14 @@ func TestRBACMatrix(t *testing.T) {
 		{"Alarm Manajemen", "GET", "/api/secure/alarm/list", "Manajemen", http.StatusOK},
 		{"Alarm Guest Forbidden", "GET", "/api/secure/alarm/list", "Guest", http.StatusForbidden},
 
+		// 4b. Popup Alarm Kritis (Terbuka untuk seluruh role termasuk Guest)
+		{"Alarm Popup Super Admin", "GET", "/api/secure/alarm/active-critical", "Super Admin", http.StatusOK},
+		{"Alarm Popup IT Support", "GET", "/api/secure/alarm/active-critical", "IT Support", http.StatusOK},
+		{"Alarm Popup Security", "GET", "/api/secure/alarm/active-critical", "Security", http.StatusOK},
+		{"Alarm Popup Engineering", "GET", "/api/secure/alarm/active-critical", "Engineering", http.StatusOK},
+		{"Alarm Popup Manajemen", "GET", "/api/secure/alarm/active-critical", "Manajemen", http.StatusOK},
+		{"Alarm Popup Guest", "GET", "/api/secure/alarm/active-critical", "Guest", http.StatusOK},
+
 		// 5. User Management:
 		// - Melihat Data Pengguna & Detail (GET): Super Admin & IT Support
 		// - Membuat, Mengubah, Menghapus Pengguna (POST, PUT, DELETE): Super Admin ONLY

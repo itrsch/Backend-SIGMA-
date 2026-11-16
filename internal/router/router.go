@@ -256,7 +256,13 @@ func SetupRouter(
 			report.GET("/summary", sensorHandler.GetSensorManagement)
 		}
 
-		// 3. Alarm (Super Admin, IT Support, Security, Engineering, Manajemen)
+		// 3. Alarm
+		// Endpoint popup alarm kritis aktif (dapat diakses seluruh role yang terautentikasi, mendukung GET & POST)
+		secure.GET("/alarm/active-critical", sensorHandler.GetActiveCriticalAlarm)
+		secure.POST("/alarm/active-critical", sensorHandler.GetActiveCriticalAlarm)
+		secure.GET("/alarm/popup", sensorHandler.GetActiveCriticalAlarm)
+		secure.POST("/alarm/popup", sensorHandler.GetActiveCriticalAlarm)
+
 		alarmRoles := []string{
 			model.RoleSuperAdmin, model.RoleITSupport, model.RoleSecurity,
 			model.RoleEngineering, model.RoleManajemen,
