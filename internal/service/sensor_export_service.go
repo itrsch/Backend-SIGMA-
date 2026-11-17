@@ -61,52 +61,33 @@ func formatDisplaySensorValue(sensorName, sensorType, unit string, val float64, 
 	}
 }
 
-// ExportSensorHistory mengekspor data riwayat sensor ke format Excel (.xlsx) atau PDF (.pdf)
-func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateStr, format string) ([]byte, string, string, error) {
-	// 0. Validasi format ekspor ketat di awal (fail-fast: hanya xlsx dan pdf)
-	format = strings.ToLower(strings.TrimSpace(format))
-	if format == "" {
-		format = "xlsx"
-	}
-	if format != "xlsx" && format != "pdf" {
-		return nil, "", "", fmt.Errorf("format ekspor tidak didukung (%s), format yang didukung: xlsx, pdf", format)
-	}
-
-	// 1. Ambil semua sensor dari database
+// GetExportTelemetryRows mengambil dan mengevaluasi rekaman telemetri untuk kebutuhan ekspor
+func (s *SensorService) GetExportTelemetryRows(sensorQuery string, startDate, endDate *time.Time) ([]ExportTelemetryRow, error) {
 	allSensors, err := s.sensorRepo.GetAllSensorsWithConfig()
 	if err != nil {
-		return nil, "", "", fmt.Errorf("gagal mengambil sensor: %w", err)
+		return nil, fmt.Errorf("gagal mengambil sensor: %w", err)
 	}
 
-	sensorMapByName := make(map[string]model.Sensor)
 	sensorMapByID := make(map[string]model.Sensor)
 	for _, sen := range allSensors {
-		sensorMapByName[sen.SensorName] = sen
 		sensorMapByID[sen.ID.String()] = sen
 	}
 
-	// 2. Filter sensor berdasarkan query
 	selectedSensors := s.resolveSelectedSensors(sensorQuery, allSensors)
 	if len(selectedSensors) == 0 {
-		return nil, "", "", fmt.Errorf("tidak ada sensor yang cocok dengan filter: %s", sensorQuery)
+		return nil, fmt.Errorf("tidak ada sensor yang cocok dengan filter: %s", sensorQuery)
 	}
 
-	// Ambil daftar sensor IDs
 	selectedSensorIDs := make([]string, 0, len(selectedSensors))
 	for _, sen := range selectedSensors {
 		selectedSensorIDs = append(selectedSensorIDs, sen.ID.String())
 	}
 
-	// 3. Parse rentang tanggal (WIB)
-	startDate, endDate := parseDateRange(startDateStr, endDateStr)
-
-	// 4. Ambil telemetri dari database
 	telemetries, err := s.sensorRepo.GetTelemetryForExport(selectedSensorIDs, startDate, endDate)
 	if err != nil {
-		return nil, "", "", fmt.Errorf("gagal mengambil riwayat telemetri: %w", err)
+		return nil, fmt.Errorf("gagal mengambil riwayat telemetri: %w", err)
 	}
 
-	// 5. Ambil data alarm terkait telemetri
 	telemetryIDs := make([]uuid.UUID, 0, len(telemetries))
 	for _, tel := range telemetries {
 		telemetryIDs = append(telemetryIDs, tel.ID)
@@ -125,9 +106,7 @@ func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateSt
 		}
 	}
 
-	// 6. Evaluasi setiap baris telemetri berdasarkan konfigurasi database
 	allConfigsMap, _ := s.sensorRepo.GetAllActiveConfigurations()
-	dataPerSensor := make(map[string][]ExportTelemetryRow)
 	var allRows []ExportTelemetryRow
 
 	for _, tel := range telemetries {
@@ -161,7 +140,6 @@ func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateSt
 			keterangan = utils.GenerateTelemetryMessage(sensor.SensorName, sensor.SensorType, val, 0)
 		}
 
-		// Bersihkan jika ada sisa teks footer "Halaman X/Y"
 		keterangan = regexp.MustCompile(`(?i)\s*Halaman\s+\d+(?:/\d+)?.*$`).ReplaceAllString(keterangan, "")
 		keterangan = strings.TrimSpace(keterangan)
 
@@ -178,8 +156,47 @@ func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateSt
 			RecordedAt:  tel.RecordedAt,
 		}
 
-		dataPerSensor[code] = append(dataPerSensor[code], row)
 		allRows = append(allRows, row)
+	}
+
+	return allRows, nil
+}
+
+// ExportSensorHistory mengekspor data riwayat sensor ke format Excel (.xlsx) atau PDF (.pdf)
+func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateStr, format string) ([]byte, string, string, error) {
+	// 0. Validasi format ekspor ketat di awal (fail-fast: hanya xlsx dan pdf)
+	format = strings.ToLower(strings.TrimSpace(format))
+	if format == "" {
+		format = "xlsx"
+	}
+	if format != "xlsx" && format != "pdf" {
+		return nil, "", "", fmt.Errorf("format ekspor tidak didukung (%s), format yang didukung: xlsx, pdf", format)
+	}
+
+	// 1. Ambil semua sensor dari database
+	allSensors, err := s.sensorRepo.GetAllSensorsWithConfig()
+	if err != nil {
+		return nil, "", "", fmt.Errorf("gagal mengambil sensor: %w", err)
+	}
+
+	// 2. Filter sensor berdasarkan query
+	selectedSensors := s.resolveSelectedSensors(sensorQuery, allSensors)
+	if len(selectedSensors) == 0 {
+		return nil, "", "", fmt.Errorf("tidak ada sensor yang cocok dengan filter: %s", sensorQuery)
+	}
+
+	// 3. Parse rentang tanggal (WIB)
+	startDate, endDate := parseDateRange(startDateStr, endDateStr)
+
+	// 4. Ambil telemetri dari database menggunakan fungsi terpadu
+	allRows, err := s.GetExportTelemetryRows(sensorQuery, startDate, endDate)
+	if err != nil {
+		return nil, "", "", err
+	}
+
+	dataPerSensor := make(map[string][]ExportTelemetryRow)
+	for _, row := range allRows {
+		dataPerSensor[row.SensorCode] = append(dataPerSensor[row.SensorCode], row)
 	}
 
 	now := time.Now()

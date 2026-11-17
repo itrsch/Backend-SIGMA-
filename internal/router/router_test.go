@@ -8,6 +8,7 @@ import (
 
 	"server-room-auth/internal/handler"
 	"server-room-auth/internal/router"
+	"server-room-auth/internal/service"
 	"server-room-auth/pkg/jwt"
 
 	"github.com/gin-gonic/gin"
@@ -16,7 +17,9 @@ import (
 func setupTestRouter() *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	jwt.InitJWTSecret("test-secret-key-1234567890123456")
-	return router.SetupRouter(&handler.AuthHandler{}, &handler.SensorHandler{}, &handler.AccessLogHandler{}, &handler.UserHandler{})
+	reportService := service.NewReportService(nil, nil)
+	reportHandler := handler.NewReportHandler(reportService)
+	return router.SetupRouter(&handler.AuthHandler{}, &handler.SensorHandler{}, &handler.AccessLogHandler{}, &handler.UserHandler{}, reportHandler)
 }
 
 func getAuthHeader(role string) string {
@@ -142,6 +145,21 @@ func TestRBACMatrix(t *testing.T) {
 		{"Session Logout Super Admin", "POST", "/api/secure/logout", "Super Admin", http.StatusOK},
 		{"Session Ping GET IT Support", "GET", "/api/secure/ping", "IT Support", http.StatusOK},
 		{"Session Ping POST Security", "POST", "/api/secure/ping", "Security", http.StatusOK},
+
+		// 15. Report Module (Hanya Super Admin & IT Support)
+		{"Report Statistics Super Admin", "GET", "/api/secure/report/statistics", "Super Admin", http.StatusOK},
+		{"Report Statistics IT Support", "GET", "/api/secure/report/statistics", "IT Support", http.StatusOK},
+		{"Report Statistics Security Forbidden", "GET", "/api/secure/report/statistics", "Security", http.StatusForbidden},
+		{"Report Statistics Engineering Forbidden", "GET", "/api/secure/report/statistics", "Engineering", http.StatusForbidden},
+		{"Report Statistics Manajemen Forbidden", "GET", "/api/secure/report/statistics", "Manajemen", http.StatusForbidden},
+		{"Report Statistics Guest Forbidden", "GET", "/api/secure/report/statistics", "Guest", http.StatusForbidden},
+
+		{"Report Export Super Admin", "GET", "/api/secure/report/export?format=xlsx", "Super Admin", http.StatusOK},
+		{"Report Export IT Support", "GET", "/api/secure/report/export?format=pdf", "IT Support", http.StatusOK},
+		{"Report Export Security Forbidden", "GET", "/api/secure/report/export?format=xlsx", "Security", http.StatusForbidden},
+		{"Report Export Engineering Forbidden", "GET", "/api/secure/report/export?format=xlsx", "Engineering", http.StatusForbidden},
+		{"Report Export Manajemen Forbidden", "GET", "/api/secure/report/export?format=xlsx", "Manajemen", http.StatusForbidden},
+		{"Report Export Guest Forbidden", "GET", "/api/secure/report/export?format=xlsx", "Guest", http.StatusForbidden},
 	}
 
 	for _, tt := range tests {

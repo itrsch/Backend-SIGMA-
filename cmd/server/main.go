@@ -74,6 +74,10 @@ func main() {
 	userService := service.NewUserService(userRepo)
 	userHandler := handler.NewUserHandler(userService)
 
+	reportRepo := repository.NewReportRepository(database.DB)
+	reportService := service.NewReportService(reportRepo, sensorService)
+	reportHandler := handler.NewReportHandler(reportService)
+
 	// Mulai worker pengingat berkala tiket terbuka
 	telegramReminder := service.NewTelegramReminderService(sensorRepo, sensorService)
 	telegramReminder.Start()
@@ -131,7 +135,7 @@ func main() {
 	}()
 
 	// 5. Setup router dan HTTP server
-	r := router.SetupRouter(authHandler, sensorHandler, accessLogHandler, userHandler, helpdeskHandler, auditLogHandler, auditLogService)
+	r := router.SetupRouter(authHandler, sensorHandler, accessLogHandler, userHandler, helpdeskHandler, auditLogHandler, auditLogService, reportHandler)
 
 	port := config.AppConfig.AppPort
 	srv := &http.Server{

@@ -106,8 +106,8 @@ func (r *UserRepository) GetAllUsers(search, role, status string, page, limit in
 		return nil, 0, err
 	}
 
-	// Urutkan berdasarkan prioritas role lalu waktu pembuatan terbaru
-	query = query.Order("CASE role WHEN 'Super Admin' THEN 1 WHEN 'IT Support' THEN 2 WHEN 'Engineering' THEN 3 WHEN 'Security' THEN 4 WHEN 'Manajemen' THEN 5 ELSE 6 END, created_at desc")
+	// Urutkan berdasarkan waktu login terakhir (terbaru di paling atas), lalu akun terbaru bagi yang belum pernah login
+	query = query.Order("CASE WHEN last_login IS NULL THEN 1 ELSE 0 END, last_login desc, created_at desc")
 
 	// Paginasi jika limit ditentukan
 	if limit > 0 {

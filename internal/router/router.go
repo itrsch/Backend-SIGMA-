@@ -28,6 +28,7 @@ func SetupRouter(
 ) *gin.Engine {
 	var helpdeskHandler *handler.HelpdeskHandler
 	var auditLogHandler *handler.AuditLogHandler
+	var reportHandler *handler.ReportHandler
 	var auditLogService *service.AuditLogService
 	var customSessionChecker middleware.SessionChecker
 
@@ -37,6 +38,8 @@ func SetupRouter(
 			helpdeskHandler = v
 		case *handler.AuditLogHandler:
 			auditLogHandler = v
+		case *handler.ReportHandler:
+			reportHandler = v
 		case *service.AuditLogService:
 			auditLogService = v
 		case middleware.SessionChecker:
@@ -48,6 +51,9 @@ func SetupRouter(
 	}
 	if auditLogHandler == nil {
 		auditLogHandler = &handler.AuditLogHandler{}
+	}
+	if reportHandler == nil {
+		reportHandler = &handler.ReportHandler{}
 	}
 
 	r := gin.New()
@@ -250,10 +256,15 @@ func SetupRouter(
 			sensorExport.GET("/export", sensorHandler.ExportSensorHistory)
 		}
 
+		// Laporan Eksekutif Pemantauan & Insiden (Super Admin dan IT Support)
+		reportRoles := []string{model.RoleSuperAdmin, model.RoleITSupport}
 		report := secure.Group("/report")
-		report.Use(middleware.RoleMiddleware(sensorExportRoles...))
+		report.Use(middleware.RoleMiddleware(reportRoles...))
 		{
-			report.GET("/summary", sensorHandler.GetSensorManagement)
+			report.GET("/statistics", reportHandler.GetReportStatistics)
+			report.GET("/summary", reportHandler.GetReportStatistics) // Alias fleksibel
+			report.GET("/export", reportHandler.ExportReport)
+			report.POST("/import", reportHandler.ImportReport)
 		}
 
 		// 3. Alarm
