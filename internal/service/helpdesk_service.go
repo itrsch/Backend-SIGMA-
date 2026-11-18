@@ -58,6 +58,7 @@ type AssignTicketRequest struct {
 // Detail tiket helpdesk komprehensif untuk modal UI
 type HelpdeskDetailResponse struct {
 	ID           uuid.UUID           `json:"id"`
+	AlarmID      uuid.UUID           `json:"alarm_id"`
 	TicketNumber string              `json:"ticket_number"`
 	Description  string              `json:"description"`
 	SensorCode   string              `json:"sensor_code"`
@@ -67,6 +68,7 @@ type HelpdeskDetailResponse struct {
 	Status       string              `json:"status"`
 	Severity     string              `json:"severity"`
 	AssignedBy   string              `json:"assigned_by"`
+	AssignedByID *uuid.UUID          `json:"assigned_by_id,omitempty"`
 	AssignedTo   *uuid.UUID          `json:"assigned_to"`
 	PICName      string              `json:"pic_name"`
 	Notes        string              `json:"notes"`
@@ -404,6 +406,7 @@ func (s *HelpdeskService) formatTicketDetail(ticket *model.HelpdeskTicket) *Help
 
 	return &HelpdeskDetailResponse{
 		ID:           ticket.ID,
+		AlarmID:      ticket.AlarmID,
 		TicketNumber: ticket.TicketNumber,
 		Description:  desc,
 		SensorCode:   sensorCode,
@@ -413,6 +416,7 @@ func (s *HelpdeskService) formatTicketDetail(ticket *model.HelpdeskTicket) *Help
 		Status:       canonStatus,
 		Severity:     ticket.Severity,
 		AssignedBy:   pelaporName,
+		AssignedByID: ticket.AssignedBy,
 		AssignedTo:   ticket.AssignedTo,
 		PICName:      picName,
 		Notes:        ticket.ResolutionNotes,
@@ -596,6 +600,11 @@ func (s *HelpdeskService) UpdateTicket(idStr string, input UpdateTicketInput, ac
 		return nil, err
 	}
 
+	if ticket.Alarm != nil && ticket.Alarm.AlarmLevel == model.SeverityKritis &&
+		(input.AssignedTo != nil || (input.Status != "" && input.Status != ticket.Status)) {
+		return nil, errors.New("gunakan aksi penugasan atau penanganan untuk mengubah tiket alarm kritis")
+	}
+
 	if input.Title != "" {
 		ticket.Title = input.Title
 	}
@@ -648,5 +657,16 @@ func (s *HelpdeskService) UpdateTicketStatus(idStr, status, notes string) error 
 	if err != nil {
 		return errors.New("format ID tiket tidak valid")
 	}
+	ticket, err := s.repo.GetTicketByID(id)
+	if err != nil {
+		return err
+	}
+	if ticket.Alarm != nil && ticket.Alarm.AlarmLevel == model.SeverityKritis && ticket.Status != status {
+		return errors.New("gunakan aksi penanganan untuk mengubah status tiket alarm kritis")
+	}
 	return s.repo.UpdateTicketStatus(id, status, notes)
+}
+
+func (s *HelpdeskService) GetFeedbackForAssigner(userID uuid.UUID) ([]model.HelpdeskTicketHistory, error) {
+	return s.repo.GetFeedbackForAssigner(userID)
 }

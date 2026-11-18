@@ -12,7 +12,6 @@ import (
 
 	"server-room-auth/internal/model"
 	"server-room-auth/internal/repository"
-	"server-room-auth/pkg/database"
 	"server-room-auth/pkg/response"
 	"server-room-auth/pkg/utils"
 
@@ -135,11 +134,6 @@ func toUserResponseItem(u model.User) UserResponseItem {
 		}
 	}
 
-	sigURL := u.SignatureURL
-	if sigURL == "" {
-		sigURL = database.FormatSignatureURL(u.NIK)
-	}
-
 	return UserResponseItem{
 		ID:                u.ID,
 		NIK:               u.NIK,
@@ -152,7 +146,7 @@ func toUserResponseItem(u model.User) UserResponseItem {
 		IsTelegramEnabled: u.IsTelegramEnabled,
 		Jabatan:           u.Jabatan,
 		Unit:              u.Unit,
-		SignatureURL:      sigURL,
+		SignatureURL:      u.SignatureURL,
 		LastLogin:         u.LastLogin,
 		CreatedAt:         u.CreatedAt,
 		UpdatedAt:         u.UpdatedAt,
@@ -294,21 +288,6 @@ func (s *UserService) CreateUser(req CreateUserRequest) (*UserResponseItem, erro
 		return nil, errors.New("Gagal memproses enkripsi password")
 	}
 
-	sigURL := strings.TrimSpace(req.SignatureURL)
-	if sigURL == "" {
-		sigURL = database.FormatSignatureURL(req.NIK)
-	}
-
-	// Gandakan berkas tanda tangan template ke berkas personal jika belum ada
-	cleanNIK := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(req.NIK), ".", ""), " ", "_"))
-	userSigFile := filepath.Join("uploads", "signatures", fmt.Sprintf("ttd_%s.png", cleanNIK))
-	if _, err := os.Stat(userSigFile); os.IsNotExist(err) {
-		tmpl := filepath.Join("uploads", "signatures", "default_template.png")
-		if tmplBytes, err := os.ReadFile(tmpl); err == nil {
-			_ = os.WriteFile(userSigFile, tmplBytes, 0644)
-		}
-	}
-
 	now := time.Now()
 	newUser := model.User{
 		ID:                uuid.New(),
@@ -322,7 +301,7 @@ func (s *UserService) CreateUser(req CreateUserRequest) (*UserResponseItem, erro
 		IsTelegramEnabled: isTelegramEnabled,
 		PasswordHash:      hashedPass,
 		Role:              cleanRole,
-		SignatureURL:      sigURL,
+		SignatureURL:      "",
 		IsActive:          isActive,
 		CreatedAt:         now,
 		UpdatedAt:         now,
@@ -420,10 +399,6 @@ func (s *UserService) UpdateUser(id string, req UpdateUserRequest) (*UserRespons
 	// Apabila user nonaktif atau ID Telegram kosong, matikan notifikasi Telegram
 	if !user.IsActive || user.IDTelegram == "" || user.IDTelegram == "-" {
 		user.IsTelegramEnabled = false
-	}
-
-	if strings.TrimSpace(req.SignatureURL) != "" {
-		user.SignatureURL = strings.TrimSpace(req.SignatureURL)
 	}
 
 	// Update password jika diisi

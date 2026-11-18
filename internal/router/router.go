@@ -273,6 +273,7 @@ func SetupRouter(
 		secure.POST("/alarm/active-critical", sensorHandler.GetActiveCriticalAlarm)
 		secure.GET("/alarm/popup", sensorHandler.GetActiveCriticalAlarm)
 		secure.POST("/alarm/popup", sensorHandler.GetActiveCriticalAlarm)
+		secure.POST("/alarm/:id/acknowledge", middleware.RoleMiddleware(model.RoleSuperAdmin, model.RoleITSupport), sensorHandler.AcknowledgeCriticalAlarm)
 
 		alarmRoles := []string{
 			model.RoleSuperAdmin, model.RoleITSupport, model.RoleSecurity,
@@ -318,8 +319,6 @@ func SetupRouter(
 			helpdesk.GET("/my-pending-assignment", helpdeskHandler.GetPendingAssignment)
 			helpdesk.GET("/tickets", helpdeskHandler.GetTickets)
 			helpdesk.GET("/tickets/:id", helpdeskHandler.GetTicketDetail)
-			helpdesk.POST("/tickets/:id/assign", helpdeskHandler.AssignTicket)
-			helpdesk.PUT("/tickets/:id/assign", helpdeskHandler.AssignTicket)
 			helpdesk.POST("/tickets/:id/work", helpdeskHandler.StartWorkingTicket)
 			helpdesk.PUT("/tickets/:id/work", helpdeskHandler.StartWorkingTicket)
 			helpdesk.POST("/tickets/:id/feedback", helpdeskHandler.SubmitFeedback)
@@ -334,6 +333,9 @@ func SetupRouter(
 		helpdeskManage := secure.Group("/helpdesk")
 		helpdeskManage.Use(middleware.RoleMiddleware(helpdeskManageRoles...))
 		{
+			helpdeskManage.GET("/my-ticket-feedback", helpdeskHandler.GetMyTicketFeedback)
+			helpdeskManage.POST("/tickets/:id/assign", helpdeskHandler.AssignTicket)
+			helpdeskManage.PUT("/tickets/:id/assign", helpdeskHandler.AssignTicket)
 			helpdeskManage.POST("/tickets", helpdeskHandler.CreateTicket)
 			helpdeskManage.POST("/tickets/:id/resolve", helpdeskHandler.ResolveTicket)
 			helpdeskManage.PUT("/tickets/:id/resolve", helpdeskHandler.ResolveTicket)

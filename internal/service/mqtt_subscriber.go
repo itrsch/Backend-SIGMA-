@@ -1,4 +1,3 @@
-
 package service
 
 import (
@@ -361,8 +360,13 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 	s.stateMu.Lock()
 	prevStatus, statusExists := s.sensorStatus[sensor.ID]
 	if !statusExists {
-		prevStatus = model.SeverityNormal
-		s.sensorStatus[sensor.ID] = model.SeverityNormal
+		prevStatus, err = s.sensorRepo.GetLatestAlarmLevel(sensor.ID)
+		if err != nil {
+			s.stateMu.Unlock()
+			log.Printf("[MQTT ERROR] Gagal memuat status alarm sensor %q: %v", sensorName, err)
+			return
+		}
+		s.sensorStatus[sensor.ID] = prevStatus
 	}
 
 	lastSaved, hasSaved := s.lastSavedTime[sensor.ID]
@@ -442,21 +446,7 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 				RecordedAt:  now,
 			}
 
-			var repeatAlarm *model.Alarm
-			if sensor.SensorType == "Gerakan" || sensor.SensorType == "Getaran" {
-				durInt := int(dur)
-				repeatAlarm = &model.Alarm{
-					ID:                uuid.New(),
-					SensorID:          sensor.ID,
-					SensorTelemetryID: telemetry.ID,
-					AlarmLevel:        currentStatus,
-					Message:           utils.GenerateTelemetryMessage(sensor.SensorName, sensor.SensorType, val, durInt),
-					Status:            model.AlarmStatusAktif,
-					TriggeredAt:       now,
-				}
-			}
-
-			if err := s.sensorRepo.SaveTelemetryAndAlarmTransaction(&telemetry, repeatAlarm); err != nil {
+			if err := s.sensorRepo.SaveTelemetry(&telemetry); err != nil {
 				log.Printf("[MQTT ERROR] Gagal menyimpan anomali berlanjut sensor '%s': %v", sensor.SensorName, err)
 				return
 			}

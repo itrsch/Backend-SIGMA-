@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type HelpdeskRepository struct {
@@ -144,6 +145,15 @@ func (r *HelpdeskRepository) GetPendingAssignmentByUserID(userID uuid.UUID) (*mo
 	return &ticket, nil
 }
 
+func (r *HelpdeskRepository) GetFeedbackForAssigner(userID uuid.UUID) ([]model.HelpdeskTicketHistory, error) {
+	var feedback []model.HelpdeskTicketHistory
+	err := r.db.Joins("JOIN helpdesk_tickets ON helpdesk_tickets.id = helpdesk_ticket_histories.ticket_id").
+		Where("helpdesk_tickets.assigned_by = ? AND helpdesk_tickets.status IN ? AND helpdesk_ticket_histories.action = ?",
+			userID, []string{model.TicketStatusProses, "Diproses"}, "Umpan balik").
+		Order("helpdesk_ticket_histories.created_at DESC").Find(&feedback).Error
+	return feedback, err
+}
+
 // StartWorkingTicket memproses pengerjaan tiket oleh PIC dan mencatat riwayat 'Sedang dikerjakan' dalam transaksi ACID
 func (r *HelpdeskRepository) StartWorkingTicket(ticketID uuid.UUID, actorID uuid.UUID) (*model.HelpdeskTicket, *model.HelpdeskTicketHistory, error) {
 	var updatedTicket model.HelpdeskTicket
@@ -151,7 +161,7 @@ func (r *HelpdeskRepository) StartWorkingTicket(ticketID uuid.UUID, actorID uuid
 
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		// 1. Ambil data tiket
-		if err := tx.Preload("Alarm").Preload("Alarm.Sensor").Preload("Alarm.SensorTelemetry").Where("id = ?", ticketID).First(&updatedTicket).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Alarm").Preload("Alarm.Sensor").Preload("Alarm.SensorTelemetry").Where("id = ?", ticketID).First(&updatedTicket).Error; err != nil {
 			return fmt.Errorf("tiket tidak ditemukan: %w", err)
 		}
 
@@ -169,11 +179,8 @@ func (r *HelpdeskRepository) StartWorkingTicket(ticketID uuid.UUID, actorID uuid
 			}
 		}
 
-		// Validasi otorisasi: pastikan aktor adalah PIC yang ditugaskan atau role Super Admin/IT Support
-		if updatedTicket.AssignedTo != nil && actorID != uuid.Nil && *updatedTicket.AssignedTo != actorID {
-			if actor.Role != model.RoleSuperAdmin && actor.Role != model.RoleITSupport {
-				return fmt.Errorf("hanya PIC yang ditugaskan (%s) yang dapat memulai pengerjaan tiket ini", actorName)
-			}
+		if updatedTicket.AssignedTo == nil || *updatedTicket.AssignedTo != actorID {
+			return fmt.Errorf("hanya PIC yang ditugaskan yang dapat memulai pengerjaan tiket ini")
 		}
 
 		now := time.Now()
@@ -232,13 +239,17 @@ func (r *HelpdeskRepository) AddTicketFeedback(ticketID uuid.UUID, actorID uuid.
 
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		// 1. Ambil data tiket
-		if err := tx.Preload("Alarm").Preload("Alarm.Sensor").Preload("Alarm.SensorTelemetry").Where("id = ?", ticketID).First(&updatedTicket).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Alarm").Preload("Alarm.Sensor").Preload("Alarm.SensorTelemetry").Where("id = ?", ticketID).First(&updatedTicket).Error; err != nil {
 			return fmt.Errorf("tiket tidak ditemukan: %w", err)
 		}
 
 		// 2. Validasi status tiket (harus Proses / Diproses)
 		if updatedTicket.Status != model.TicketStatusProses && updatedTicket.Status != "Diproses" {
 			return fmt.Errorf("umpan balik hanya dapat diberikan pada tiket yang sedang diproses (status saat ini: %s)", updatedTicket.Status)
+		}
+
+		if updatedTicket.AssignedTo == nil || *updatedTicket.AssignedTo != actorID {
+			return fmt.Errorf("hanya PIC yang ditugaskan yang dapat mengirim umpan balik")
 		}
 
 		// 3. Ambil data aktor pengirim umpan balik
@@ -299,7 +310,7 @@ func (r *HelpdeskRepository) ResolveTicket(ticketID uuid.UUID, actorID uuid.UUID
 
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		// 1. Ambil data tiket
-		if err := tx.Preload("Alarm").Preload("Alarm.Sensor").Preload("Alarm.SensorTelemetry").Where("id = ?", ticketID).First(&updatedTicket).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Alarm").Preload("Alarm.Sensor").Preload("Alarm.SensorTelemetry").Where("id = ?", ticketID).First(&updatedTicket).Error; err != nil {
 			return fmt.Errorf("tiket tidak ditemukan: %w", err)
 		}
 
@@ -320,6 +331,18 @@ func (r *HelpdeskRepository) ResolveTicket(ticketID uuid.UUID, actorID uuid.UUID
 		// Validasi otorisasi: pastikan aktor adalah Super Admin atau IT Support
 		if actor.Role != model.RoleSuperAdmin && actor.Role != model.RoleITSupport {
 			return fmt.Errorf("hanya Super Admin atau IT Support yang berwenang menyelesaikan tiket insiden")
+		}
+
+		if updatedTicket.AssignedBy != nil && *updatedTicket.AssignedBy != actorID {
+			return fmt.Errorf("tiket harus diselesaikan oleh petugas yang menugaskan PIC")
+		}
+		var feedbackCount int64
+		if err := tx.Model(&model.HelpdeskTicketHistory{}).
+			Where("ticket_id = ? AND action = ?", ticketID, "Umpan balik").Count(&feedbackCount).Error; err != nil {
+			return err
+		}
+		if feedbackCount == 0 {
+			return fmt.Errorf("tiket belum menerima umpan balik dari PIC")
 		}
 
 		now := time.Now()
@@ -398,8 +421,12 @@ func (r *HelpdeskRepository) AssignTicket(ticketID uuid.UUID, picID uuid.UUID, a
 
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		// 1. Validasi keberadaan tiket
-		if err := tx.Preload("Alarm").Preload("Alarm.Sensor").Preload("Alarm.SensorTelemetry").Where("id = ?", ticketID).First(&updatedTicket).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Alarm").Preload("Alarm.Sensor").Preload("Alarm.SensorTelemetry").Where("id = ?", ticketID).First(&updatedTicket).Error; err != nil {
 			return fmt.Errorf("tiket tidak ditemukan: %w", err)
+		}
+
+		if updatedTicket.AssignedTo != nil || (updatedTicket.Status != model.TicketStatusAktif && updatedTicket.Status != "Terbuka") {
+			return fmt.Errorf("tiket sudah ditugaskan atau tidak lagi aktif")
 		}
 
 		// 2. Validasi kandidat PIC (wajib aktif dan role Security atau Engineering)
@@ -437,6 +464,16 @@ func (r *HelpdeskRepository) AssignTicket(ticketID uuid.UUID, picID uuid.UUID, a
 
 		if err := tx.Save(&updatedTicket).Error; err != nil {
 			return fmt.Errorf("gagal menyimpan perubahan penugasan tiket: %w", err)
+		}
+
+		// Assignment acknowledges this alarm in the same transaction as the PIC.
+		// Never reopen an alarm which has already been resolved.
+		if updatedTicket.AlarmID != uuid.Nil {
+			if err := tx.Model(&model.Alarm{}).
+				Where("id = ? AND status = ?", updatedTicket.AlarmID, model.AlarmStatusAktif).
+				Update("status", model.AlarmStatusDiakui).Error; err != nil {
+				return fmt.Errorf("gagal mengakui alarm penugasan: %w", err)
+			}
 		}
 
 		// 5. Catat titik riwayat baru pada linimasa tiket

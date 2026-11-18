@@ -365,3 +365,21 @@ func (h *HelpdeskHandler) PatchTicketStatus(c *gin.Context) {
 
 	response.Success(c, http.StatusOK, "Progres tiket helpdesk berhasil diupdate", nil)
 }
+
+func (h *HelpdeskHandler) GetMyTicketFeedback(c *gin.Context) {
+	if h == nil || h.helpdeskService == nil {
+		response.Success(c, http.StatusOK, "Umpan balik berhasil dimuat", []any{})
+		return
+	}
+	userID, err := uuid.Parse(c.GetString("user_id"))
+	if err != nil {
+		response.Error(c, http.StatusUnauthorized, "Pengguna tidak terautentikasi", "ERR_UNAUTHORIZED", "")
+		return
+	}
+	feedback, err := h.helpdeskService.GetFeedbackForAssigner(userID)
+	if err != nil {
+		response.Error(c, http.StatusInternalServerError, "Gagal memuat umpan balik", "ERR_FETCH_FEEDBACK", "")
+		return
+	}
+	response.Success(c, http.StatusOK, "Umpan balik berhasil dimuat", feedback)
+}
