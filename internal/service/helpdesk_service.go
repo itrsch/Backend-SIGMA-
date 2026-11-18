@@ -112,6 +112,7 @@ type HelpdeskTicketItem struct {
 	SensorCode   string    `json:"sensor_code"`
 	SensorName   string    `json:"sensor_name"`
 	Status       string    `json:"status"`
+	Severity     string    `json:"severity"`
 	Description  string    `json:"description"`
 	CreatedAt    time.Time `json:"created_at"`
 }
@@ -230,6 +231,10 @@ func (s *HelpdeskService) GetHelpdeskOverview(status, sensorFilter, search strin
 		}
 
 		sensorCode := ResolveSensorCode(sensorName)
+		severity := t.Severity
+		if severity == "" && t.Alarm != nil {
+			severity = t.Alarm.AlarmLevel
+		}
 
 		items = append(items, HelpdeskTicketItem{
 			ID:           t.ID,
@@ -237,6 +242,7 @@ func (s *HelpdeskService) GetHelpdeskOverview(status, sensorFilter, search strin
 			SensorCode:   sensorCode,
 			SensorName:   sensorName,
 			Status:       canonStatus,
+			Severity:     severity,
 			Description:  description,
 			CreatedAt:    t.CreatedAt,
 		})
