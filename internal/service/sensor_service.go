@@ -694,8 +694,8 @@ type SensorHistoryItem struct {
 	ID          string    `json:"id"`
 	SensorValue *float64  `json:"sensor_value"`
 	Status      string    `json:"status"`
-	Kondisi     *string   `json:"kondisi"`
-	Keterangan  string    `json:"keterangan"`
+	Condition   *string   `json:"condition"`
+	Description string    `json:"description"`
 	RecordedAt  time.Time `json:"recorded_at"`
 }
 
@@ -874,8 +874,8 @@ func (s *SensorService) GetSensorHistoryData(sensorIDQuery string, startDateStr,
 			ID:          tel.ID.String(),
 			SensorValue: valPtr,
 			Status:      status,
-			Kondisi:     kondisiPtr,
-			Keterangan:  keterangan,
+			Condition:   kondisiPtr,
+			Description: keterangan,
 			RecordedAt:  tel.RecordedAt,
 		})
 	}

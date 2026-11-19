@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xuri/excelize/v2"
-
 	"server-room-auth/internal/model"
 )
 
@@ -136,7 +134,7 @@ func TestDurationSensorEvaluation(t *testing.T) {
 	}
 }
 
-func TestGenerateExportExcelAndPDF(t *testing.T) {
+func TestGenerateExportPDF(t *testing.T) {
 	svc := &SensorService{}
 	now := time.Now()
 
@@ -153,123 +151,39 @@ func TestGenerateExportExcelAndPDF(t *testing.T) {
 		},
 	}
 
-	dataPerSensor := map[string][]ExportTelemetryRow{
-		"SHU-01": {
-			{
-				SensorCode:  "SHU-01",
-				SensorName:  "Suhu Ruang Server",
-				SensorType:  "Suhu",
-				SensorValue: 24.5,
-				Unit:        "°C",
-				Kondisi:     "Normal",
-				Keterangan:  "Data diterima",
-				RecordedAt:  now,
-			},
-			{
-				SensorCode:  "SHU-01",
-				SensorName:  "Suhu Ruang Server",
-				SensorType:  "Suhu",
-				SensorValue: 42.0,
-				Unit:        "°C",
-				Kondisi:     "Kritis",
-				Keterangan:  "Suhu di atas 40°C",
-				RecordedAt:  now,
-			},
+	allRows := []ExportTelemetryRow{
+		{
+			SensorCode:  "SHU-01",
+			SensorName:  "Suhu Ruang Server",
+			SensorType:  "Suhu",
+			SensorValue: 24.5,
+			Unit:        "°C",
+			Kondisi:     "Normal",
+			Keterangan:  "Data diterima",
+			RecordedAt:  now,
 		},
-		"SMK-01": {
-			{
-				SensorCode:  "SMK-01",
-				SensorName:  "Deteksi Asap",
-				SensorType:  "Asap",
-				SensorValue: 1.0,
-				Unit:        "Boolean",
-				Kondisi:     "Kritis",
-				Keterangan:  "Asap pekat terdeteksi",
-				RecordedAt:  now,
-			},
+		{
+			SensorCode:  "SHU-01",
+			SensorName:  "Suhu Ruang Server",
+			SensorType:  "Suhu",
+			SensorValue: 42.0,
+			Unit:        "°C",
+			Kondisi:     "Kritis",
+			Keterangan:  "Suhu di atas 40°C",
+			RecordedAt:  now,
+		},
+		{
+			SensorCode:  "SMK-01",
+			SensorName:  "Deteksi Asap",
+			SensorType:  "Asap",
+			SensorValue: 1.0,
+			Unit:        "Boolean",
+			Kondisi:     "Kritis",
+			Keterangan:  "Asap pekat terdeteksi",
+			RecordedAt:  now,
 		},
 	}
 
-	allRows := append(dataPerSensor["SHU-01"], dataPerSensor["SMK-01"]...)
-
-	// 1. Test Excel Generation
-	excelBytes, err := svc.generateExportExcel(dataPerSensor, selectedSensors, nil, nil, now)
-	if err != nil {
-		t.Fatalf("generateExportExcel error: %v", err)
-	}
-	if len(excelBytes) == 0 {
-		t.Fatal("generateExportExcel produced empty bytes")
-	}
-
-	// Verify Excel sheet headers and counts
-	f, err := excelize.OpenReader(bytes.NewReader(excelBytes))
-	if err != nil {
-		t.Fatalf("OpenReader error: %v", err)
-	}
-	defer f.Close()
-
-	hNorm, _ := f.GetCellValue("Ringkasan", "F15")
-	hWarn, _ := f.GetCellValue("Ringkasan", "G15")
-	hCrit, _ := f.GetCellValue("Ringkasan", "H15")
-	hOff, _ := f.GetCellValue("Ringkasan", "I15")
-
-	if hNorm != "Normal" || hWarn != "Peringatan" || hCrit != "Kritis" || hOff != "Offline" {
-		t.Errorf("Headers mismatch: F15=%s, G15=%s, H15=%s, I15=%s", hNorm, hWarn, hCrit, hOff)
-	}
-
-	// Row 16 (SHU-01): Normal=1, Kritis=1
-	valNorm, _ := f.GetCellValue("Ringkasan", "F16")
-	valCrit, _ := f.GetCellValue("Ringkasan", "H16")
-	if valNorm != "1" || valCrit != "1" {
-		t.Errorf("SHU-01 count mismatch: Normal=%s, Kritis=%s", valNorm, valCrit)
-	}
-
-	// Row 17 (SMK-01): Normal=0, Kritis=1
-	valNormSmk, _ := f.GetCellValue("Ringkasan", "F17")
-	valCritSmk, _ := f.GetCellValue("Ringkasan", "H17")
-	if valNormSmk != "0" || valCritSmk != "1" {
-		t.Errorf("SMK-01 count mismatch: Normal=%s, Kritis=%s", valNormSmk, valCritSmk)
-	}
-
-	// Verify metadata labels (Sheet 1 & Detail symmetrical at A11)
-	lblRingkasan, _ := f.GetCellValue("Ringkasan", "A11")
-	if lblRingkasan != "Rentang Tanggal" {
-		t.Errorf("Ringkasan A11 = %s; want 'Rentang Tanggal'", lblRingkasan)
-	}
-	lblDetail, _ := f.GetCellValue("SHU-01", "A11")
-	if lblDetail != "Rentang Tanggal" {
-		t.Errorf("SHU-01 A11 = %s; want 'Rentang Tanggal'", lblDetail)
-	}
-
-	// Verify Detail sheet headers (Pure Mirror with PDF: 8 columns)
-	hWaktu, _ := f.GetCellValue("SHU-01", "B15")
-	hKode, _ := f.GetCellValue("SHU-01", "C15")
-	hNilai, _ := f.GetCellValue("SHU-01", "E15")
-	hKet, _ := f.GetCellValue("SHU-01", "H15")
-	if hWaktu != "Waktu" {
-		t.Errorf("SHU-01 B15 = %s; want 'Waktu'", hWaktu)
-	}
-	if hKode != "Kode Sensor" {
-		t.Errorf("SHU-01 C15 = %s; want 'Kode Sensor'", hKode)
-	}
-	if hNilai != "Nilai" {
-		t.Errorf("SHU-01 E15 = %s; want 'Nilai'", hNilai)
-	}
-	if hKet != "Keterangan" {
-		t.Errorf("SHU-01 H15 = %s; want 'Keterangan'", hKet)
-	}
-
-	// Verify human-friendly display value on detail sheet
-	valShu16, _ := f.GetCellValue("SHU-01", "E16")
-	if valShu16 != "24.5 °C" {
-		t.Errorf("SHU-01 E16 = %s; want '24.5 °C'", valShu16)
-	}
-	valSmk16, _ := f.GetCellValue("SMK-01", "E16")
-	if valSmk16 != "Terdeteksi" {
-		t.Errorf("SMK-01 E16 = %s; want 'Terdeteksi'", valSmk16)
-	}
-
-	// 2. Test PDF Generation
 	pdfBytes, err := svc.generateExportPDF(allRows, selectedSensors, nil, nil, now)
 	if err != nil {
 		t.Fatalf("generateExportPDF error: %v", err)
@@ -277,21 +191,20 @@ func TestGenerateExportExcelAndPDF(t *testing.T) {
 	if len(pdfBytes) == 0 {
 		t.Fatal("generateExportPDF produced empty bytes")
 	}
+	if !bytes.HasPrefix(pdfBytes, []byte("%PDF-")) {
+		t.Errorf("generateExportPDF output does not start with %%PDF- header")
+	}
 }
 
 func TestSensorExportFormatStrictness(t *testing.T) {
 	svc := &SensorService{}
 
-	// format = excel harus ditolak
-	_, _, _, err := svc.ExportSensorHistory("", "", "", "excel")
-	if err == nil {
-		t.Error("expected error for format='excel', got nil")
-	}
-
-	// format = csv harus ditolak
-	_, _, _, err = svc.ExportSensorHistory("", "", "", "csv")
-	if err == nil {
-		t.Error("expected error for format='csv', got nil")
+	// Riwayat sensor HANYA mendukung format pdf. Format xlsx, excel, csv, png harus ditolak!
+	for _, invalidFmt := range []string{"xlsx", "excel", "csv", "png"} {
+		_, _, _, err := svc.ExportSensorHistory("", "", "", invalidFmt)
+		if err == nil {
+			t.Errorf("expected error for format='%s', got nil", invalidFmt)
+		}
 	}
 }
 
@@ -413,5 +326,15 @@ func TestDynamicThresholdDetailsAndEvaluation(t *testing.T) {
 				t.Errorf("expected all rows in %s to have is_editable=false", st)
 			}
 		}
+	}
+}
+
+func TestMQTTSubscriberAnomalyInterval15Minutes(t *testing.T) {
+	sub := NewMQTTSubscriber(nil, nil)
+	if sub.saveInterval != 4*time.Hour {
+		t.Errorf("Expected routine normal saveInterval to be 4h, got %v", sub.saveInterval)
+	}
+	if sub.anomalyInterval != 15*time.Minute {
+		t.Errorf("Expected sustained anomalyInterval to be 15m, got %v", sub.anomalyInterval)
 	}
 }

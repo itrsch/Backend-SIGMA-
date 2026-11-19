@@ -76,6 +76,56 @@ func (r *HelpdeskRepository) GetAllTickets(status, sensorName, search string, as
 	return tickets, totalRows, nil
 }
 
+// GetAllTicketsForExport mengambil seluruh daftar tiket tanpa batas paginasi untuk ekspor laporan PDF resmi
+func (r *HelpdeskRepository) GetAllTicketsForExport(status, sensorName, search string, startDate, endDate *time.Time) ([]model.HelpdeskTicket, error) {
+	if r == nil || r.db == nil {
+		return nil, nil
+	}
+
+	var tickets []model.HelpdeskTicket
+
+	query := r.db.Model(&model.HelpdeskTicket{}).
+		Joins("LEFT JOIN alarms ON alarms.id = helpdesk_tickets.alarm_id").
+		Joins("LEFT JOIN sensors ON sensors.id = alarms.sensor_id")
+
+	if status != "" && !strings.EqualFold(status, "ALL") && !strings.EqualFold(status, "Semua Status") {
+		switch status {
+		case model.TicketStatusAktif, "Terbuka":
+			query = query.Where("helpdesk_tickets.status IN (?, ?)", model.TicketStatusAktif, "Terbuka")
+		case model.TicketStatusProses, "Diproses":
+			query = query.Where("helpdesk_tickets.status IN (?, ?)", model.TicketStatusProses, "Diproses")
+		case model.TicketStatusSelesai, "Ditutup":
+			query = query.Where("helpdesk_tickets.status IN (?, ?)", model.TicketStatusSelesai, "Ditutup")
+		default:
+			query = query.Where("helpdesk_tickets.status = ?", status)
+		}
+	}
+
+	if sensorName != "" && !strings.EqualFold(sensorName, "ALL") && !strings.EqualFold(sensorName, "Semua Sensor") {
+		query = query.Where("sensors.sensor_name = ?", sensorName)
+	}
+
+	if startDate != nil {
+		query = query.Where("helpdesk_tickets.created_at >= ?", *startDate)
+	}
+	if endDate != nil {
+		query = query.Where("helpdesk_tickets.created_at <= ?", *endDate)
+	}
+
+	if search != "" {
+		p := "%" + strings.ToLower(search) + "%"
+		query = query.Where("LOWER(helpdesk_tickets.ticket_number) LIKE ? OR LOWER(sensors.sensor_name) LIKE ? OR LOWER(alarms.message) LIKE ? OR LOWER(helpdesk_tickets.description) LIKE ? OR LOWER(helpdesk_tickets.title) LIKE ?", p, p, p, p, p)
+	}
+
+	if err := query.Preload("Alarm").Preload("Alarm.Sensor").
+		Order("helpdesk_tickets.created_at desc").
+		Find(&tickets).Error; err != nil {
+		return nil, err
+	}
+
+	return tickets, nil
+}
+
 // GetTicketSummaryCounts mengambil ringkasan jumlah seluruh tiket, tiket aktif, proses, dan selesai
 func (r *HelpdeskRepository) GetTicketSummaryCounts(assignedTo *uuid.UUID) (int64, int64, int64, int64, error) {
 	type StatusCount struct {

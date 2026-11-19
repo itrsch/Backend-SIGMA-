@@ -29,6 +29,7 @@ func SetupRouter(
 	var helpdeskHandler *handler.HelpdeskHandler
 	var auditLogHandler *handler.AuditLogHandler
 	var reportHandler *handler.ReportHandler
+	var serverAccessHandler *handler.ServerAccessHandler
 	var auditLogService *service.AuditLogService
 	var customSessionChecker middleware.SessionChecker
 
@@ -40,6 +41,8 @@ func SetupRouter(
 			auditLogHandler = v
 		case *handler.ReportHandler:
 			reportHandler = v
+		case *handler.ServerAccessHandler:
+			serverAccessHandler = v
 		case *service.AuditLogService:
 			auditLogService = v
 		case middleware.SessionChecker:
@@ -54,6 +57,9 @@ func SetupRouter(
 	}
 	if reportHandler == nil {
 		reportHandler = &handler.ReportHandler{}
+	}
+	if serverAccessHandler == nil {
+		serverAccessHandler = &handler.ServerAccessHandler{}
 	}
 
 	r := gin.New()
@@ -83,6 +89,8 @@ func SetupRouter(
 	api := r.Group("/api")
 	{
 		api.POST("/login", middleware.LoginRateLimiter(), authHandler.Login)
+		// Kanal penerimaan event autentikasi mesin HIKVision / iVMS-4200
+		api.POST("/external/hikvision/events", serverAccessHandler.ReceiveHikvisionEvent)
 	}
 
 	// Rute terproteksi JWT
@@ -228,7 +236,7 @@ func SetupRouter(
 			monitor.GET("/sensor/data", sensorHandler.GetDashboardSensors)
 		}
 
-		// Konfigurasi sensor & import (Super Admin & IT Support)
+		// Konfigurasi sensor (Super Admin & IT Support)
 		sensorAdminRoles := []string{
 			model.RoleSuperAdmin, model.RoleITSupport,
 		}
@@ -243,10 +251,9 @@ func SetupRouter(
 			sensorAdmin.POST("/telegram-config", func(c *gin.Context) {
 				response.Success(c, http.StatusOK, "Pengaturan bot Telegram berhasil disimpan", nil)
 			})
-			sensorAdmin.POST("/import", sensorHandler.ImportSensorHistory)
 		}
 
-		// Export riwayat sensor (Super Admin, IT Support, Guest)
+		// Export riwayat sensor ke PDF (Super Admin, IT Support, Guest)
 		sensorExportRoles := []string{
 			model.RoleSuperAdmin, model.RoleITSupport, model.RoleGuest,
 		}
@@ -264,7 +271,6 @@ func SetupRouter(
 			report.GET("/statistics", reportHandler.GetReportStatistics)
 			report.GET("/summary", reportHandler.GetReportStatistics) // Alias fleksibel
 			report.GET("/export", reportHandler.ExportReport)
-			report.POST("/import", reportHandler.ImportReport)
 		}
 
 		// 3. Alarm
@@ -337,15 +343,10 @@ func SetupRouter(
 			helpdeskManage.POST("/tickets", helpdeskHandler.CreateTicket)
 			helpdeskManage.POST("/tickets/:id/resolve", helpdeskHandler.ResolveTicket)
 			helpdeskManage.PUT("/tickets/:id/resolve", helpdeskHandler.ResolveTicket)
-			helpdeskManage.POST("/import", func(c *gin.Context) {
-				response.Success(c, http.StatusOK, "Import data helpdesk berhasil diproses", nil)
-			})
-			helpdeskManage.GET("/export", func(c *gin.Context) {
-				response.Success(c, http.StatusOK, "Export data helpdesk berhasil digenerate", nil)
-			})
+			helpdeskManage.GET("/export", helpdeskHandler.ExportTickets)
 		}
 
-		// 6. Audit Log & Access Log (Super Admin & IT Support)
+		// 6. Audit Log & Access Log (Super Admin & IT Support - Murni Read-Only Tanpa Export/Import)
 		auditLogRoles := []string{
 			model.RoleSuperAdmin, model.RoleITSupport,
 		}
@@ -356,13 +357,28 @@ func SetupRouter(
 			auditGroup.GET("/access-logs", accessLogHandler.GetAccessLogs)
 		}
 
-		// Khusus Super Admin: Export & Import Riwayat Audit
-		auditAdminRoles := []string{model.RoleSuperAdmin}
-		auditAdminGroup := secure.Group("/audit")
-		auditAdminGroup.Use(middleware.RoleMiddleware(auditAdminRoles...))
+		// 7. Server Access - Input Tujuan (Semua Role kecuali Guest)
+		serverAccessInputRoles := []string{
+			model.RoleSuperAdmin, model.RoleITSupport, model.RoleEngineering,
+			model.RoleSecurity, model.RoleManajemen,
+		}
+		serverAccessGroup := secure.Group("/server-access")
+		serverAccessGroup.Use(middleware.RoleMiddleware(serverAccessInputRoles...))
 		{
-			auditAdminGroup.GET("/export", auditLogHandler.ExportAuditLogs)
-			auditAdminGroup.POST("/import", auditLogHandler.ImportAuditLogs)
+			serverAccessGroup.GET("/options", serverAccessHandler.GetPurposeOptions)
+			serverAccessGroup.GET("/active", serverAccessHandler.GetActiveAccess)
+			serverAccessGroup.POST("/purpose", serverAccessHandler.SubmitPurpose)
+			serverAccessGroup.PUT("/purpose", serverAccessHandler.SubmitPurpose)
+			serverAccessGroup.PUT("/:id/purpose", serverAccessHandler.SubmitPurpose)
+		}
+
+		// Khusus Super Admin: Riwayat Akses Ruang Server
+		serverAccessHistoryRoles := []string{model.RoleSuperAdmin}
+		serverAccessAdminGroup := secure.Group("/server-access")
+		serverAccessAdminGroup.Use(middleware.RoleMiddleware(serverAccessHistoryRoles...))
+		{
+			serverAccessAdminGroup.GET("/history", serverAccessHandler.GetAccessHistory)
+			serverAccessAdminGroup.GET("/export", serverAccessHandler.ExportAccessHistory)
 		}
 	}
 

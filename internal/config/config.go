@@ -24,6 +24,9 @@ type Config struct {
 	MQTTTopicAlert                  string
 	TelegramBotToken                string
 	TelegramReminderIntervalMinutes int
+	HikvisionHost                   string
+	HikvisionUser                   string
+	HikvisionPassword               string
 }
 
 var AppConfig Config
@@ -60,6 +63,9 @@ func LoadConfig() {
 		MQTTTopicAlert:                  getEnv("MQTT_TOPIC_ALERT", "server_room/alerts"),
 		TelegramBotToken:                getEnv("TELEGRAM_BOT_TOKEN", "8937590247:AAFghcbeSxhfRKH5FnD4TgN2CaCyLu31yEQ"),
 		TelegramReminderIntervalMinutes: intervalMin,
+		HikvisionHost:                   getEnv("HIKVISION_HOST", "http://192.168.10.197"),
+		HikvisionUser:                   getEnv("HIKVISION_USER", "admin"),
+		HikvisionPassword:               getEnv("HIKVISION_PASSWORD", "teratai22"),
 	}
 }
 

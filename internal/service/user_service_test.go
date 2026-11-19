@@ -18,7 +18,7 @@ func TestUserResponseItemLastLoginSerialization(t *testing.T) {
 	userNil := UserResponseItem{
 		ID:        uuid.New(),
 		NIK:       "guest",
-		Nama:      "Guest User",
+		Name:      "Guest User",
 		Role:      model.RoleGuest,
 		LastLogin: nil,
 	}
@@ -38,7 +38,7 @@ func TestUserResponseItemLastLoginSerialization(t *testing.T) {
 	userWithLogin := UserResponseItem{
 		ID:        uuid.New(),
 		NIK:       "0715.02124",
-		Nama:      "Agung Sunaryo, S.Kom",
+		Name:      "Agung Sunaryo, S.Kom",
 		Role:      model.RoleSuperAdmin,
 		LastLogin: &loginTime,
 	}

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -467,6 +468,55 @@ func TestTicketFeedbackAndResolutionTimeline(t *testing.T) {
 	}
 	if detail.ID != ticketID || detail.TicketNumber != "TKT-14" || detail.Description == "" || detail.SensorCode != "SHU-01" || detail.SensorName == "" || detail.Severity != model.SeverityKritis || detail.AssignedBy != "Agung Sunaryo, S.Kom" || detail.AssignedTo == nil || detail.PICName != "SUHARTONO" || detail.Notes == "" || detail.CreatedAt.IsZero() || len(detail.Timeline) != 5 || adminID == uuid.Nil {
 		t.Errorf("detail validation error: %+v", detail)
+	}
+}
+
+func TestHelpdeskExportPDFStrictnessAndGeneration(t *testing.T) {
+	svc := &HelpdeskService{}
+	loc := time.FixedZone("WIB", 7*3600)
+	now := time.Date(2026, 11, 19, 14, 0, 0, 0, loc)
+
+	// 1. Format selain pdf (xlsx, csv, excel, png) wajib ditolak
+	for _, invalidFmt := range []string{"xlsx", "csv", "excel", "png", "docx"} {
+		_, _, err := svc.ExportHelpdeskTickets("", "", "", "", "", invalidFmt)
+		if err != ErrHelpdeskExportPDFOnly {
+			t.Errorf("Format '%s' wajib ditolak dengan ErrHelpdeskExportPDFOnly, didapat: %v", invalidFmt, err)
+		}
+	}
+
+	// 2. Format pdf (atau kosong default pdf) wajib berhasil menghasilkan PDF valid
+	picID := uuid.New()
+	userMap := map[uuid.UUID]string{
+		picID: "Suhartono",
+	}
+	tickets := []model.HelpdeskTicket{
+		{
+			ID:           uuid.New(),
+			TicketNumber: "TKT-01",
+			Status:       model.TicketStatusAktif,
+			Severity:     model.SeverityKritis,
+			Title:        "Suhu Ruang Server Mencapai 31.0 °C",
+			Description:  "Suhu pada ruang server mencapai 31.0 °C",
+			AssignedTo:   &picID,
+			CreatedAt:    now,
+		},
+		{
+			ID:           uuid.New(),
+			TicketNumber: "TKT-02",
+			Status:       model.TicketStatusSelesai,
+			Severity:     model.SeverityPeringatan,
+			Title:        "Deteksi Gerakan Ruang Server",
+			Description:  "Terdeteksi gerakan pada ruang server",
+			CreatedAt:    now.Add(-2 * time.Hour),
+		},
+	}
+
+	pdfBytes, err := svc.generateHelpdeskPDF(tickets, userMap, "", "01/11/2026 - 19/11/2026", now, loc)
+	if err != nil {
+		t.Fatalf("Gagal menghasilkan PDF helpdesk: %v", err)
+	}
+	if len(pdfBytes) == 0 || !bytes.HasPrefix(pdfBytes, []byte("%PDF-")) {
+		t.Errorf("Output generateHelpdeskPDF bukan berkas PDF valid")
 	}
 }
 

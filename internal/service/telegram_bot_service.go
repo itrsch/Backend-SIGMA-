@@ -47,14 +47,14 @@ func NewTelegramBotService(sensorService *SensorService, sensorRepo *repository.
 func (s *TelegramBotService) StartBotListener() {
 	token := config.AppConfig.TelegramBotToken
 	if token == "" {
-		log.Println("[TELEGRAM BOT] Token tidak ada, bot listener dinonaktifkan.")
+		log.Println("[TELEGRAM] Bot listener nonaktif (token kosong)")
 		return
 	}
 
 	go func() {
 		lastUpdateID := 0
 		client := &http.Client{Timeout: 60 * time.Second}
-		log.Println("[TELEGRAM BOT] Memulai listener command bot (Long Polling)...")
+		log.Println("[TELEGRAM] Bot listener aktif (mode=long-polling)")
 
 		for {
 			select {
@@ -444,7 +444,7 @@ func (s *TelegramBotService) handleCommand(text, chatID string) {
 		}
 		sb.WriteString(divider)
 		if err := telegram.SendRawMessage(chatID, sb.String()); err != nil {
-			log.Printf("[TELEGRAM BOT] Gagal mengirim pesan /helpdesk: %v", err)
+			log.Printf("[TELEGRAM] Gagal kirim respons /helpdesk: %v", err)
 		}
 	}
 }

@@ -69,14 +69,14 @@ func (s *TelegramReminderService) RegisterActiveTicket(ticketNumber, sensorName 
 		MaxVal:      maxVal,
 		TriggeredAt: triggeredAt,
 	}
-	log.Printf("[TELEGRAM REMINDER] Mendaftarkan tiket #%s (%s - %s) untuk pengingat berkala tiap %v",
-		ticketNumber, sensorName, severity, s.interval)
+	log.Printf("[TELEGRAM] Reminder terdaftar (tiket=%s, sensor=%q, interval=%v)",
+		ticketNumber, sensorName, s.interval)
 }
 
 // Menjalankan worker pengingat
 func (s *TelegramReminderService) Start() {
 	go func() {
-		log.Printf("[TELEGRAM REMINDER] Memulai worker pengingat berkala tiket OPEN (Interval: %v)...", s.interval)
+		log.Printf("[TELEGRAM] Reminder worker aktif (interval=%v)", s.interval)
 		// Cek berkala tiap 30 detik
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
@@ -100,7 +100,7 @@ func (s *TelegramReminderService) Stop() {
 func (s *TelegramReminderService) checkAndSendReminders() {
 	openTickets, err := s.sensorRepo.GetOpenHighSeverityTickets()
 	if err != nil {
-		log.Printf("[TELEGRAM REMINDER] Gagal mengambil tiket aktif dari DB: %v", err)
+		log.Printf("[TELEGRAM] Gagal memuat tiket aktif: %v", err)
 		return
 	}
 
@@ -179,15 +179,14 @@ func (s *TelegramReminderService) checkAndSendReminders() {
 			continue
 		}
 
-		log.Printf("🔔 [TELEGRAM REMINDER] Mengirim pengingat untuk tiket #%s (%s - %s)...", t.TicketNumber, sensorName, severity)
 		err = telegram.SendReminderAlert(sensorName, value, unit, severity, minVal, maxVal, t.TicketNumber, triggeredAt)
 		if err != nil {
-			log.Printf("[TELEGRAM REMINDER] Gagal mengirim pengingat ke Telegram: %v", err)
+			log.Printf("[TELEGRAM] Gagal kirim reminder (tiket=%s): %v", t.TicketNumber, err)
 		} else {
 			s.lastSentMu.Lock()
 			s.lastSentMap[t.TicketNumber] = time.Now()
 			s.lastSentMu.Unlock()
-			log.Printf("✅ [TELEGRAM REMINDER] Berhasil mengirim pengingat ke Telegram untuk tiket #%s", t.TicketNumber)
+			log.Printf("[TELEGRAM] Reminder terkirim (tiket=%s, sensor=%q, severity=%s)", t.TicketNumber, sensorName, severity)
 		}
 	}
 
@@ -197,7 +196,7 @@ func (s *TelegramReminderService) checkAndSendReminders() {
 		if !openSet[ticketNum] {
 			delete(s.lastSentMap, ticketNum)
 			delete(s.cachedDetails, ticketNum)
-			log.Printf("ℹ️ [TELEGRAM REMINDER] Tiket #%s sudah ditutup/tidak OPEN lagi. Pengingat dihentikan.", ticketNum)
+			log.Printf("[TELEGRAM] Reminder dihentikan (tiket=%s selesai)", ticketNum)
 		}
 	}
 	s.lastSentMu.Unlock()

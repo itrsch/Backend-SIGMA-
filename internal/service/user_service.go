@@ -3,7 +3,6 @@ package service
 import (
 	"errors"
 	"fmt"
-	"io"
 	"mime/multipart"
 	"os"
 	"path/filepath"
@@ -31,14 +30,14 @@ func NewUserService(repo *repository.UserRepository) *UserService {
 type UserResponseItem struct {
 	ID                uuid.UUID  `json:"id"`
 	NIK               string     `json:"nik"`
-	Nama              string     `json:"nama"`
+	Name              string     `json:"name"`
 	Role              string     `json:"role"`
-	TipePegawai       string     `json:"tipe_pegawai"`
+	EmployeeType      string     `json:"employee_type"`
 	IsActive          bool       `json:"is_active"`
-	NoHP              string     `json:"no_hp"`
+	PhoneNumber       string     `json:"phone_number"`
 	IDTelegram        string     `json:"id_telegram"`
 	IsTelegramEnabled bool       `json:"is_telegram_enabled"`
-	Jabatan           string     `json:"jabatan"`
+	Position          string     `json:"position"`
 	Unit              string     `json:"unit"`
 	SignatureURL      string     `json:"signature_url"`
 	LastLogin         *time.Time `json:"last_login"`
@@ -61,35 +60,45 @@ type UserListResponse struct {
 
 // Request pembuatan pengguna baru
 type CreateUserRequest struct {
+	Name               string `json:"name"`
 	Nama               string `json:"nama"`
 	NIK                string `json:"nik"`
+	PhoneNumber        string `json:"phone_number"`
 	NoHP               string `json:"no_hp"`
 	IDTelegram         string `json:"id_telegram"`
 	IsTelegramEnabled  *bool  `json:"is_telegram_enabled"`
 	Role               string `json:"role"`
+	EmployeeType       string `json:"employee_type"`
 	TipePegawai        string `json:"tipe_pegawai"`
 	IsActive           *bool  `json:"is_active"`
+	Position           string `json:"position"`
 	Jabatan            string `json:"jabatan"`
 	Unit               string `json:"unit"`
 	SignatureURL       string `json:"signature_url"`
 	Password           string `json:"password"`
+	ConfirmPassword    string `json:"confirm_password"`
 	KonfirmasiPassword string `json:"konfirmasi_password"`
 }
 
 // Request pembaruan data pengguna
 type UpdateUserRequest struct {
+	Name               string `json:"name"`
 	Nama               string `json:"nama"`
 	NIK                string `json:"nik"`
+	PhoneNumber        string `json:"phone_number"`
 	NoHP               string `json:"no_hp"`
 	IDTelegram         string `json:"id_telegram"`
 	IsTelegramEnabled  *bool  `json:"is_telegram_enabled"`
 	Role               string `json:"role"`
+	EmployeeType       string `json:"employee_type"`
 	TipePegawai        string `json:"tipe_pegawai"`
 	IsActive           *bool  `json:"is_active"`
+	Position           string `json:"position"`
 	Jabatan            string `json:"jabatan"`
 	Unit               string `json:"unit"`
 	SignatureURL       string `json:"signature_url"`
 	Password           string `json:"password"`
+	ConfirmPassword    string `json:"confirm_password"`
 	KonfirmasiPassword string `json:"konfirmasi_password"`
 }
 
@@ -143,14 +152,14 @@ func toUserResponseItem(u model.User) UserResponseItem {
 	return UserResponseItem{
 		ID:                u.ID,
 		NIK:               u.NIK,
-		Nama:              u.Nama,
+		Name:              u.Nama,
 		Role:              u.Role,
-		TipePegawai:       tipePegawai,
+		EmployeeType:      tipePegawai,
 		IsActive:          u.IsActive,
-		NoHP:              u.NoHP,
+		PhoneNumber:       u.NoHP,
 		IDTelegram:        u.IDTelegram,
 		IsTelegramEnabled: u.IsTelegramEnabled,
-		Jabatan:           u.Jabatan,
+		Position:          u.Jabatan,
 		Unit:              u.Unit,
 		SignatureURL:      sigURL,
 		LastLogin:         u.LastLogin,
@@ -205,19 +214,31 @@ func (s *UserService) GetAllUsers(search, role, status string, page, limit int) 
 // Buat data pengguna baru
 func (s *UserService) CreateUser(req CreateUserRequest) (*UserResponseItem, error) {
 	// Validasi seluruh field wajib
-	if strings.TrimSpace(req.Nama) == "" {
+	rawName := req.Name
+	if rawName == "" {
+		rawName = req.Nama
+	}
+	if strings.TrimSpace(rawName) == "" {
 		return nil, errors.New("Nama lengkap wajib diisi")
 	}
 	if strings.TrimSpace(req.NIK) == "" {
 		return nil, errors.New("NIK wajib diisi")
 	}
-	if strings.TrimSpace(req.Jabatan) == "" {
+	rawPosition := req.Position
+	if rawPosition == "" {
+		rawPosition = req.Jabatan
+	}
+	if strings.TrimSpace(rawPosition) == "" {
 		return nil, errors.New("Jabatan wajib diisi")
 	}
 	if strings.TrimSpace(req.Unit) == "" {
 		return nil, errors.New("Unit kerja wajib diisi")
 	}
-	if strings.TrimSpace(req.NoHP) == "" {
+	rawPhone := req.PhoneNumber
+	if rawPhone == "" {
+		rawPhone = req.NoHP
+	}
+	if strings.TrimSpace(rawPhone) == "" {
 		return nil, errors.New("Nomor HP wajib diisi")
 	}
 	if strings.TrimSpace(req.Password) == "" {
@@ -226,7 +247,11 @@ func (s *UserService) CreateUser(req CreateUserRequest) (*UserResponseItem, erro
 	if len(req.Password) < 6 {
 		return nil, errors.New("Password minimal terdiri dari 6 karakter")
 	}
-	if req.KonfirmasiPassword != "" && req.Password != req.KonfirmasiPassword {
+	rawConfirmPass := req.ConfirmPassword
+	if rawConfirmPass == "" {
+		rawConfirmPass = req.KonfirmasiPassword
+	}
+	if rawConfirmPass != "" && req.Password != rawConfirmPass {
 		return nil, errors.New("Konfirmasi password tidak cocok dengan password")
 	}
 
@@ -240,7 +265,7 @@ func (s *UserService) CreateUser(req CreateUserRequest) (*UserResponseItem, erro
 	}
 
 	// Validasi jabatan resmi
-	cleanJabatan := strings.TrimSpace(req.Jabatan)
+	cleanJabatan := strings.TrimSpace(rawPosition)
 	if !model.IsValidPosition(cleanJabatan) {
 		return nil, errors.New("Jabatan tidak valid")
 	}
@@ -252,10 +277,14 @@ func (s *UserService) CreateUser(req CreateUserRequest) (*UserResponseItem, erro
 	}
 
 	// Validasi tipe pegawai
-	if strings.TrimSpace(req.TipePegawai) == "" {
+	rawEmpType := req.EmployeeType
+	if rawEmpType == "" {
+		rawEmpType = req.TipePegawai
+	}
+	if strings.TrimSpace(rawEmpType) == "" {
 		return nil, errors.New("Tipe pegawai wajib diisi")
 	}
-	cleanTipePegawai, err := normalizeEmployeeType(req.TipePegawai, req.NIK, cleanRole)
+	cleanTipePegawai, err := normalizeEmployeeType(rawEmpType, req.NIK, cleanRole)
 	if err != nil {
 		return nil, err
 	}
@@ -313,11 +342,11 @@ func (s *UserService) CreateUser(req CreateUserRequest) (*UserResponseItem, erro
 	newUser := model.User{
 		ID:                uuid.New(),
 		NIK:               strings.TrimSpace(req.NIK),
-		Nama:              strings.TrimSpace(req.Nama),
+		Nama:              strings.TrimSpace(rawName),
 		Jabatan:           cleanJabatan,
 		Unit:              cleanUnit,
 		TipePegawai:       cleanTipePegawai,
-		NoHP:              strings.TrimSpace(req.NoHP),
+		NoHP:              strings.TrimSpace(rawPhone),
 		IDTelegram:        cleanIDTelegram,
 		IsTelegramEnabled: isTelegramEnabled,
 		PasswordHash:      hashedPass,
@@ -355,8 +384,12 @@ func (s *UserService) UpdateUser(id string, req UpdateUserRequest) (*UserRespons
 		return nil, errors.New("Pengguna tidak ditemukan")
 	}
 
-	if strings.TrimSpace(req.Nama) != "" {
-		user.Nama = strings.TrimSpace(req.Nama)
+	rawName := req.Name
+	if rawName == "" {
+		rawName = req.Nama
+	}
+	if strings.TrimSpace(rawName) != "" {
+		user.Nama = strings.TrimSpace(rawName)
 	}
 
 	if cleanNIK := strings.TrimSpace(req.NIK); cleanNIK != "" && cleanNIK != user.NIK {
@@ -367,8 +400,12 @@ func (s *UserService) UpdateUser(id string, req UpdateUserRequest) (*UserRespons
 		user.NIK = cleanNIK
 	}
 
-	if req.NoHP != "" {
-		user.NoHP = strings.TrimSpace(req.NoHP)
+	rawPhone := req.PhoneNumber
+	if rawPhone == "" {
+		rawPhone = req.NoHP
+	}
+	if rawPhone != "" {
+		user.NoHP = strings.TrimSpace(rawPhone)
 	}
 	if req.IDTelegram != "" {
 		cleanIDTele := strings.TrimSpace(req.IDTelegram)
@@ -384,8 +421,12 @@ func (s *UserService) UpdateUser(id string, req UpdateUserRequest) (*UserRespons
 			user.IsTelegramEnabled = false
 		}
 	}
-	if strings.TrimSpace(req.Jabatan) != "" {
-		cleanJabatan := strings.TrimSpace(req.Jabatan)
+	rawPosition := req.Position
+	if rawPosition == "" {
+		rawPosition = req.Jabatan
+	}
+	if strings.TrimSpace(rawPosition) != "" {
+		cleanJabatan := strings.TrimSpace(rawPosition)
 		if !model.IsValidPosition(cleanJabatan) {
 			return nil, errors.New("Jabatan tidak valid")
 		}
@@ -398,8 +439,12 @@ func (s *UserService) UpdateUser(id string, req UpdateUserRequest) (*UserRespons
 		}
 		user.Unit = cleanUnit
 	}
-	if strings.TrimSpace(req.TipePegawai) != "" {
-		cleanTipe, err := normalizeEmployeeType(req.TipePegawai, user.NIK, user.Role)
+	rawEmpType := req.EmployeeType
+	if rawEmpType == "" {
+		rawEmpType = req.TipePegawai
+	}
+	if strings.TrimSpace(rawEmpType) != "" {
+		cleanTipe, err := normalizeEmployeeType(rawEmpType, user.NIK, user.Role)
 		if err != nil {
 			return nil, err
 		}
@@ -494,8 +539,9 @@ func (s *UserService) UploadUserSignature(id string, fileHeader *multipart.FileH
 	}
 	defer dst.Close()
 
-	if _, err := io.Copy(dst, src); err != nil {
-		return nil, errors.New("Gagal menulis berkas tanda tangan ke disk")
+	// Otomatis bersihkan background putih kertas menjadi 100% transparan & simpan sebagai PNG resmi
+	if err := utils.ProcessTransparentSignature(src, dst); err != nil {
+		return nil, fmt.Errorf("Gagal memproses tanda tangan transparan: %w", err)
 	}
 
 	user.SignatureURL = "/uploads/signatures/" + fileName

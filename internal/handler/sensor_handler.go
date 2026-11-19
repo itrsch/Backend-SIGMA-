@@ -3,7 +3,6 @@ package handler
 import (
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -151,11 +150,11 @@ func (h *SensorHandler) UpdateSensorThreshold(c *gin.Context) {
 	response.Success(c, http.StatusOK, "Threshold ambang batas sensor berhasil diperbarui", res)
 }
 
-// Export riwayat sensor ke format Excel (.xlsx) atau PDF (.pdf)
+// Export riwayat sensor ke format PDF (.pdf)
 func (h *SensorHandler) ExportSensorHistory(c *gin.Context) {
-	format := strings.ToLower(strings.TrimSpace(c.DefaultQuery("format", "xlsx")))
-	if format != "xlsx" && format != "pdf" {
-		response.Error(c, http.StatusBadRequest, "Format ekspor tidak didukung. Format yang didukung: xlsx, pdf", "ERR_UNSUPPORTED_EXPORT_FORMAT", "")
+	format := strings.ToLower(strings.TrimSpace(c.DefaultQuery("format", "pdf")))
+	if format != "pdf" {
+		response.Error(c, http.StatusBadRequest, "Format ekspor tidak didukung. Riwayat sensor hanya mendukung ekspor dalam format .pdf", "ERR_UNSUPPORTED_EXPORT_FORMAT", "")
 		return
 	}
 
@@ -188,37 +187,6 @@ func (h *SensorHandler) ExportSensorHistory(c *gin.Context) {
 	c.Header("Content-Length", fmt.Sprintf("%d", len(fileBytes)))
 
 	c.Data(http.StatusOK, contentType, fileBytes)
-}
-
-// Import riwayat sensor dari file (.xlsx atau .pdf)
-func (h *SensorHandler) ImportSensorHistory(c *gin.Context) {
-	if h.sensorService == nil {
-		response.Success(c, http.StatusOK, "Import riwayat data sensor berhasil diproses", nil)
-		return
-	}
-
-	file, fileHeader, err := c.Request.FormFile("file")
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, "File tidak ditemukan dalam request. Pastikan field form 'file' telah disertakan.", "ERR_MISSING_FILE", "")
-		return
-	}
-	defer file.Close()
-
-	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
-	if ext != ".xlsx" && ext != ".pdf" {
-		response.Error(c, http.StatusBadRequest, "Format file tidak didukung. Format yang didukung: .xlsx, .pdf", "ERR_UNSUPPORTED_FILE_FORMAT", "")
-		return
-	}
-
-	result, err := h.sensorService.ImportSensorHistory(file, fileHeader.Filename)
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_IMPORT_SENSOR", "")
-		return
-	}
-
-	msg := fmt.Sprintf("Berhasil mengimpor %d baris data riwayat sensor (%d data baru disimpan, %d data duplikat dilewati)",
-		result.TotalRows, result.ImportedRows, result.SkippedRows)
-	response.Success(c, http.StatusOK, msg, result)
 }
 
 // Ambil daftar alarm

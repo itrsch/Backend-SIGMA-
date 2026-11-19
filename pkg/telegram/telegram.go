@@ -60,18 +60,43 @@ func SendRawMessage(chatID, text string) error {
 
 	resp, err := httpClient.Post(url, "application/json", bytes.NewBuffer(body))
 	if err != nil {
-		return fmt.Errorf("gagal request ke Telegram API: %w", err)
+		return sanitizeTelegramError(err, token)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		var errResp map[string]interface{}
 		_ = json.NewDecoder(resp.Body).Decode(&errResp)
-		log.Printf("[TELEGRAM ERROR] Request gagal (HTTP %d): %v", resp.StatusCode, errResp)
-		return fmt.Errorf("telegram API error (status %d): %v", resp.StatusCode, errResp)
+		log.Printf("[TELEGRAM] Request gagal (status=%d)", resp.StatusCode)
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 
 	return nil
+}
+
+// sanitizeTelegramError menyembunyikan token bot dan meringkas pesan error jaringan agar bersih di terminal
+func sanitizeTelegramError(err error, token string) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if token != "" {
+		msg = strings.ReplaceAll(msg, token, "***")
+	}
+	lower := strings.ToLower(msg)
+	switch {
+	case strings.Contains(lower, "tls handshake timeout") || strings.Contains(lower, "client.timeout") || strings.Contains(lower, "i/o timeout"):
+		return fmt.Errorf("koneksi timeout ke api.telegram.org")
+	case strings.Contains(lower, "forcibly closed") || strings.Contains(lower, "connection reset") || strings.Contains(lower, "eof"):
+		return fmt.Errorf("koneksi terputus oleh remote host (api.telegram.org)")
+	case strings.Contains(lower, "no such host"):
+		return fmt.Errorf("gagal resolusi DNS api.telegram.org")
+	default:
+		if idx := strings.LastIndex(msg, ": "); idx != -1 && idx+2 < len(msg) {
+			return fmt.Errorf("%s", msg[idx+2:])
+		}
+		return fmt.Errorf("%s", msg)
+	}
 }
 
 // Format pesan notifikasi alarm (HTML)
@@ -201,7 +226,7 @@ func SendSensorAlert(sensorName string, value float64, unit string, severity str
 		go func() {
 			err := SendRawMessage(cid, msg)
 			if err != nil {
-				log.Printf("[TELEGRAM ERROR] Gagal mengirim alert ke %s: %v", cid, err)
+				log.Printf("[TELEGRAM] Gagal kirim alert (chat_id=%s): %v", cid, err)
 			}
 		}()
 	}

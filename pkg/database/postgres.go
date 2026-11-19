@@ -52,7 +52,7 @@ func InitDB() {
 	DB.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_logs_session_jti ON audit_logs (session_jti) WHERE session_jti IS NOT NULL;")
 	DB.Exec("CREATE INDEX IF NOT EXISTS idx_presence_last_seen ON session_presences (last_seen_at);")
 
-	fmt.Println("Koneksi database berhasil!")
+	log.Println("[DB] Terhubung ke PostgreSQL")
 }
 
 // ResetTransactionalTables membersihkan seluruh tabel transaksional dengan mematuhi
@@ -64,9 +64,7 @@ func ResetTransactionalTables() {
 	if DB.Dialector != nil && DB.Dialector.Name() == "postgres" {
 		err := DB.Exec("TRUNCATE TABLE helpdesk_ticket_histories, helpdesk_tickets, notifications, alarms, sensor_telemetries CASCADE;").Error
 		if err != nil {
-			log.Printf("[DB RESET ERROR] Gagal TRUNCATE CASCADE: %v", err)
-		} else {
-			fmt.Println("Seeder: Berhasil membersihkan seluruh tabel transaksional via TRUNCATE CASCADE!")
+			log.Printf("[DB] Gagal TRUNCATE CASCADE: %v", err)
 		}
 	} else {
 		// Fallback untuk SQLite / testing mock
@@ -105,7 +103,7 @@ func SeedSensors() {
 		for i := range sensors {
 			DB.Create(&sensors[i])
 		}
-		fmt.Println("Seeder: 9 Sensor IoT berhasil disuntikkan!")
+		log.Println("[SEEDER] Master sensor diinisialisasi (count=9)")
 	} else {
 		sensorNames := []string{
 			"Suhu Ruang Server",
@@ -171,7 +169,7 @@ func SeedSensors() {
 		for i := range configs {
 			DB.Create(&configs[i])
 		}
-		fmt.Println("Seeder: Konfigurasi 9 Sensor berhasil disuntikkan!")
+		log.Println("[SEEDER] Konfigurasi ambang batas sensor diinisialisasi")
 	}
 
 	// 3. Reset total riwayat transaksional agar bersih murni tanpa terhalang foreign key constraint
@@ -198,7 +196,7 @@ func SeedSensors() {
 	// SIMULASI PENUH 4 ATURAN EMAS PENYIMPANAN TELEMETRI (17 November 2026):
 	// 1. Kondisi Normal Berkelanjutan: Dicatat setiap 4 jam sekali (00:01:00, 04:01:00, 08:01:00 WIB)
 	// 2. Anomali Baru (Peringatan/Kritis): Dicatat detik itu juga saat terdeteksi
-	// 3. Anomali Berkelanjutan: Dicatat baris baru setiap 1 menit jika kondisi bertahan
+	// 3. Anomali Berkelanjutan: Dicatat baris baru setiap 15 menit jika kondisi bertahan pada tingkat yang sama
 	// 4. Pemulihan Normal: Dicatat detik itu juga saat kondisi pulih ke normal
 	// 5. Offline Jam 11:20:00 WIB: Seluruh 9 sensor dicatat offline
 	telemetryPlan := []DummyTelemetryItem{
@@ -229,11 +227,11 @@ func SeedSensors() {
 		{"Deteksi Kebocoran Air", 4, 1, 0, 0.0, "Normal", "Tidak terdeteksi kebocoran air pada ruang server"},
 
 		// ==========================================
-		// === 19-21. JAM 07:15:00 - 07:18:20 WIB (SHU-01 PERINGATAN -> NORMAL) ===
+		// === 19-21. JAM 07:15:00 - 07:33:20 WIB (SHU-01 PERINGATAN BERKELANJUTAN +15 MENIT -> NORMAL) ===
 		// ==========================================
 		{"Suhu Ruang Server", 7, 15, 0, 27.8, "Peringatan", "Suhu pada ruang server mencapai 27.8 °C"},
-		{"Suhu Ruang Server", 7, 16, 0, 27.9, "Peringatan", "Suhu pada ruang server mencapai 27.9 °C"},
-		{"Suhu Ruang Server", 7, 18, 20, 22.5, "Normal", "Suhu pada ruang server normal"},
+		{"Suhu Ruang Server", 7, 30, 0, 27.9, "Peringatan", "Suhu pada ruang server mencapai 27.9 °C"},
+		{"Suhu Ruang Server", 7, 33, 20, 22.5, "Normal", "Suhu pada ruang server normal"},
 
 		// ==========================================
 		// === 22-30. JAM 08:01:00 WIB (RUTIN 4 JAM NORMAL 9 SENSOR) ===
@@ -249,53 +247,48 @@ func SeedSensors() {
 		{"Deteksi Kebocoran Air", 8, 1, 0, 0.0, "Normal", "Tidak terdeteksi kebocoran air pada ruang server"},
 
 		// ==========================================
-		// === 31-34. JAM 09:10:00 - 09:14:30 WIB (LEAK-01 KRITIS -> NORMAL -> TKT-01) ===
+		// === 31-33. JAM 09:05:00 - 09:23:30 WIB (LEAK-01 KRITIS BERKELANJUTAN +15 MENIT -> NORMAL -> TKT-01) ===
 		// ==========================================
-		{"Deteksi Kebocoran Air", 9, 10, 0, 1.0, "Kritis", "Terdeteksi kebocoran air pada ruang server"},
-		{"Deteksi Kebocoran Air", 9, 11, 0, 1.0, "Kritis", "Terdeteksi kebocoran air pada ruang server"},
-		{"Deteksi Kebocoran Air", 9, 12, 0, 1.0, "Kritis", "Terdeteksi kebocoran air pada ruang server"},
-		{"Deteksi Kebocoran Air", 9, 14, 30, 0.0, "Normal", "Tidak terdeteksi kebocoran air pada ruang server"},
+		{"Deteksi Kebocoran Air", 9, 5, 0, 1.0, "Kritis", "Terdeteksi kebocoran air pada ruang server"},
+		{"Deteksi Kebocoran Air", 9, 20, 0, 1.0, "Kritis", "Terdeteksi kebocoran air pada ruang server"},
+		{"Deteksi Kebocoran Air", 9, 23, 30, 0.0, "Normal", "Tidak terdeteksi kebocoran air pada ruang server"},
 
 		// ==========================================
-		// === 35-37. JAM 09:40:00 - 09:44:15 WIB (DOOR-01 PERINGATAN -> NORMAL) ===
+		// === 34-35. JAM 09:40:00 - 09:44:15 WIB (DOOR-01 PERINGATAN SINGKAT < 15 MENIT -> NORMAL) ===
 		// ==========================================
 		{"Pintu Ruang Server", 9, 40, 0, 1.0, "Peringatan", "Pintu pada ruang server kebuka"},
-		{"Pintu Ruang Server", 9, 41, 0, 1.0, "Peringatan", "Pintu pada ruang server kebuka"},
 		{"Pintu Ruang Server", 9, 44, 15, 0.0, "Normal", "Pintu pada ruang server tertutup"},
 
 		// ==========================================
-		// === 38-41. JAM 10:05:00 - 10:12:45 WIB (SMK-01 KRITIS -> NORMAL -> TKT-02) ===
+		// === 36-38. JAM 10:00:00 - 10:18:45 WIB (SMK-01 KRITIS BERKELANJUTAN +15 MENIT -> NORMAL -> TKT-02) ===
 		// ==========================================
-		{"Deteksi Asap", 10, 5, 0, 1.0, "Kritis", "Terdeteksi asap pada ruang server"},
-		{"Deteksi Asap", 10, 6, 0, 1.0, "Kritis", "Terdeteksi asap pada ruang server"},
-		{"Deteksi Asap", 10, 7, 0, 1.0, "Kritis", "Terdeteksi asap pada ruang server"},
-		{"Deteksi Asap", 10, 12, 45, 0.0, "Normal", "Tidak terdeteksi asap pada ruang server"},
+		{"Deteksi Asap", 10, 0, 0, 1.0, "Kritis", "Terdeteksi asap pada ruang server"},
+		{"Deteksi Asap", 10, 15, 0, 1.0, "Kritis", "Terdeteksi asap pada ruang server"},
+		{"Deteksi Asap", 10, 18, 45, 0.0, "Normal", "Tidak terdeteksi asap pada ruang server"},
 
 		// ==========================================
-		// === 42-46. JAM 10:15:00 - 10:25:15 WIB (SHU-01 KRITIS -> PERINGATAN -> NORMAL -> TKT-03) ===
+		// === 39-42. JAM 10:25:00 - 10:45:15 WIB (SHU-01 KRITIS +15 MENIT -> PERINGATAN -> NORMAL -> TKT-03) ===
 		// ==========================================
-		{"Suhu Ruang Server", 10, 15, 0, 30.5, "Kritis", "Suhu pada ruang server mencapai 30.5 °C"},
-		{"Suhu Ruang Server", 10, 16, 0, 31.2, "Kritis", "Suhu pada ruang server mencapai 31.2 °C"},
-		{"Suhu Ruang Server", 10, 17, 0, 31.0, "Kritis", "Suhu pada ruang server mencapai 31 °C"},
-		{"Suhu Ruang Server", 10, 20, 0, 28.0, "Peringatan", "Suhu pada ruang server mencapai 28 °C"},
-		{"Suhu Ruang Server", 10, 25, 15, 22.3, "Normal", "Suhu pada ruang server normal"},
+		{"Suhu Ruang Server", 10, 25, 0, 30.5, "Kritis", "Suhu pada ruang server mencapai 30.5 °C"},
+		{"Suhu Ruang Server", 10, 40, 0, 31.0, "Kritis", "Suhu pada ruang server mencapai 31 °C"},
+		{"Suhu Ruang Server", 10, 42, 0, 28.0, "Peringatan", "Suhu pada ruang server mencapai 28 °C"},
+		{"Suhu Ruang Server", 10, 45, 15, 22.3, "Normal", "Suhu pada ruang server normal"},
 
 		// ==========================================
-		// === 47-49. JAM 10:45:00 - 10:48:40 WIB (HUM-01 PERINGATAN -> NORMAL) ===
+		// === 43-44. JAM 10:50:00 - 10:53:40 WIB (HUM-01 PERINGATAN SINGKAT < 15 MENIT -> NORMAL) ===
 		// ==========================================
-		{"Kelembapan Ruang Server", 10, 45, 0, 65.5, "Peringatan", "Kelembapan pada ruang server mencapai 65.5 %"},
-		{"Kelembapan Ruang Server", 10, 46, 0, 66.0, "Peringatan", "Kelembapan pada ruang server mencapai 66 %"},
-		{"Kelembapan Ruang Server", 10, 48, 40, 53.0, "Normal", "Kelembapan pada ruang server normal"},
+		{"Kelembapan Ruang Server", 10, 50, 0, 65.5, "Peringatan", "Kelembapan pada ruang server mencapai 65.5 %"},
+		{"Kelembapan Ruang Server", 10, 53, 40, 53.0, "Normal", "Kelembapan pada ruang server normal"},
 
 		// ==========================================
-		// === 50-52. JAM 10:55:00 - 10:58:10 WIB (MOV-01 KRITIS -> NORMAL -> TKT-04) ===
+		// === 45-47. JAM 10:58:00 - 11:15:10 WIB (MOV-01 KRITIS BERKELANJUTAN +15 MENIT -> NORMAL -> TKT-04) ===
 		// ==========================================
-		{"Deteksi Gerakan", 10, 55, 0, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"},
-		{"Deteksi Gerakan", 10, 56, 0, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"},
-		{"Deteksi Gerakan", 10, 58, 10, 0.0, "Normal", "Tidak terdeteksi gerakan pada ruang server"},
+		{"Deteksi Gerakan", 10, 58, 0, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"},
+		{"Deteksi Gerakan", 11, 13, 0, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"},
+		{"Deteksi Gerakan", 11, 15, 10, 0.0, "Normal", "Tidak terdeteksi gerakan pada ruang server"},
 
 		// ==========================================
-		// === 53-61. JAM 11:20:00 WIB (SELURUH 9 SENSOR OFFLINE) ===
+		// === 48-56. JAM 11:20:00 WIB (SELURUH 9 SENSOR OFFLINE) ===
 		// ==========================================
 		{"Suhu Ruang Server", 11, 20, 0, 0.0, "Offline", "Suhu pada ruang server offline"},
 		{"Suhu Rak Server", 11, 20, 0, 0.0, "Offline", "Suhu pada rak server offline"},
@@ -359,7 +352,7 @@ func SeedSensors() {
 		}
 	}
 
-	fmt.Printf("Seeder: Berhasil mereset dan menambahkan tepat %d baris telemetri dan %d alarm dummy pada 17 November 2026 (Semua sensor offline jam 11:20 WIB)!\n", totalTelemetries, totalAlarms)
+	log.Printf("[SEEDER] Riwayat telemetri disiapkan (telemetri=%d, alarm=%d)", totalTelemetries, totalAlarms)
 }
 
 // FormatSignatureURL menghasilkan path berkas tanda tangan personal berbasis NIK
@@ -422,7 +415,7 @@ func SeedUsers() {
 		DB.Create(&user)
 	}
 
-	fmt.Println("Seeder: 26 akun berhasil disuntikkan ke database (25 staf + 1 akun Guest)!")
+	log.Printf("[SEEDER] Master akun pengguna diinisialisasi (count=%d)", len(users))
 }
 
 // SeedHelpdeskTickets menyuntikkan data 4 tiket helpdesk resmi 17 November 2026 yang terhubung ke telemetri kritis
@@ -475,12 +468,12 @@ func SeedHelpdeskTickets() {
 
 	// 4 Tiket Helpdesk Resmi pada 17 November 2026 yang terhubung ke 4 telemetri Kritis
 	specs := []seedTicketSpec{
-		// 1. TKT-01 (09:10:00 WIB) - Kebocoran Air (Selesai - Pak Suhartono)
+		// 1. TKT-01 (09:05:00 WIB) - Kebocoran Air (Selesai - Pak Suhartono)
 		{
 			ticketNumber:   "TKT-01",
 			sensorName:     "Deteksi Kebocoran Air",
 			triggerHour:    9,
-			triggerMinute:  10,
+			triggerMinute:  5,
 			triggerSecond:  0,
 			status:         model.TicketStatusSelesai,
 			severity:       model.SeverityKritis,
@@ -492,15 +485,15 @@ func SeedHelpdeskTickets() {
 			notes:          "Cek pipa pendingin AC",
 			feedback:       "Area pipa ac bocor sudah diperbaiki dan lantai sudah kering.",
 			handledMinute:  12,
-			closedMinute:   14,
+			closedMinute:   23,
 			closedSecond:   30,
 		},
-		// 2. TKT-02 (10:05:00 WIB) - Deteksi Asap (Selesai - Didit Purwanto)
+		// 2. TKT-02 (10:00:00 WIB) - Deteksi Asap (Selesai - Didit Purwanto)
 		{
 			ticketNumber:   "TKT-02",
 			sensorName:     "Deteksi Asap",
 			triggerHour:    10,
-			triggerMinute:  5,
+			triggerMinute:  0,
 			triggerSecond:  0,
 			status:         model.TicketStatusSelesai,
 			severity:       model.SeverityKritis,
@@ -512,15 +505,15 @@ func SeedHelpdeskTickets() {
 			notes:          "Periksa exhaust fan",
 			feedback:       "Exhaust fan telah dinyalakan dan sirkulasi udara normal.",
 			handledMinute:  8,
-			closedMinute:   12,
+			closedMinute:   18,
 			closedSecond:   45,
 		},
-		// 3. TKT-03 (10:15:00 WIB) - Suhu Ruang Server (Proses - Pak Suhartono)
+		// 3. TKT-03 (10:25:00 WIB) - Suhu Ruang Server (Proses - Pak Suhartono)
 		{
 			ticketNumber:   "TKT-03",
 			sensorName:     "Suhu Ruang Server",
 			triggerHour:    10,
-			triggerMinute:  15,
+			triggerMinute:  25,
 			triggerSecond:  0,
 			status:         model.TicketStatusProses,
 			severity:       model.SeverityKritis,
@@ -531,16 +524,16 @@ func SeedHelpdeskTickets() {
 			assignedByName: "Agung Sunaryo, S.Kom",
 			notes:          "Suhu melonjak mencapai 31.0 °C, segera lakukan switchover AC",
 			feedback:       "Sedang dilakukan switchover ke unit AC 2, suhu mulai menurun perlahan.",
-			handledMinute:  20,
+			handledMinute:  32,
 			closedMinute:   0,
 			closedSecond:   0,
 		},
-		// 4. TKT-04 (10:55:00 WIB) - Deteksi Gerakan (Aktif - Baru Ditugaskan)
+		// 4. TKT-04 (10:58:00 WIB) - Deteksi Gerakan (Aktif - Baru Ditugaskan)
 		{
 			ticketNumber:   "TKT-04",
 			sensorName:     "Deteksi Gerakan",
 			triggerHour:    10,
-			triggerMinute:  55,
+			triggerMinute:  58,
 			triggerSecond:  0,
 			status:         model.TicketStatusAktif,
 			severity:       model.SeverityKritis,
@@ -693,5 +686,5 @@ func SeedHelpdeskTickets() {
 		}
 	}
 
-	fmt.Println("Seeder: Tepat 4 tiket helpdesk resmi berhasil disuntikkan terhubung ke telemetri kritis 17 November 2026!")
+	log.Printf("[SEEDER] Tiket helpdesk disiapkan (count=%d)", len(specs))
 }

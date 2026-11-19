@@ -167,3 +167,54 @@ var UserEmployeeTypesList = []string{
 	EmployeeTypeInternal,
 	EmployeeTypeEksternal,
 }
+
+// Status kunjungan akses ruang server
+const (
+	ServerAccessStatusInProgress = "Sedang Berlangsung"
+	ServerAccessStatusCompleted  = "Selesai"
+)
+
+// Pilihan tujuan kunjungan resmi ruang server
+const (
+	PurposeMonitoringServer    = "Monitoring Server"
+	PurposeMaintenanceServer   = "Maintenance Server"
+	PurposeTroubleshooting     = "Troubleshooting"
+	PurposePengelolaanAplikasi = "Pengelolaan Aplikasi"
+	PurposePengelolaanDatabase = "Pengelolaan Database"
+	PurposePengelolaanKeamanan = "Pengelolaan Keamanan"
+	PurposeBackupDanRecovery   = "Backup dan Recovery"
+	PurposeMonitoringIntegrasi = "Monitoring Integrasi"
+	PurposeAuditSistem         = "Audit Sistem"
+	PurposePengembanganSistem  = "Pengembangan Sistem"
+)
+
+// Daftar 10 tujuan kunjungan resmi ruang server
+var ServerAccessPurposesList = []string{
+	PurposeMonitoringServer,
+	PurposeMaintenanceServer,
+	PurposeTroubleshooting,
+	PurposePengelolaanAplikasi,
+	PurposePengelolaanDatabase,
+	PurposePengelolaanKeamanan,
+	PurposeBackupDanRecovery,
+	PurposeMonitoringIntegrasi,
+	PurposeAuditSistem,
+	PurposePengembanganSistem,
+}
+
+// Map validasi tujuan kunjungan ruang server
+var ValidServerAccessPurposes = map[string]string{
+	"monitoring server":      PurposeMonitoringServer,
+	"maintenance server":     PurposeMaintenanceServer,
+	"troubleshooting":        PurposeTroubleshooting,
+	"pengelolaan aplikasi":   PurposePengelolaanAplikasi,
+	"pengelolaan database":   PurposePengelolaanDatabase,
+	"pengelolaan keamanan":   PurposePengelolaanKeamanan,
+	"backup dan recovery":    PurposeBackupDanRecovery,
+	"monitoring integrasi":   PurposeMonitoringIntegrasi,
+	"audit sistem":           PurposeAuditSistem,
+	"audit sistem (guest,kunjungan kemenkes,bpjs,akreditasi rs)":     PurposeAuditSistem,
+	"audit sistem (guest, kunjungan kemenkes, bpjs, akreditasi rs)":  PurposeAuditSistem,
+	"pengembangan sistem":    PurposePengembanganSistem,
+}
+

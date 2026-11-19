@@ -10,11 +10,11 @@ import (
 type User struct {
 	ID                uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
 	NIK               string     `gorm:"uniqueIndex;not null" json:"nik"`
-	Nama              string     `gorm:"not null" json:"nama"`
-	Jabatan           string     `gorm:"default:''" json:"jabatan"`
+	Nama              string     `gorm:"not null" json:"name"`
+	Jabatan           string     `gorm:"default:''" json:"position"`
 	Unit              string     `gorm:"default:''" json:"unit"`
-	TipePegawai       string     `gorm:"default:'Internal'" json:"tipe_pegawai"`
-	NoHP              string     `gorm:"default:''" json:"no_hp"`
+	TipePegawai       string     `gorm:"default:'Internal'" json:"employee_type"`
+	NoHP              string     `gorm:"default:''" json:"phone_number"`
 	IDTelegram        string     `gorm:"default:''" json:"id_telegram"`
 	IsTelegramEnabled bool       `gorm:"default:false" json:"is_telegram_enabled"`
 	PasswordHash      string     `gorm:"not null" json:"-"`

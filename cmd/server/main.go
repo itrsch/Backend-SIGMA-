@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -41,6 +40,7 @@ func main() {
 		&model.AuditLog{},
 		&model.SessionPresence{},
 		&model.AccessLog{},
+		&model.ServerAccess{},
 	); err != nil {
 		log.Fatalf("Gagal migrasi skema database: %v", err)
 	}
@@ -78,6 +78,14 @@ func main() {
 	reportService := service.NewReportService(reportRepo, sensorService)
 	reportHandler := handler.NewReportHandler(reportService)
 
+	serverAccessRepo := repository.NewServerAccessRepository(database.DB)
+	serverAccessService := service.NewServerAccessService(serverAccessRepo)
+	serverAccessHandler := handler.NewServerAccessHandler(serverAccessService)
+
+	// Mulai worker pemantau mesin akses pintu Hikvision DS-K1T804
+	hikvisionWorker := service.NewHikvisionWorker(serverAccessService)
+	hikvisionWorker.Start()
+
 	// Mulai worker pengingat berkala tiket terbuka
 	telegramReminder := service.NewTelegramReminderService(sensorRepo, sensorService)
 	telegramReminder.Start()
@@ -93,7 +101,7 @@ func main() {
 	// 4. Bersihkan dan rekonsiliasi sesi menggantung saat boot & jalankan background reaper
 	if auditLogService != nil {
 		if reapedCount, err := auditLogService.ReconcileHistoricalSessions(); err == nil && reapedCount > 0 {
-			log.Printf("[AUDIT LOG BOOT] Berhasil merekonsiliasi %d sesi menggantung di masa lalu", reapedCount)
+			log.Printf("[SESSION] Rekonsiliasi sesi saat boot (reconciled=%d)", reapedCount)
 		}
 	}
 
@@ -106,7 +114,7 @@ func main() {
 			case <-ticker.C:
 				if auditLogService != nil {
 					if reapedCount, err := auditLogService.ReconcileHistoricalSessions(); err == nil && reapedCount > 0 {
-						log.Printf("[AUDIT LOG REAPER] Otomatis merekonsiliasi %d sesi menggantung", reapedCount)
+						log.Printf("[SESSION] Rekonsiliasi berkala sesi menggantung (reconciled=%d)", reapedCount)
 					}
 				}
 			case <-stopReaper:
@@ -125,7 +133,7 @@ func main() {
 			case <-ticker.C:
 				if auditLogService != nil {
 					if reapedCount, err := auditLogService.ReapInactivePresences(); err == nil && reapedCount > 0 {
-						log.Printf("[AUDIT LOG REAPER] Otomatis menutup %d sesi tab yang sudah tidak aktif", reapedCount)
+						log.Printf("[SESSION] Sesi tab tidak aktif ditutup (closed=%d)", reapedCount)
 					}
 				}
 			case <-stopPresenceReaper:
@@ -135,7 +143,7 @@ func main() {
 	}()
 
 	// 5. Setup router dan HTTP server
-	r := router.SetupRouter(authHandler, sensorHandler, accessLogHandler, userHandler, helpdeskHandler, auditLogHandler, auditLogService, reportHandler)
+	r := router.SetupRouter(authHandler, sensorHandler, accessLogHandler, userHandler, helpdeskHandler, auditLogHandler, auditLogService, reportHandler, serverAccessHandler)
 
 	port := config.AppConfig.AppPort
 	srv := &http.Server{
@@ -145,9 +153,9 @@ func main() {
 
 	// 6. Jalankan server dengan graceful shutdown
 	go func() {
-		fmt.Printf("Server IoT Backend berjalan di http://localhost:%s\n", port)
+		log.Printf("[SERVER] HTTP server aktif di http://localhost:%s", port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("Gagal menjalankan HTTP server: %v", err)
+			log.Fatalf("[SERVER] Gagal menjalankan HTTP server: %v", err)
 		}
 	}()
 
@@ -155,17 +163,18 @@ func main() {
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 
-	log.Println("Mematikan server secara aman (graceful shutdown)...")
+	log.Println("[SERVER] Memulai graceful shutdown...")
 	close(stopReaper)
 	close(stopPresenceReaper)
 	mqttSubscriber.Stop()
 	telegramBot.Stop()
 	telegramReminder.Stop()
+	hikvisionWorker.Stop()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
-		log.Printf("Peringatan saat menutup HTTP server: %v", err)
+		log.Printf("[SERVER] Peringatan saat menutup HTTP server: %v", err)
 	}
-	log.Println("Server berhenti dengan aman.")
+	log.Println("[SERVER] Server berhenti dengan aman")
 }

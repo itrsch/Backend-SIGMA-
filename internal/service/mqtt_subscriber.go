@@ -46,9 +46,13 @@ func NewMQTTSubscriber(sensorRepo *repository.SensorRepository, sensorService *S
 		}
 	}
 
-	// Interval penyimpanan ulang saat anomali berlanjut (1 menit)
-	anomalyInterval := 1 * time.Minute
-	if customAnomalySec := os.Getenv("TELEMETRY_ANOMALY_INTERVAL_SECONDS"); customAnomalySec != "" {
+	// Interval penyimpanan ulang saat anomali berlanjut (15 menit)
+	anomalyInterval := 15 * time.Minute
+	if customAnomalyMin := os.Getenv("TELEMETRY_ANOMALY_INTERVAL_MINUTES"); customAnomalyMin != "" {
+		if m, err := strconv.Atoi(customAnomalyMin); err == nil && m > 0 {
+			anomalyInterval = time.Duration(m) * time.Minute
+		}
+	} else if customAnomalySec := os.Getenv("TELEMETRY_ANOMALY_INTERVAL_SECONDS"); customAnomalySec != "" {
 		if s, err := strconv.Atoi(customAnomalySec); err == nil && s > 0 {
 			anomalyInterval = time.Duration(s) * time.Second
 		}
@@ -154,32 +158,24 @@ func (s *MQTTSubscriber) Start() {
 	}
 
 	opts.OnConnect = func(c mqtt.Client) {
-		log.Printf("[MQTT] Berhasil terhubung ke Broker: %s", cfg.MQTTBroker)
-		log.Printf("[MQTT] Interval pencatatan telemetri normal diatur per %v", s.saveInterval)
-
-		// Subscribe ke topic telemetri rutin
 		if token := c.Subscribe(cfg.MQTTTopicTelemetry, 0, s.handleTelemetry); token.Wait() && token.Error() != nil {
 			log.Printf("[MQTT] Gagal subscribe ke %s: %v", cfg.MQTTTopicTelemetry, token.Error())
-		} else {
-			log.Printf("[MQTT] Berlangganan ke: %s", cfg.MQTTTopicTelemetry)
 		}
-
-		// Subscribe ke topic alerts
 		if token := c.Subscribe(cfg.MQTTTopicAlert, 0, s.handleAlert); token.Wait() && token.Error() != nil {
 			log.Printf("[MQTT] Gagal subscribe ke %s: %v", cfg.MQTTTopicAlert, token.Error())
-		} else {
-			log.Printf("[MQTT] Berlangganan ke: %s", cfg.MQTTTopicAlert)
 		}
+		log.Printf("[MQTT] Terhubung ke broker %s (topics=[%s, %s], normal=%v, anomali=%v)",
+			cfg.MQTTBroker, cfg.MQTTTopicTelemetry, cfg.MQTTTopicAlert, s.saveInterval, s.anomalyInterval)
 	}
 
 	opts.OnConnectionLost = func(c mqtt.Client, err error) {
-		log.Printf("[MQTT] Koneksi terputus: %v. Mencoba rekoneksi otomatis...", err)
+		log.Printf("[MQTT] Koneksi terputus (%v), mencoba rekoneksi otomatis", err)
 	}
 
 	s.client = mqtt.NewClient(opts)
 	go func() {
 		if token := s.client.Connect(); token.Wait() && token.Error() != nil {
-			log.Printf("[MQTT] Peringatan: Gagal koneksi awal ke broker (%v). Auto-reconnect berjalan.", token.Error())
+			log.Printf("[MQTT] Koneksi awal ke broker tertunda (%v), auto-reconnect aktif", token.Error())
 		}
 	}()
 }
@@ -421,13 +417,10 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 		return
 	}
 
-	// Aturan 2: Anomali berkelanjutan pada level yang sama
+	// Aturan 2: Anomali berkelanjutan pada level yang sama (Interval 15 menit)
 	if currentStatus != model.SeverityNormal && currentStatus == prevStatus {
 		s.stateMu.Lock()
 		interval := s.anomalyInterval
-		if sensor.SensorType == "Gerakan" || sensor.SensorType == "Getaran" {
-			interval = 1 * time.Second
-		}
 		shouldSaveRepeat := !hasSaved || now.Sub(lastSaved) >= interval
 		if shouldSaveRepeat {
 			s.lastSavedTime[sensor.ID] = now
@@ -442,18 +435,15 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 				RecordedAt:  now,
 			}
 
-			var repeatAlarm *model.Alarm
-			if sensor.SensorType == "Gerakan" || sensor.SensorType == "Getaran" {
-				durInt := int(dur)
-				repeatAlarm = &model.Alarm{
-					ID:                uuid.New(),
-					SensorID:          sensor.ID,
-					SensorTelemetryID: telemetry.ID,
-					AlarmLevel:        currentStatus,
-					Message:           utils.GenerateTelemetryMessage(sensor.SensorName, sensor.SensorType, val, durInt),
-					Status:            model.AlarmStatusAktif,
-					TriggeredAt:       now,
-				}
+			durInt := int(dur)
+			repeatAlarm := &model.Alarm{
+				ID:                uuid.New(),
+				SensorID:          sensor.ID,
+				SensorTelemetryID: telemetry.ID,
+				AlarmLevel:        currentStatus,
+				Message:           utils.GenerateTelemetryMessage(sensor.SensorName, sensor.SensorType, val, durInt),
+				Status:            model.AlarmStatusAktif,
+				TriggeredAt:       now,
 			}
 
 			if err := s.sensorRepo.SaveTelemetryAndAlarmTransaction(&telemetry, repeatAlarm); err != nil {
@@ -461,7 +451,7 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 				return
 			}
 
-			log.Printf("[ANOMALI BERLANJUT] Sensor '%s' masih '%s' (nilai: %.2f)",
+			log.Printf("[ANOMALI BERLANJUT] Sensor '%s' masih '%s' setelah 15 menit (nilai: %.2f)",
 				sensor.SensorName, currentStatus, val)
 		}
 		return

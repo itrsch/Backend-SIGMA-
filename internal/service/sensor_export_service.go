@@ -14,7 +14,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jung-kurt/gofpdf"
-	"github.com/xuri/excelize/v2"
 )
 
 type ExportTelemetryRow struct {
@@ -162,15 +161,15 @@ func (s *SensorService) GetExportTelemetryRows(sensorQuery string, startDate, en
 	return allRows, nil
 }
 
-// ExportSensorHistory mengekspor data riwayat sensor ke format Excel (.xlsx) atau PDF (.pdf)
+// ExportSensorHistory mengekspor data riwayat sensor ke format PDF (.pdf) resmi rumah sakit
 func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateStr, format string) ([]byte, string, string, error) {
-	// 0. Validasi format ekspor ketat di awal (fail-fast: hanya xlsx dan pdf)
+	// 0. Validasi format ekspor ketat di awal (fail-fast: hanya pdf)
 	format = strings.ToLower(strings.TrimSpace(format))
 	if format == "" {
-		format = "xlsx"
+		format = "pdf"
 	}
-	if format != "xlsx" && format != "pdf" {
-		return nil, "", "", fmt.Errorf("format ekspor tidak didukung (%s), format yang didukung: xlsx, pdf", format)
+	if format != "pdf" {
+		return nil, "", "", fmt.Errorf("format ekspor tidak didukung (%s), riwayat sensor hanya mendukung format: pdf", format)
 	}
 
 	// 1. Ambil semua sensor dari database
@@ -194,15 +193,10 @@ func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateSt
 		return nil, "", "", err
 	}
 
-	dataPerSensor := make(map[string][]ExportTelemetryRow)
-	for _, row := range allRows {
-		dataPerSensor[row.SensorCode] = append(dataPerSensor[row.SensorCode], row)
-	}
-
 	now := time.Now()
 
-	// 7. Penamaan file ekspor yang deskriptif dan profesional
-	// Contoh: Riwayat SHU-02 (22-05-2026 sd 25-06-2026).pdf / .xlsx
+	// 5. Penamaan file ekspor yang deskriptif dan profesional
+	// Contoh: Riwayat SHU-02 (22-05-2026 sd 25-06-2026).pdf
 	var baseTitle string
 	if len(selectedSensors) == 1 {
 		code := SensorCodeMap[selectedSensors[0].SensorName]
@@ -239,23 +233,13 @@ func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateSt
 
 	fileBaseName := fmt.Sprintf("%s %s", baseTitle, dateSuffix)
 
-	// 8. Generate sesuai format yang diminta
-	if format == "pdf" {
-		fileName := fmt.Sprintf("%s.pdf", fileBaseName)
-		pdfBytes, err := s.generateExportPDF(allRows, selectedSensors, startDate, endDate, now)
-		if err != nil {
-			return nil, "", "", fmt.Errorf("gagal generate PDF: %w", err)
-		}
-		return pdfBytes, fileName, "application/pdf", nil
-	}
-
-	// Format Excel (.xlsx)
-	fileName := fmt.Sprintf("%s.xlsx", fileBaseName)
-	excelBytes, err := s.generateExportExcel(dataPerSensor, selectedSensors, startDate, endDate, now)
+	// 6. Generate berkas PDF resmi
+	fileName := fmt.Sprintf("%s.pdf", fileBaseName)
+	pdfBytes, err := s.generateExportPDF(allRows, selectedSensors, startDate, endDate, now)
 	if err != nil {
-		return nil, "", "", fmt.Errorf("gagal generate Excel: %w", err)
+		return nil, "", "", fmt.Errorf("gagal generate PDF: %w", err)
 	}
-	return excelBytes, fileName, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", nil
+	return pdfBytes, fileName, "application/pdf", nil
 }
 
 // Resolves query input to matched sensors sorted by standard order
@@ -409,428 +393,6 @@ func getKopSuratImagePath() string {
 		}
 	}
 	return ""
-}
-
-func (s *SensorService) generateExportExcel(dataPerSensor map[string][]ExportTelemetryRow, selectedSensors []model.Sensor, startDate, endDate *time.Time, now time.Time) ([]byte, error) {
-	f := excelize.NewFile()
-	defer f.Close()
-
-	kopImgPath := getKopSuratImagePath()
-
-	// Styles - Times New Roman & Humanized Formal Hospital Palette
-	headerStyle, _ := f.NewStyle(&excelize.Style{
-		Font:      &excelize.Font{Bold: true, Color: "#FFFFFF", Size: 10, Family: "Times New Roman"},
-		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#374151"}, Pattern: 1}, // Dark Slate / Charcoal
-		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center", WrapText: true},
-		Border: []excelize.Border{
-			{Type: "left", Color: "#000000", Style: 1},
-			{Type: "top", Color: "#000000", Style: 1},
-			{Type: "bottom", Color: "#000000", Style: 1},
-			{Type: "right", Color: "#000000", Style: 1},
-		},
-	})
-
-	metaTitleStyle, _ := f.NewStyle(&excelize.Style{
-		Font: &excelize.Font{Bold: true, Size: 13, Color: "#111827", Family: "Times New Roman"},
-	})
-
-	metaLabelStyle, _ := f.NewStyle(&excelize.Style{
-		Font:      &excelize.Font{Bold: true, Size: 9.5, Color: "#374151", Family: "Times New Roman"},
-		Alignment: &excelize.Alignment{Horizontal: "left", Vertical: "center"},
-		Border: []excelize.Border{
-			{Type: "left", Color: "#000000", Style: 1},
-			{Type: "top", Color: "#000000", Style: 1},
-			{Type: "bottom", Color: "#000000", Style: 1},
-			{Type: "right", Color: "#000000", Style: 1},
-		},
-	})
-
-	metaValStyle, _ := f.NewStyle(&excelize.Style{
-		Font:      &excelize.Font{Size: 9.5, Color: "#1F2937", Family: "Times New Roman"},
-		Alignment: &excelize.Alignment{Horizontal: "left", Vertical: "center"},
-		Border: []excelize.Border{
-			{Type: "left", Color: "#000000", Style: 1},
-			{Type: "top", Color: "#000000", Style: 1},
-			{Type: "bottom", Color: "#000000", Style: 1},
-			{Type: "right", Color: "#000000", Style: 1},
-		},
-	})
-
-	cellCenter, _ := f.NewStyle(&excelize.Style{
-		Font:      &excelize.Font{Size: 9.5, Color: "#1F2937", Family: "Times New Roman"},
-		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
-		Border: []excelize.Border{
-			{Type: "left", Color: "#000000", Style: 1},
-			{Type: "top", Color: "#000000", Style: 1},
-			{Type: "bottom", Color: "#000000", Style: 1},
-			{Type: "right", Color: "#000000", Style: 1},
-		},
-	})
-
-	cellLeft, _ := f.NewStyle(&excelize.Style{
-		Font:      &excelize.Font{Size: 9.5, Color: "#1F2937", Family: "Times New Roman"},
-		Alignment: &excelize.Alignment{Horizontal: "left", Vertical: "center"},
-		Border: []excelize.Border{
-			{Type: "left", Color: "#000000", Style: 1},
-			{Type: "top", Color: "#000000", Style: 1},
-			{Type: "bottom", Color: "#000000", Style: 1},
-			{Type: "right", Color: "#000000", Style: 1},
-		},
-	})
-
-	statusOnline, _ := f.NewStyle(&excelize.Style{
-		Font:      &excelize.Font{Bold: true, Color: "#166534", Size: 9.5, Family: "Times New Roman"},
-		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#F0FDF4"}, Pattern: 1},
-		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
-		Border: []excelize.Border{
-			{Type: "left", Color: "#000000", Style: 1},
-			{Type: "top", Color: "#000000", Style: 1},
-			{Type: "bottom", Color: "#000000", Style: 1},
-			{Type: "right", Color: "#000000", Style: 1},
-		},
-	})
-
-	statusOffline, _ := f.NewStyle(&excelize.Style{
-		Font:      &excelize.Font{Bold: true, Color: "#991B1B", Size: 9.5, Family: "Times New Roman"},
-		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#FEE2E2"}, Pattern: 1},
-		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
-		Border: []excelize.Border{
-			{Type: "left", Color: "#000000", Style: 1},
-			{Type: "top", Color: "#000000", Style: 1},
-			{Type: "bottom", Color: "#000000", Style: 1},
-			{Type: "right", Color: "#000000", Style: 1},
-		},
-	})
-
-	kondisiNormal, _ := f.NewStyle(&excelize.Style{
-		Font:      &excelize.Font{Bold: true, Color: "#166534", Size: 9.5, Family: "Times New Roman"},
-		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#F0FDF4"}, Pattern: 1},
-		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
-		Border: []excelize.Border{
-			{Type: "left", Color: "#000000", Style: 1},
-			{Type: "top", Color: "#000000", Style: 1},
-			{Type: "bottom", Color: "#000000", Style: 1},
-			{Type: "right", Color: "#000000", Style: 1},
-		},
-	})
-
-	kondisiPeringatan, _ := f.NewStyle(&excelize.Style{
-		Font:      &excelize.Font{Bold: true, Color: "#92400E", Size: 9.5, Family: "Times New Roman"},
-		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#FEF3C7"}, Pattern: 1},
-		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
-		Border: []excelize.Border{
-			{Type: "left", Color: "#000000", Style: 1},
-			{Type: "top", Color: "#000000", Style: 1},
-			{Type: "bottom", Color: "#000000", Style: 1},
-			{Type: "right", Color: "#000000", Style: 1},
-		},
-	})
-
-	kondisiKritis, _ := f.NewStyle(&excelize.Style{
-		Font:      &excelize.Font{Bold: true, Color: "#991B1B", Size: 9.5, Family: "Times New Roman"},
-		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#FEE2E2"}, Pattern: 1},
-		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
-		Border: []excelize.Border{
-			{Type: "left", Color: "#000000", Style: 1},
-			{Type: "top", Color: "#000000", Style: 1},
-			{Type: "bottom", Color: "#000000", Style: 1},
-			{Type: "right", Color: "#000000", Style: 1},
-		},
-	})
-
-	kondisiOffline, _ := f.NewStyle(&excelize.Style{
-		Font:      &excelize.Font{Bold: true, Color: "#4B5563", Size: 9.5, Family: "Times New Roman"},
-		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#F3F4F6"}, Pattern: 1},
-		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
-		Border: []excelize.Border{
-			{Type: "left", Color: "#000000", Style: 1},
-			{Type: "top", Color: "#000000", Style: 1},
-			{Type: "bottom", Color: "#000000", Style: 1},
-			{Type: "right", Color: "#000000", Style: 1},
-		},
-	})
-
-	periodeStr := "Semua Tanggal"
-	if startDate != nil && endDate != nil {
-		periodeStr = fmt.Sprintf("%s - %s", startDate.Format("02/01/2006"), endDate.Format("02/01/2006"))
-	} else if startDate != nil {
-		periodeStr = fmt.Sprintf("Mulai %s", startDate.Format("02/01/2006"))
-	} else if endDate != nil {
-		periodeStr = fmt.Sprintf("Sampai %s", endDate.Format("02/01/2006"))
-	}
-
-	totalRows := 0
-	for _, rows := range dataPerSensor {
-		totalRows += len(rows)
-	}
-
-	var sensorInfoStr string
-	if len(selectedSensors) == 9 {
-		sensorInfoStr = "Semua Sensor"
-	} else if len(selectedSensors) == 1 {
-		code := SensorCodeMap[selectedSensors[0].SensorName]
-		if code != "" {
-			sensorInfoStr = fmt.Sprintf("%s (%s)", selectedSensors[0].SensorName, code)
-		} else {
-			sensorInfoStr = selectedSensors[0].SensorName
-		}
-	} else {
-		var codes []string
-		for _, s := range selectedSensors {
-			if c := SensorCodeMap[s.SensorName]; c != "" {
-				codes = append(codes, c)
-			}
-		}
-		sensorInfoStr = fmt.Sprintf("%d Sensor (%s)", len(selectedSensors), strings.Join(codes, ", "))
-	}
-
-	// === SHEET 1: RINGKASAN ===
-	sheetRingkasan := "Ringkasan"
-	f.SetSheetName("Sheet1", sheetRingkasan)
-
-	// Kop Surat Image (menempati baris 1 s/d 7)
-	if kopImgPath != "" {
-		_ = f.AddPicture(sheetRingkasan, "A1", kopImgPath, &excelize.GraphicOptions{
-			ScaleX: 0.72,
-			ScaleY: 0.72,
-		})
-		for r := 1; r <= 7; r++ {
-			f.SetRowHeight(sheetRingkasan, r, 20)
-		}
-	}
-	f.SetRowHeight(sheetRingkasan, 8, 10)
-
-	// Judul Dokumen (Baris 9)
-	_ = f.MergeCell(sheetRingkasan, "A9", "I9")
-	f.SetCellValue(sheetRingkasan, "A9", "LAPORAN DATA TELEMETRI PEMANTAUAN RUANG SERVER")
-	f.SetCellStyle(sheetRingkasan, "A9", "A9", metaTitleStyle)
-	f.SetRowHeight(sheetRingkasan, 9, 24)
-	f.SetRowHeight(sheetRingkasan, 10, 8)
-
-	// Info Metadata (Baris 11 & 12 dengan merged cells agar tidak terpotong)
-	_ = f.MergeCell(sheetRingkasan, "A11", "B11")
-	f.SetCellValue(sheetRingkasan, "A11", "Rentang Tanggal")
-	_ = f.MergeCell(sheetRingkasan, "C11", "D11")
-	f.SetCellValue(sheetRingkasan, "C11", ": "+periodeStr)
-
-	_ = f.MergeCell(sheetRingkasan, "E11", "F11")
-	f.SetCellValue(sheetRingkasan, "E11", "Tanggal Cetak")
-	_ = f.MergeCell(sheetRingkasan, "G11", "I11")
-	f.SetCellValue(sheetRingkasan, "G11", ": "+now.Format("02/01/2006 15:04:05")+" WIB")
-
-	_ = f.MergeCell(sheetRingkasan, "A12", "B12")
-	f.SetCellValue(sheetRingkasan, "A12", "Data Sensor")
-	_ = f.MergeCell(sheetRingkasan, "C12", "D12")
-	f.SetCellValue(sheetRingkasan, "C12", ": "+sensorInfoStr)
-
-	_ = f.MergeCell(sheetRingkasan, "E12", "F12")
-	f.SetCellValue(sheetRingkasan, "E12", "Jumlah Data")
-	_ = f.MergeCell(sheetRingkasan, "G12", "I12")
-	f.SetCellValue(sheetRingkasan, "G12", fmt.Sprintf(": %d Rekaman", totalRows))
-
-	f.SetCellStyle(sheetRingkasan, "A11", "B12", metaLabelStyle)
-	f.SetCellStyle(sheetRingkasan, "C11", "D12", metaValStyle)
-	f.SetCellStyle(sheetRingkasan, "E11", "F12", metaLabelStyle)
-	f.SetCellStyle(sheetRingkasan, "G11", "I12", metaValStyle)
-	f.SetRowHeight(sheetRingkasan, 11, 20)
-	f.SetRowHeight(sheetRingkasan, 12, 20)
-	f.SetRowHeight(sheetRingkasan, 13, 6)
-	f.SetRowHeight(sheetRingkasan, 14, 8)
-
-	// Header Tabel Ringkasan (Row 15)
-	summaryHeaders := []string{"No", "Kode Sensor", "Nama Sensor", "Satuan", "Total Rekaman", "Normal", "Peringatan", "Kritis", "Offline"}
-	for colIdx, h := range summaryHeaders {
-		cell, _ := excelize.CoordinatesToCellName(colIdx+1, 15)
-		f.SetCellValue(sheetRingkasan, cell, h)
-	}
-	f.SetCellStyle(sheetRingkasan, "A15", "I15", headerStyle)
-	f.SetRowHeight(sheetRingkasan, 15, 26)
-
-	rIdx := 16
-	for no, sensor := range selectedSensors {
-		code := SensorCodeMap[sensor.SensorName]
-		rows := dataPerSensor[code]
-		normCount, warnCount, critCount, offCount := 0, 0, 0, 0
-		for _, r := range rows {
-			if r.Status == "Offline" || r.Kondisi == "Offline" {
-				offCount++
-				continue
-			}
-			switch r.Kondisi {
-			case "Normal":
-				normCount++
-			case "Peringatan":
-				warnCount++
-			case "Kritis":
-				critCount++
-			}
-		}
-
-		f.SetCellValue(sheetRingkasan, fmt.Sprintf("A%d", rIdx), no+1)
-		f.SetCellValue(sheetRingkasan, fmt.Sprintf("B%d", rIdx), code)
-		f.SetCellValue(sheetRingkasan, fmt.Sprintf("C%d", rIdx), sensor.SensorName)
-		f.SetCellValue(sheetRingkasan, fmt.Sprintf("D%d", rIdx), sensor.Unit)
-		f.SetCellValue(sheetRingkasan, fmt.Sprintf("E%d", rIdx), len(rows))
-		f.SetCellValue(sheetRingkasan, fmt.Sprintf("F%d", rIdx), normCount)
-		f.SetCellValue(sheetRingkasan, fmt.Sprintf("G%d", rIdx), warnCount)
-		f.SetCellValue(sheetRingkasan, fmt.Sprintf("H%d", rIdx), critCount)
-		f.SetCellValue(sheetRingkasan, fmt.Sprintf("I%d", rIdx), offCount)
-
-		f.SetCellStyle(sheetRingkasan, fmt.Sprintf("A%d", rIdx), fmt.Sprintf("B%d", rIdx), cellCenter)
-		f.SetCellStyle(sheetRingkasan, fmt.Sprintf("C%d", rIdx), fmt.Sprintf("C%d", rIdx), cellLeft)
-		f.SetCellStyle(sheetRingkasan, fmt.Sprintf("D%d", rIdx), fmt.Sprintf("I%d", rIdx), cellCenter)
-		f.SetRowHeight(sheetRingkasan, rIdx, 21)
-		rIdx++
-	}
-
-	f.SetColWidth(sheetRingkasan, "A", "A", 6)
-	f.SetColWidth(sheetRingkasan, "B", "B", 14)
-	f.SetColWidth(sheetRingkasan, "C", "C", 28)
-	f.SetColWidth(sheetRingkasan, "D", "D", 10)
-	f.SetColWidth(sheetRingkasan, "E", "E", 16)
-	f.SetColWidth(sheetRingkasan, "F", "I", 14)
-
-	// === SHEET 2 S/D N: PER SENSOR (Wajib 100% Bahasa Manusia Title Case) ===
-	tableHeaders := []string{"No", "Waktu", "Kode Sensor", "Nama Sensor", "Nilai", "Status", "Kondisi", "Keterangan"}
-
-	for _, sensor := range selectedSensors {
-		code := SensorCodeMap[sensor.SensorName]
-		rows := dataPerSensor[code]
-
-		sheetName := code
-		f.NewSheet(sheetName)
-
-		if kopImgPath != "" {
-			_ = f.AddPicture(sheetName, "A1", kopImgPath, &excelize.GraphicOptions{
-				ScaleX: 0.72,
-				ScaleY: 0.72,
-			})
-			for r := 1; r <= 7; r++ {
-				f.SetRowHeight(sheetName, r, 20)
-			}
-		}
-		f.SetRowHeight(sheetName, 8, 10)
-
-		// Header info sensor (Baris 9)
-		_ = f.MergeCell(sheetName, "A9", "H9")
-		f.SetCellValue(sheetName, "A9", fmt.Sprintf("RIWAYAT DATA TELEMETRI SENSOR: %s (%s)", strings.ToUpper(sensor.SensorName), code))
-		f.SetCellStyle(sheetName, "A9", "A9", metaTitleStyle)
-		f.SetRowHeight(sheetName, 9, 24)
-		f.SetRowHeight(sheetName, 10, 8)
-
-		// Metadata Baris 11
-		_ = f.MergeCell(sheetName, "A11", "B11")
-		f.SetCellValue(sheetName, "A11", "Rentang Tanggal")
-		_ = f.MergeCell(sheetName, "C11", "D11")
-		f.SetCellValue(sheetName, "C11", ": "+periodeStr)
-
-		_ = f.MergeCell(sheetName, "E11", "F11")
-		f.SetCellValue(sheetName, "E11", "Tanggal Cetak")
-		_ = f.MergeCell(sheetName, "G11", "H11")
-		f.SetCellValue(sheetName, "G11", ": "+now.Format("02/01/2006 15:04:05")+" WIB")
-
-		// Metadata Baris 12
-		_ = f.MergeCell(sheetName, "A12", "B12")
-		f.SetCellValue(sheetName, "A12", "Tipe & Satuan")
-		_ = f.MergeCell(sheetName, "C12", "D12")
-		f.SetCellValue(sheetName, "C12", fmt.Sprintf(": %s (%s)", sensor.SensorType, sensor.Unit))
-
-		_ = f.MergeCell(sheetName, "E12", "F12")
-		f.SetCellValue(sheetName, "E12", "Jumlah Data")
-		_ = f.MergeCell(sheetName, "G12", "H12")
-		f.SetCellValue(sheetName, "G12", fmt.Sprintf(": %d Rekaman", len(rows)))
-
-		f.SetCellStyle(sheetName, "A11", "B12", metaLabelStyle)
-		f.SetCellStyle(sheetName, "C11", "D12", metaValStyle)
-		f.SetCellStyle(sheetName, "E11", "F12", metaLabelStyle)
-		f.SetCellStyle(sheetName, "G11", "H12", metaValStyle)
-		f.SetRowHeight(sheetName, 11, 20)
-		f.SetRowHeight(sheetName, 12, 20)
-		f.SetRowHeight(sheetName, 13, 6)
-		f.SetRowHeight(sheetName, 14, 8)
-
-		// Header kolom tabel (Row 15)
-		for colIdx, h := range tableHeaders {
-			cell, _ := excelize.CoordinatesToCellName(colIdx+1, 15)
-			f.SetCellValue(sheetName, cell, h)
-		}
-		f.SetCellStyle(sheetName, "A15", "H15", headerStyle)
-		f.SetRowHeight(sheetName, 15, 26)
-
-		rowIdx := 16
-		for i, r := range rows {
-			f.SetCellValue(sheetName, fmt.Sprintf("A%d", rowIdx), i+1)
-			f.SetCellValue(sheetName, fmt.Sprintf("B%d", rowIdx), r.RecordedAt.Format("02/01/2006 15:04:05"))
-			f.SetCellValue(sheetName, fmt.Sprintf("C%d", rowIdx), r.SensorCode)
-			f.SetCellValue(sheetName, fmt.Sprintf("D%d", rowIdx), r.SensorName)
-
-			dispVal := formatDisplaySensorValue(r.SensorName, r.SensorType, r.Unit, r.SensorValue, r.Status, r.Kondisi)
-			f.SetCellValue(sheetName, fmt.Sprintf("E%d", rowIdx), dispVal)
-
-			f.SetCellValue(sheetName, fmt.Sprintf("F%d", rowIdx), r.Status)
-
-			displayKondisi := r.Kondisi
-			if r.Status == "Offline" || r.Kondisi == "-" || r.Kondisi == "Offline" {
-				displayKondisi = "-"
-			}
-			f.SetCellValue(sheetName, fmt.Sprintf("G%d", rowIdx), displayKondisi)
-
-			f.SetCellValue(sheetName, fmt.Sprintf("H%d", rowIdx), r.Keterangan)
-
-			f.SetCellStyle(sheetName, fmt.Sprintf("A%d", rowIdx), fmt.Sprintf("C%d", rowIdx), cellCenter)
-			f.SetCellStyle(sheetName, fmt.Sprintf("D%d", rowIdx), fmt.Sprintf("D%d", rowIdx), cellLeft)
-			f.SetCellStyle(sheetName, fmt.Sprintf("E%d", rowIdx), fmt.Sprintf("E%d", rowIdx), cellCenter)
-
-			if r.Status == "Offline" {
-				f.SetCellStyle(sheetName, fmt.Sprintf("F%d", rowIdx), fmt.Sprintf("F%d", rowIdx), statusOffline)
-			} else {
-				f.SetCellStyle(sheetName, fmt.Sprintf("F%d", rowIdx), fmt.Sprintf("F%d", rowIdx), statusOnline)
-			}
-
-			if displayKondisi == "-" {
-				f.SetCellStyle(sheetName, fmt.Sprintf("G%d", rowIdx), fmt.Sprintf("G%d", rowIdx), kondisiOffline)
-			} else {
-				switch r.Kondisi {
-				case "Normal":
-					f.SetCellStyle(sheetName, fmt.Sprintf("G%d", rowIdx), fmt.Sprintf("G%d", rowIdx), kondisiNormal)
-				case "Peringatan":
-					f.SetCellStyle(sheetName, fmt.Sprintf("G%d", rowIdx), fmt.Sprintf("G%d", rowIdx), kondisiPeringatan)
-				case "Kritis":
-					f.SetCellStyle(sheetName, fmt.Sprintf("G%d", rowIdx), fmt.Sprintf("G%d", rowIdx), kondisiKritis)
-				default:
-					f.SetCellStyle(sheetName, fmt.Sprintf("G%d", rowIdx), fmt.Sprintf("G%d", rowIdx), cellCenter)
-				}
-			}
-
-			f.SetCellStyle(sheetName, fmt.Sprintf("H%d", rowIdx), fmt.Sprintf("H%d", rowIdx), cellLeft)
-			f.SetRowHeight(sheetName, rowIdx, 21)
-			rowIdx++
-		}
-
-		f.SetColWidth(sheetName, "A", "A", 6)
-		f.SetColWidth(sheetName, "B", "B", 22)
-		f.SetColWidth(sheetName, "C", "C", 14)
-		f.SetColWidth(sheetName, "D", "D", 26)
-		f.SetColWidth(sheetName, "E", "E", 18)
-		f.SetColWidth(sheetName, "F", "F", 12)
-		f.SetColWidth(sheetName, "G", "G", 14)
-		f.SetColWidth(sheetName, "H", "H", 42)
-
-		_ = f.SetPanes(sheetName, &excelize.Panes{
-			Freeze:      true,
-			Split:       false,
-			XSplit:      0,
-			YSplit:      15,
-			TopLeftCell: "A16",
-			ActivePane:  "bottomLeft",
-		})
-	}
-
-	buf, err := f.WriteToBuffer()
-	if err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }
 
 func (s *SensorService) generateExportPDF(rows []ExportTelemetryRow, selectedSensors []model.Sensor, startDate, endDate *time.Time, now time.Time) ([]byte, error) {

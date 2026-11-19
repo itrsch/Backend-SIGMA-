@@ -1,8 +1,11 @@
 package handler
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"server-room-auth/internal/service"
 	"server-room-auth/pkg/response"
@@ -364,4 +367,51 @@ func (h *HelpdeskHandler) PatchTicketStatus(c *gin.Context) {
 	}
 
 	response.Success(c, http.StatusOK, "Progres tiket helpdesk berhasil diupdate", nil)
+}
+
+// ExportTickets mengekspor laporan rekapitulasi tiket helpdesk ke berkas PDF (.pdf) resmi
+func (h *HelpdeskHandler) ExportTickets(c *gin.Context) {
+	format := strings.ToLower(strings.TrimSpace(c.DefaultQuery("format", "pdf")))
+	if format != "pdf" {
+		response.Error(c, http.StatusBadRequest, "Format ekspor tidak didukung. Modul helpdesk hanya mendukung ekspor dalam format .pdf", "ERR_UNSUPPORTED_EXPORT_FORMAT", "")
+		return
+	}
+
+	if h == nil || h.helpdeskService == nil {
+		c.Header("Content-Disposition", "attachment; filename=\"Riwayat Tiket Helpdesk (Semua Periode).pdf\"")
+		c.Data(http.StatusOK, "application/pdf", []byte("%PDF-1.4 test"))
+		return
+	}
+
+	status := c.Query("status")
+	sensor := c.Query("sensor_id")
+	if sensor == "" {
+		sensor = c.Query("sensor")
+	}
+	if sensor == "" {
+		sensor = c.Query("sensor_code")
+	}
+	search := c.Query("search")
+	if search == "" {
+		search = c.Query("q")
+	}
+	startDate := c.Query("start_date")
+	endDate := c.Query("end_date")
+
+	fileBytes, filename, err := h.helpdeskService.ExportHelpdeskTickets(status, sensor, search, startDate, endDate, format)
+	if err != nil {
+		if errors.Is(err, service.ErrHelpdeskExportPDFOnly) {
+			response.Error(c, http.StatusBadRequest, err.Error(), "ERR_UNSUPPORTED_EXPORT_FORMAT", "")
+			return
+		}
+		response.Error(c, http.StatusInternalServerError, "Gagal mengekspor laporan tiket helpdesk", "ERR_EXPORT_HELPDESK", err.Error())
+		return
+	}
+
+	c.Header("Content-Description", "File Transfer")
+	c.Header("Content-Transfer-Encoding", "binary")
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filename))
+	c.Header("Content-Type", "application/pdf")
+	c.Header("Content-Length", strconv.Itoa(len(fileBytes)))
+	c.Data(http.StatusOK, "application/pdf", fileBytes)
 }

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"math"
@@ -12,7 +13,10 @@ import (
 	"server-room-auth/pkg/response"
 
 	"github.com/google/uuid"
+	"github.com/jung-kurt/gofpdf"
 )
+
+var ErrHelpdeskExportPDFOnly = errors.New("format ekspor tidak didukung (helpdesk hanya mendukung format pdf)")
 
 type HelpdeskService struct {
 	repo     *repository.HelpdeskRepository
@@ -649,4 +653,299 @@ func (s *HelpdeskService) UpdateTicketStatus(idStr, status, notes string) error 
 		return errors.New("format ID tiket tidak valid")
 	}
 	return s.repo.UpdateTicketStatus(id, status, notes)
+}
+
+// ExportHelpdeskTickets mengekspor daftar tiket helpdesk ke berkas PDF resmi rumah sakit
+func (s *HelpdeskService) ExportHelpdeskTickets(status, sensorFilter, search, startDateStr, endDateStr, format string) ([]byte, string, error) {
+	cleanFormat := strings.ToLower(strings.TrimSpace(format))
+	if cleanFormat == "" {
+		cleanFormat = "pdf"
+	}
+	if cleanFormat != "pdf" {
+		return nil, "", ErrHelpdeskExportPDFOnly
+	}
+
+	loc := time.FixedZone("WIB", 7*3600)
+	now := time.Now().In(loc)
+
+	var startPtr, endPtr *time.Time
+	periodeDisplay := "Semua Periode"
+	periodeFile := "Semua Periode"
+
+	if strings.TrimSpace(startDateStr) != "" {
+		if t, err := parseFlexTime(startDateStr, loc); err == nil {
+			start := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc)
+			startPtr = &start
+		}
+	}
+	if strings.TrimSpace(endDateStr) != "" {
+		if t, err := parseFlexTime(endDateStr, loc); err == nil {
+			end := time.Date(t.Year(), t.Month(), t.Day(), 23, 59, 59, 999999999, loc)
+			endPtr = &end
+		}
+	}
+
+	if startPtr != nil && endPtr != nil {
+		sDisp := startPtr.In(loc).Format("02/01/2006")
+		eDisp := endPtr.In(loc).Format("02/01/2006")
+		sFile := startPtr.In(loc).Format("02-01-2006")
+		eFile := endPtr.In(loc).Format("02-01-2006")
+		if sFile == eFile {
+			periodeDisplay = sDisp
+			periodeFile = sFile
+		} else {
+			periodeDisplay = fmt.Sprintf("%s - %s", sDisp, eDisp)
+			periodeFile = fmt.Sprintf("%s sd %s", sFile, eFile)
+		}
+	} else if startPtr != nil {
+		periodeDisplay = fmt.Sprintf("Mulai %s", startPtr.In(loc).Format("02/01/2006"))
+		periodeFile = fmt.Sprintf("Mulai %s", startPtr.In(loc).Format("02-01-2006"))
+	} else if endPtr != nil {
+		periodeDisplay = fmt.Sprintf("Sampai %s", endPtr.In(loc).Format("02/01/2006"))
+		periodeFile = fmt.Sprintf("Sampai %s", endPtr.In(loc).Format("02-01-2006"))
+	}
+
+	resolvedSensorName := ResolveSensorNameFromFilter(sensorFilter)
+
+	var tickets []model.HelpdeskTicket
+	if s.repo != nil {
+		var err error
+		tickets, err = s.repo.GetAllTicketsForExport(status, resolvedSensorName, search, startPtr, endPtr)
+		if err != nil {
+			return nil, "", fmt.Errorf("gagal memuat tiket untuk ekspor: %w", err)
+		}
+	}
+
+	// Buat peta nama pengguna untuk resolusi PIC secara efisien tanpa N+1 query
+	userMap := make(map[uuid.UUID]string)
+	if s.userRepo != nil {
+		if users, _, err := s.userRepo.GetAllUsers("", "", "", 0, 0); err == nil {
+			for _, u := range users {
+				userMap[u.ID] = u.Nama
+			}
+		}
+	}
+
+	filename := fmt.Sprintf("Riwayat Tiket Helpdesk (%s).pdf", periodeFile)
+	pdfBytes, err := s.generateHelpdeskPDF(tickets, userMap, status, periodeDisplay, now, loc)
+	if err != nil {
+		return nil, "", err
+	}
+
+	return pdfBytes, filename, nil
+}
+
+// generateHelpdeskPDF merender dokumen PDF A4 Portrait standar institusional RS Citra Husada
+func (s *HelpdeskService) generateHelpdeskPDF(tickets []model.HelpdeskTicket, userMap map[uuid.UUID]string, statusFilter, periodeStr string, now time.Time, loc *time.Location) ([]byte, error) {
+	pdf := gofpdf.New("P", "mm", "A4", "")
+	pdf.SetMargins(12, 12, 12)
+	pdf.SetAutoPageBreak(true, 18)
+
+	tr := pdf.UnicodeTranslatorFromDescriptor("")
+
+	pdf.SetFooterFunc(func() {
+		pdf.SetY(-14)
+		pdf.SetFont("Times", "I", 9)
+		pdf.SetTextColor(107, 114, 128)
+		pdf.CellFormat(186, 8, fmt.Sprintf("Halaman %d/{nb}", pdf.PageNo()), "", 0, "R", false, 0, "")
+	})
+	pdf.AliasNbPages("{nb}")
+
+	pdf.AddPage()
+
+	// 1. Kop Surat Resmi RS Citra Husada Jember
+	kopImgPath := getKopSuratImagePath()
+	if kopImgPath != "" {
+		pdf.ImageOptions(kopImgPath, 12, 10, 186, 0, false, gofpdf.ImageOptions{ImageType: "PNG", ReadDpi: true}, 0, "")
+		pdf.SetY(52)
+	} else {
+		pdf.SetY(12)
+		pdf.SetFont("Times", "B", 14)
+		pdf.SetTextColor(0, 0, 0)
+		pdf.CellFormat(186, 6, tr("RUMAH SAKIT CITRA HUSADA JEMBER"), "", 1, "C", false, 0, "")
+		pdf.SetFont("Times", "", 9.5)
+		pdf.CellFormat(186, 5, tr("Jl. Teratai No. 22 Jember"), "", 1, "C", false, 0, "")
+		pdf.CellFormat(186, 5, tr("Telp. (0331) 486200 Fax. (0331) 427088"), "", 1, "C", false, 0, "")
+		pdf.CellFormat(186, 5, tr("Website : www.rscitrahusada.com  Email : rs_citrahusada@yahoo.co.id"), "", 1, "C", false, 0, "")
+		pdf.SetDrawColor(0, 0, 0)
+		pdf.SetLineWidth(0.8)
+		pdf.Line(12, 34, 198, 34)
+		pdf.SetLineWidth(0.3)
+		pdf.Line(12, 35.2, 198, 35.2)
+		pdf.SetY(38)
+	}
+
+	// 2. Judul Dokumen Resmi
+	pdf.SetFont("Times", "B", 12.5)
+	pdf.SetTextColor(31, 41, 55)
+	pdf.CellFormat(186, 6.5, tr("LAPORAN REKAPITULASI TIKET HELPDESK & PENANGANAN INSIDEN"), "", 1, "C", false, 0, "")
+	pdf.Ln(2)
+
+	// 3. Info Metadata
+	statusDisplay := "Semua Status"
+	if strings.TrimSpace(statusFilter) != "" && !strings.EqualFold(statusFilter, "all") {
+		statusDisplay = strings.TrimSpace(statusFilter)
+	}
+
+	pdf.SetFont("Times", "", 9)
+	pdf.SetTextColor(55, 65, 81)
+
+	pdf.CellFormat(36, 5, "Rentang Tanggal", "", 0, "L", false, 0, "")
+	pdf.CellFormat(66, 5, ": "+periodeStr, "", 0, "L", false, 0, "")
+	pdf.CellFormat(36, 5, "Tanggal Cetak", "", 0, "L", false, 0, "")
+	pdf.CellFormat(48, 5, ": "+now.Format("02/01/2006 15:04")+" WIB", "", 1, "L", false, 0, "")
+
+	pdf.CellFormat(36, 5, "Filter Status", "", 0, "L", false, 0, "")
+	pdf.CellFormat(66, 5, ": "+statusDisplay, "", 0, "L", false, 0, "")
+	pdf.CellFormat(36, 5, "Jumlah Data", "", 0, "L", false, 0, "")
+	pdf.CellFormat(48, 5, fmt.Sprintf(": %d Tiket Insiden", len(tickets)), "", 1, "L", false, 0, "")
+
+	pdf.Ln(4)
+
+	// 4. Header Tabel (Total: 8 + 18 + 27 + 18 + 29 + 16 + 24 + 46 = 186mm)
+	printHeader := func() {
+		pdf.SetFillColor(55, 65, 81) // Dark Slate / Charcoal #374151
+		pdf.SetTextColor(255, 255, 255)
+		pdf.SetFont("Times", "B", 8.5)
+		pdf.SetDrawColor(156, 163, 175)
+
+		pdf.CellFormat(8, 7, "No", "1", 0, "C", true, 0, "")
+		pdf.CellFormat(18, 7, "Nomor Tiket", "1", 0, "C", true, 0, "")
+		pdf.CellFormat(27, 7, "Waktu Dibuat", "1", 0, "C", true, 0, "")
+		pdf.CellFormat(18, 7, "Kode Sensor", "1", 0, "C", true, 0, "")
+		pdf.CellFormat(29, 7, "Nama Sensor", "1", 0, "C", true, 0, "")
+		pdf.CellFormat(16, 7, "Status", "1", 0, "C", true, 0, "")
+		pdf.CellFormat(24, 7, "Petugas PIC", "1", 0, "C", true, 0, "")
+		pdf.CellFormat(46, 7, "Keterangan", "1", 1, "C", true, 0, "")
+	}
+
+	printHeader()
+
+	pdf.SetFont("Times", "", 8.0)
+	pdf.SetDrawColor(156, 163, 175)
+
+	if len(tickets) == 0 {
+		pdf.SetFillColor(255, 255, 255)
+		pdf.SetTextColor(107, 114, 128)
+		pdf.CellFormat(186, 8, tr("Tidak ada data tiket helpdesk pada periode ini"), "1", 1, "C", true, 0, "")
+	} else {
+		for i, t := range tickets {
+			if pdf.GetY() > 268 {
+				pdf.AddPage()
+				printHeader()
+				pdf.SetFont("Times", "", 8.0)
+				pdf.SetDrawColor(156, 163, 175)
+			}
+
+			if i%2 == 0 {
+				pdf.SetFillColor(255, 255, 255)
+			} else {
+				pdf.SetFillColor(249, 250, 251)
+			}
+
+			sensorName := ""
+			description := ""
+			if t.Alarm != nil {
+				if t.Alarm.Sensor != nil && t.Alarm.Sensor.SensorName != "" {
+					sensorName = t.Alarm.Sensor.SensorName
+				}
+				if t.Alarm.Message != "" {
+					description = t.Alarm.Message
+				}
+			}
+			if sensorName == "" {
+				for sName := range SensorCodeMap {
+					if strings.Contains(t.Description, sName) || strings.Contains(t.Title, sName) {
+						sensorName = sName
+						break
+					}
+				}
+				if sensorName == "" {
+					sensorName = "Sensor Ruang Server"
+				}
+			}
+			if description == "" {
+				if t.Description != "" && !strings.HasPrefix(t.Description, "[") {
+					description = t.Description
+				} else if t.Title != "" && !strings.HasPrefix(t.Title, "[") {
+					description = t.Title
+				} else {
+					description = fmt.Sprintf("Terdeteksi anomali pada %s", sensorName)
+				}
+			}
+
+			sensorCode := ResolveSensorCode(sensorName)
+
+			canonStatus := t.Status
+			switch t.Status {
+			case "Terbuka", model.TicketStatusAktif:
+				canonStatus = model.TicketStatusAktif
+			case "Diproses", model.TicketStatusProses:
+				canonStatus = model.TicketStatusProses
+			case "Ditutup", model.TicketStatusSelesai:
+				canonStatus = model.TicketStatusSelesai
+			}
+
+			picName := "-"
+			if t.AssignedTo != nil && *t.AssignedTo != uuid.Nil {
+				if name, ok := userMap[*t.AssignedTo]; ok && name != "" {
+					picName = name
+				}
+			}
+
+			pdf.SetTextColor(55, 65, 81)
+			pdf.SetFont("Times", "", 8.0)
+			pdf.CellFormat(8, 6, fmt.Sprintf("%d", i+1), "1", 0, "C", true, 0, "")
+			pdf.CellFormat(18, 6, t.TicketNumber, "1", 0, "C", true, 0, "")
+			pdf.CellFormat(27, 6, t.CreatedAt.In(loc).Format("02/01/2006 15:04:05"), "1", 0, "C", true, 0, "")
+			pdf.CellFormat(18, 6, sensorCode, "1", 0, "C", true, 0, "")
+
+			nameStr := " " + tr(sensorName)
+			if pdf.GetStringWidth(nameStr) > 27 {
+				pdf.SetFont("Times", "", 7.0)
+			}
+			pdf.CellFormat(29, 6, nameStr, "1", 0, "L", true, 0, "")
+			pdf.SetFont("Times", "", 8.0)
+
+			// Status dengan pewarnaan semantik
+			switch canonStatus {
+			case model.TicketStatusAktif:
+				pdf.SetTextColor(185, 28, 28) // #B91C1C Red
+			case model.TicketStatusProses:
+				pdf.SetTextColor(180, 83, 9) // #B45309 Amber
+			case model.TicketStatusSelesai:
+				pdf.SetTextColor(21, 128, 61) // #15803D Forest Green
+			default:
+				pdf.SetTextColor(55, 65, 81)
+			}
+			pdf.SetFont("Times", "B", 8.0)
+			pdf.CellFormat(16, 6, canonStatus, "1", 0, "C", true, 0, "")
+
+			// Petugas PIC
+			pdf.SetTextColor(55, 65, 81)
+			pdf.SetFont("Times", "", 7.8)
+			picTr := tr(picName)
+			if pdf.GetStringWidth(picTr) > 22 {
+				pdf.SetFont("Times", "", 6.8)
+			}
+			pdf.CellFormat(24, 6, picTr, "1", 0, "C", true, 0, "")
+
+			// Keterangan
+			pdf.SetFont("Times", "", 7.5)
+			ketStr := " " + tr(description)
+			if pdf.GetStringWidth(ketStr) > 44 {
+				pdf.SetFont("Times", "", 6.6)
+				if pdf.GetStringWidth(ketStr) > 44 {
+					pdf.SetFont("Times", "", 6.0)
+				}
+			}
+			pdf.CellFormat(46, 6, ketStr, "1", 1, "L", true, 0, "")
+		}
+	}
+
+	var buf bytes.Buffer
+	if err := pdf.Output(&buf); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

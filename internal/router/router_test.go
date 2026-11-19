@@ -126,17 +126,25 @@ func TestRBACMatrix(t *testing.T) {
 		{"Audit Log Security Forbidden", "GET", "/api/secure/audit/logs", "Security", http.StatusForbidden},
 		{"Audit Log Engineering Forbidden", "GET", "/api/secure/audit/logs", "Engineering", http.StatusForbidden},
 
-		// 11. Audit Log Export & Import (Super Admin Allowed, IT Support Forbidden)
-		{"Audit Log Export Super Admin", "GET", "/api/secure/audit/export", "Super Admin", http.StatusOK},
-		{"Audit Log Export PDF Super Admin", "GET", "/api/secure/audit/export?format=pdf", "Super Admin", http.StatusOK},
-		{"Audit Log Export Invalid Format Rejected", "GET", "/api/secure/audit/export?format=excel", "Super Admin", http.StatusBadRequest},
-		{"Audit Log Export IT Support Forbidden", "GET", "/api/secure/audit/export", "IT Support", http.StatusForbidden},
-		{"Audit Log Import IT Support Forbidden", "POST", "/api/secure/audit/import", "IT Support", http.StatusForbidden},
+		// 11. Zero-Import Policy & Audit Log Export Decommissioned (All return 404 Not Found)
+		{"Audit Log Export Removed (404)", "GET", "/api/secure/audit/export", "Super Admin", http.StatusNotFound},
+		{"Audit Log Import Removed (404)", "POST", "/api/secure/audit/import", "Super Admin", http.StatusNotFound},
+		{"Sensor Import Removed (404)", "POST", "/api/secure/sensor/import", "Super Admin", http.StatusNotFound},
+		{"Report Import Removed (404)", "POST", "/api/secure/report/import", "Super Admin", http.StatusNotFound},
+		{"Helpdesk Import Removed (404)", "POST", "/api/secure/helpdesk/import", "Super Admin", http.StatusNotFound},
 
-		// 12. Sensor Export Strict Format (xlsx & pdf allowed, excel rejected)
-		{"Sensor Export Default XLSX Super Admin", "GET", "/api/secure/sensor/export", "Super Admin", http.StatusOK},
+		// 12. Sensor Export Strict Format (ONLY pdf allowed; xlsx & excel rejected)
+		{"Sensor Export Default PDF Super Admin", "GET", "/api/secure/sensor/export", "Super Admin", http.StatusOK},
 		{"Sensor Export PDF Super Admin", "GET", "/api/secure/sensor/export?format=pdf", "Super Admin", http.StatusOK},
+		{"Sensor Export XLSX Rejected", "GET", "/api/secure/sensor/export?format=xlsx", "Super Admin", http.StatusBadRequest},
 		{"Sensor Export Invalid Format Rejected", "GET", "/api/secure/sensor/export?format=excel", "Super Admin", http.StatusBadRequest},
+
+		// 12b. Helpdesk Export Strict Format (ONLY pdf allowed for Super Admin & IT Support)
+		{"Helpdesk Export Default PDF Super Admin", "GET", "/api/secure/helpdesk/export", "Super Admin", http.StatusOK},
+		{"Helpdesk Export PDF IT Support", "GET", "/api/secure/helpdesk/export?format=pdf", "IT Support", http.StatusOK},
+		{"Helpdesk Export XLSX Rejected", "GET", "/api/secure/helpdesk/export?format=xlsx", "Super Admin", http.StatusBadRequest},
+		{"Helpdesk Export Security Forbidden", "GET", "/api/secure/helpdesk/export", "Security", http.StatusForbidden},
+		{"Helpdesk Export Guest Forbidden", "GET", "/api/secure/helpdesk/export", "Guest", http.StatusForbidden},
 
 		// 13. Strict Role Matching: Invalid/old role must be rejected with 403
 		{"Old Role Facility/Engineering is now strictly Rejected", "GET", "/api/secure/sensor/history", "Facility/Engineering", http.StatusForbidden},
@@ -146,7 +154,7 @@ func TestRBACMatrix(t *testing.T) {
 		{"Session Ping GET IT Support", "GET", "/api/secure/ping", "IT Support", http.StatusOK},
 		{"Session Ping POST Security", "POST", "/api/secure/ping", "Security", http.StatusOK},
 
-		// 15. Report Module (Hanya Super Admin & IT Support)
+		// 15. Report Module (Hanya Super Admin & IT Support; Export HANYA PNG)
 		{"Report Statistics Super Admin", "GET", "/api/secure/report/statistics", "Super Admin", http.StatusOK},
 		{"Report Statistics IT Support", "GET", "/api/secure/report/statistics", "IT Support", http.StatusOK},
 		{"Report Statistics Security Forbidden", "GET", "/api/secure/report/statistics", "Security", http.StatusForbidden},
@@ -154,12 +162,38 @@ func TestRBACMatrix(t *testing.T) {
 		{"Report Statistics Manajemen Forbidden", "GET", "/api/secure/report/statistics", "Manajemen", http.StatusForbidden},
 		{"Report Statistics Guest Forbidden", "GET", "/api/secure/report/statistics", "Guest", http.StatusForbidden},
 
-		{"Report Export Super Admin", "GET", "/api/secure/report/export?format=xlsx", "Super Admin", http.StatusOK},
-		{"Report Export IT Support", "GET", "/api/secure/report/export?format=pdf", "IT Support", http.StatusOK},
-		{"Report Export Security Forbidden", "GET", "/api/secure/report/export?format=xlsx", "Security", http.StatusForbidden},
-		{"Report Export Engineering Forbidden", "GET", "/api/secure/report/export?format=xlsx", "Engineering", http.StatusForbidden},
-		{"Report Export Manajemen Forbidden", "GET", "/api/secure/report/export?format=xlsx", "Manajemen", http.StatusForbidden},
-		{"Report Export Guest Forbidden", "GET", "/api/secure/report/export?format=xlsx", "Guest", http.StatusForbidden},
+		{"Report Export Default PNG Super Admin", "GET", "/api/secure/report/export", "Super Admin", http.StatusOK},
+		{"Report Export PNG IT Support", "GET", "/api/secure/report/export?format=png", "IT Support", http.StatusOK},
+		{"Report Export XLSX Rejected", "GET", "/api/secure/report/export?format=xlsx", "Super Admin", http.StatusBadRequest},
+		{"Report Export PDF Rejected", "GET", "/api/secure/report/export?format=pdf", "IT Support", http.StatusBadRequest},
+		{"Report Export Security Forbidden", "GET", "/api/secure/report/export?format=png", "Security", http.StatusForbidden},
+		{"Report Export Engineering Forbidden", "GET", "/api/secure/report/export?format=png", "Engineering", http.StatusForbidden},
+		{"Report Export Manajemen Forbidden", "GET", "/api/secure/report/export?format=png", "Manajemen", http.StatusForbidden},
+		{"Report Export Guest Forbidden", "GET", "/api/secure/report/export?format=png", "Guest", http.StatusForbidden},
+
+		// 16. Server Access Module (History & Export: Super Admin ONLY; Active/Purpose: All except Guest)
+		{"Server Access History Super Admin Allowed", "GET", "/api/secure/server-access/history", "Super Admin", http.StatusOK},
+		{"Server Access History IT Support Forbidden", "GET", "/api/secure/server-access/history", "IT Support", http.StatusForbidden},
+		{"Server Access History Engineering Forbidden", "GET", "/api/secure/server-access/history", "Engineering", http.StatusForbidden},
+		{"Server Access History Security Forbidden", "GET", "/api/secure/server-access/history", "Security", http.StatusForbidden},
+		{"Server Access History Manajemen Forbidden", "GET", "/api/secure/server-access/history", "Manajemen", http.StatusForbidden},
+		{"Server Access History Guest Forbidden", "GET", "/api/secure/server-access/history", "Guest", http.StatusForbidden},
+
+		{"Server Access Export Super Admin Allowed (XLSX)", "GET", "/api/secure/server-access/export?format=xlsx", "Super Admin", http.StatusOK},
+		{"Server Access Export Super Admin Bad Format (PDF)", "GET", "/api/secure/server-access/export?format=pdf", "Super Admin", http.StatusBadRequest},
+		{"Server Access Export IT Support Forbidden", "GET", "/api/secure/server-access/export?format=xlsx", "IT Support", http.StatusForbidden},
+		{"Server Access Export Engineering Forbidden", "GET", "/api/secure/server-access/export?format=xlsx", "Engineering", http.StatusForbidden},
+		{"Server Access Export Security Forbidden", "GET", "/api/secure/server-access/export?format=xlsx", "Security", http.StatusForbidden},
+		{"Server Access Export Manajemen Forbidden", "GET", "/api/secure/server-access/export?format=xlsx", "Manajemen", http.StatusForbidden},
+		{"Server Access Export Guest Forbidden", "GET", "/api/secure/server-access/export?format=xlsx", "Guest", http.StatusForbidden},
+
+		{"Server Access Active Super Admin Allowed", "GET", "/api/secure/server-access/active", "Super Admin", http.StatusOK},
+		{"Server Access Active IT Support Allowed", "GET", "/api/secure/server-access/active", "IT Support", http.StatusOK},
+		{"Server Access Active Engineering Allowed", "GET", "/api/secure/server-access/active", "Engineering", http.StatusOK},
+		{"Server Access Active Security Allowed", "GET", "/api/secure/server-access/active", "Security", http.StatusOK},
+		{"Server Access Active Manajemen Allowed", "GET", "/api/secure/server-access/active", "Manajemen", http.StatusOK},
+		{"Server Access Active Guest Forbidden", "GET", "/api/secure/server-access/active", "Guest", http.StatusForbidden},
+		{"Server Access Purpose Guest Forbidden", "POST", "/api/secure/server-access/purpose", "Guest", http.StatusForbidden},
 	}
 
 	for _, tt := range tests {
