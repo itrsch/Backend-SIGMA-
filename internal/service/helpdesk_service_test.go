@@ -119,11 +119,26 @@ func TestHelpdeskTicketItemStructure(t *testing.T) {
 	if item.Status != "Aktif" {
 		t.Errorf("item.Status = %s; want Aktif", item.Status)
 	}
+	if item.Severity != model.SeverityKritis {
+		t.Errorf("item.Severity = %s; want %s", item.Severity, model.SeverityKritis)
+	}
 	if item.Description != "Terdeteksi gerakan pada ruang server" {
 		t.Errorf("item.Description = %s; want Terdeteksi gerakan pada ruang server", item.Description)
 	}
 	if !item.CreatedAt.Equal(now) {
 		t.Errorf("item.CreatedAt = %v; want %v", item.CreatedAt, now)
+	}
+}
+
+func TestHelpdeskDetailResponseStructure(t *testing.T) {
+	detail := HelpdeskDetailResponse{
+		ID:           uuid.New(),
+		TicketNumber: "TKT-01",
+		Severity:     model.SeverityKritis,
+		Status:       model.TicketStatusAktif,
+	}
+	if detail.Severity != model.SeverityKritis {
+		t.Errorf("detail.Severity = %s; want %s", detail.Severity, model.SeverityKritis)
 	}
 }
 

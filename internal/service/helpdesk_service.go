@@ -929,10 +929,19 @@ func (s *HelpdeskService) generateHelpdeskPDF(tickets []model.HelpdeskTicket, us
 			pdf.CellFormat(29, 6, nameStr, "1", 0, "L", true, 0, "")
 			pdf.SetFont("Times", "", 8.0)
 
+			severity := t.Severity
+			if severity == "" && t.Alarm != nil {
+				severity = t.Alarm.AlarmLevel
+			}
+
 			// Status dengan pewarnaan semantik
 			switch canonStatus {
 			case model.TicketStatusAktif:
-				pdf.SetTextColor(185, 28, 28) // #B91C1C Red
+				if severity == model.SeverityPeringatan {
+					pdf.SetTextColor(180, 83, 9) // #B45309 Amber untuk level peringatan
+				} else {
+					pdf.SetTextColor(185, 28, 28) // #B91C1C Red untuk level kritis
+				}
 			case model.TicketStatusProses:
 				pdf.SetTextColor(180, 83, 9) // #B45309 Amber
 			case model.TicketStatusSelesai:
