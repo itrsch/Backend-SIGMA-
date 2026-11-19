@@ -19,6 +19,17 @@ func NewSensorRepository(db *gorm.DB) *SensorRepository {
 	return &SensorRepository{db: db}
 }
 
+// AcknowledgeCriticalAlarm is idempotent and never reopens a resolved alarm.
+func (r *SensorRepository) AcknowledgeCriticalAlarm(id uuid.UUID) error {
+	var alarm model.Alarm
+	if err := r.db.Where("id = ? AND alarm_level = ?", id, model.SeverityKritis).First(&alarm).Error; err != nil {
+		return err
+	}
+	return r.db.Model(&model.Alarm{}).
+		Where("id = ? AND status = ?", id, model.AlarmStatusAktif).
+		Update("status", model.AlarmStatusDiakui).Error
+}
+
 // Ambil semua sensor
 func (r *SensorRepository) GetAllSensorsWithConfig() ([]model.Sensor, error) {
 	var sensors []model.Sensor
@@ -125,60 +136,48 @@ func (r *SensorRepository) SaveAnomalyTransaction(telemetry *model.SensorTelemet
 
 		// Buat tiket helpdesk otomatis khusus level Kritis
 		if alarm.AlarmLevel == model.SeverityKritis {
-			var activeTicket model.HelpdeskTicket
-			err := tx.Model(&model.HelpdeskTicket{}).
-				Joins("JOIN alarms ON alarms.id = helpdesk_tickets.alarm_id").
-				Where("alarms.sensor_id = ? AND helpdesk_tickets.status IN (?, ?, ?, ?)",
-					alarm.SensorID, model.TicketStatusAktif, model.TicketStatusProses, "Terbuka", "Diproses").
-				Order("helpdesk_tickets.created_at desc").
-				First(&activeTicket).Error
+			var count int64
+			tx.Model(&model.HelpdeskTicket{}).Count(&count)
+			ticketNumber = fmt.Sprintf("TKT-%02d", count+1)
 
-			if err == nil && activeTicket.ID != uuid.Nil {
-				ticketNumber = activeTicket.TicketNumber
-			} else {
-				var count int64
-				tx.Model(&model.HelpdeskTicket{}).Count(&count)
-				ticketNumber = fmt.Sprintf("TKT-%02d", count+1)
+			desc := fmt.Sprintf("%s. Harap segera ditindaklanjuti.", alarm.Message)
+			if alarm.Message == "" {
+				desc = fmt.Sprintf("Sistem mendeteksi bahaya pada %s dengan nilai: %.2f. Harap segera ditindaklanjuti.", sensorName, value)
+			}
 
-				desc := fmt.Sprintf("%s. Harap segera ditindaklanjuti.", alarm.Message)
-				if alarm.Message == "" {
-					desc = fmt.Sprintf("Sistem mendeteksi bahaya pada %s dengan nilai: %.2f. Harap segera ditindaklanjuti.", sensorName, value)
-				}
+			now := time.Now()
+			ticketTitle := desc
+			if ticketTitle == "" {
+				ticketTitle = fmt.Sprintf("Terdeteksi anomali pada %s", sensorName)
+			}
 
-				now := time.Now()
-				ticketTitle := desc
-				if ticketTitle == "" {
-					ticketTitle = fmt.Sprintf("Terdeteksi anomali pada %s", sensorName)
-				}
+			ticket := model.HelpdeskTicket{
+				ID:           uuid.New(),
+				TicketNumber: ticketNumber,
+				AlarmID:      alarm.ID,
+				Severity:     alarm.AlarmLevel,
+				Title:        ticketTitle,
+				Description:  ticketTitle,
+				Status:       model.TicketStatusAktif,
+				CreatedAt:    now,
+			}
 
-				ticket := model.HelpdeskTicket{
-					ID:           uuid.New(),
-					TicketNumber: ticketNumber,
-					AlarmID:      alarm.ID,
-					Severity:     alarm.AlarmLevel,
-					Title:        ticketTitle,
-					Description:  ticketTitle,
-					Status:       model.TicketStatusAktif,
-					CreatedAt:    now,
-				}
+			if err := tx.Create(&ticket).Error; err != nil {
+				return fmt.Errorf("gagal membuat tiket helpdesk: %w", err)
+			}
 
-				if err := tx.Create(&ticket).Error; err != nil {
-					return fmt.Errorf("gagal membuat tiket helpdesk: %w", err)
-				}
-
-				// Catat titik riwayat pertama (Tiket dibuat oleh Sistem)
-				initHist := model.HelpdeskTicketHistory{
-					ID:          uuid.New(),
-					TicketID:    ticket.ID,
-					Action:      "Tiket dibuat",
-					Description: "Tiket insiden dibuat dengan status " + ticket.Status,
-					Status:      ticket.Status,
-					ActorName:   "Sistem",
-					CreatedAt:   now,
-				}
-				if err := tx.Create(&initHist).Error; err != nil {
-					return fmt.Errorf("gagal mencatat riwayat awal tiket: %w", err)
-				}
+			// Catat titik riwayat pertama (Tiket dibuat oleh Sistem)
+			initHist := model.HelpdeskTicketHistory{
+				ID:          uuid.New(),
+				TicketID:    ticket.ID,
+				Action:      "Tiket dibuat",
+				Description: "Tiket insiden dibuat dengan status " + ticket.Status,
+				Status:      ticket.Status,
+				ActorName:   "Sistem",
+				CreatedAt:   now,
+			}
+			if err := tx.Create(&initHist).Error; err != nil {
+				return fmt.Errorf("gagal mencatat riwayat awal tiket: %w", err)
 			}
 		}
 
@@ -335,34 +334,22 @@ func (r *SensorRepository) GetAlarms(status string, limit int) ([]model.Alarm, e
 }
 
 // GetActiveCriticalAlarm mengambil satu alarm kritis aktif terbaru yang belum ditugaskan kepada PIC
-func (r *SensorRepository) GetActiveCriticalAlarm() (*model.Alarm, *model.HelpdeskTicket, error) {
-	var alarms []model.Alarm
-	err := r.db.Preload("Sensor").Preload("SensorTelemetry").
-		Where("status = ? AND alarm_level = ?", model.AlarmStatusAktif, model.SeverityKritis).
-		Order("triggered_at desc").
-		Limit(10).
-		Find(&alarms).Error
-	if err != nil || len(alarms) == 0 {
-		return nil, nil, err
-	}
+func (r *SensorRepository) GetUnassignedCriticalTickets() ([]model.HelpdeskTicket, error) {
+	var tickets []model.HelpdeskTicket
+	err := r.db.Preload("Alarm").Preload("Alarm.Sensor").Preload("Alarm.SensorTelemetry").
+		Joins("JOIN alarms ON alarms.id = helpdesk_tickets.alarm_id").
+		Where("alarms.alarm_level = ? AND helpdesk_tickets.assigned_to IS NULL AND helpdesk_tickets.status IN ?", model.SeverityKritis, []string{model.TicketStatusAktif, "Terbuka"}).
+		Order("alarms.triggered_at DESC, alarms.id DESC").Find(&tickets).Error
+	return tickets, err
+}
 
-	for i := range alarms {
-		var ticket model.HelpdeskTicket
-		errTicket := r.db.Where("alarm_id = ?", alarms[i].ID).Order("created_at desc").First(&ticket).Error
-		if errTicket != nil && !errors.Is(errTicket, gorm.ErrRecordNotFound) {
-			continue
-		}
-		// Jika belum ada tiket, kembalikan alarm ini
-		if errors.Is(errTicket, gorm.ErrRecordNotFound) || ticket.ID == uuid.Nil {
-			return &alarms[i], nil, nil
-		}
-		// Jika tiket masih belum ditugaskan (AssignedTo == nil) dan statusnya Aktif
-		if ticket.AssignedTo == nil && ticket.Status != model.TicketStatusSelesai && ticket.Status != "Selesai" {
-			return &alarms[i], &ticket, nil
-		}
+func (r *SensorRepository) GetLatestAlarmLevel(sensorID uuid.UUID) (string, error) {
+	var alarm model.Alarm
+	err := r.db.Select("alarm_level").Where("sensor_id = ?", sensorID).Order("triggered_at DESC").First(&alarm).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return model.SeverityNormal, nil
 	}
-
-	return nil, nil, nil
+	return alarm.AlarmLevel, err
 }
 
 // Ambil alarm berdasarkan daftar ID telemetri

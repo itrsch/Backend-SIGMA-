@@ -16,3 +16,6 @@
 
 # Environment file
 .env
+
+# Local backups created before signature reference cleanup
+/backups/

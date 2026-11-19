@@ -15,7 +15,21 @@ import (
 	"server-room-auth/pkg/utils"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
+
+var ErrCriticalAlarmNotFound = errors.New("alarm kritis tidak ditemukan")
+
+func (s *SensorService) AcknowledgeCriticalAlarm(id uuid.UUID) error {
+	if s == nil || s.sensorRepo == nil {
+		return errors.New("layanan alarm belum tersedia")
+	}
+	err := s.sensorRepo.AcknowledgeCriticalAlarm(id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrCriticalAlarmNotFound
+	}
+	return err
+}
 
 type LiveSensorReading struct {
 	Value          float64
@@ -941,20 +955,23 @@ type ActiveCriticalAlarmResponse struct {
 	TriggeredAt  time.Time  `json:"triggered_at"`
 }
 
-// GetActiveCriticalAlarm mengambil satu alarm kritis aktif terbaru beserta tiket helpdesk
-func (s *SensorService) GetActiveCriticalAlarm() (*ActiveCriticalAlarmResponse, error) {
+func (s *SensorService) GetUnassignedCriticalAlarms() ([]ActiveCriticalAlarmResponse, error) {
+	result := []ActiveCriticalAlarmResponse{}
 	if s == nil || s.sensorRepo == nil {
-		return nil, nil
+		return result, nil
 	}
-
-	alarm, ticket, err := s.sensorRepo.GetActiveCriticalAlarm()
+	tickets, err := s.sensorRepo.GetUnassignedCriticalTickets()
 	if err != nil {
 		return nil, err
 	}
-	if alarm == nil {
-		return nil, nil
+	for i := range tickets {
+		ticket := &tickets[i]
+		result = append(result, formatActiveCriticalAlarm(ticket.Alarm, ticket))
 	}
+	return result, nil
+}
 
+func formatActiveCriticalAlarm(alarm *model.Alarm, ticket *model.HelpdeskTicket) ActiveCriticalAlarmResponse {
 	sensorName := ""
 	sensorType := ""
 	unit := ""
@@ -988,7 +1005,7 @@ func (s *SensorService) GetActiveCriticalAlarm() (*ActiveCriticalAlarmResponse, 
 		ticketNumber = ticket.TicketNumber
 	}
 
-	res := &ActiveCriticalAlarmResponse{
+	return ActiveCriticalAlarmResponse{
 		ID:           alarm.ID,
 		TicketID:     ticketIDPtr,
 		TicketNumber: ticketNumber,
@@ -1004,7 +1021,6 @@ func (s *SensorService) GetActiveCriticalAlarm() (*ActiveCriticalAlarmResponse, 
 		TriggeredAt:  alarm.TriggeredAt,
 	}
 
-	return res, nil
 }
 
 // Request pembaruan threshold sensor

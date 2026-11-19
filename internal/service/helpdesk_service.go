@@ -62,6 +62,7 @@ type AssignTicketRequest struct {
 // Detail tiket helpdesk komprehensif untuk modal UI
 type HelpdeskDetailResponse struct {
 	ID           uuid.UUID           `json:"id"`
+	AlarmID      uuid.UUID           `json:"alarm_id"`
 	TicketNumber string              `json:"ticket_number"`
 	Description  string              `json:"description"`
 	SensorCode   string              `json:"sensor_code"`
@@ -71,6 +72,7 @@ type HelpdeskDetailResponse struct {
 	Status       string              `json:"status"`
 	Severity     string              `json:"severity"`
 	AssignedBy   string              `json:"assigned_by"`
+	AssignedByID *uuid.UUID          `json:"assigned_by_id,omitempty"`
 	AssignedTo   *uuid.UUID          `json:"assigned_to"`
 	PICName      string              `json:"pic_name"`
 	Notes        string              `json:"notes"`
@@ -114,6 +116,7 @@ type HelpdeskTicketItem struct {
 	SensorCode   string    `json:"sensor_code"`
 	SensorName   string    `json:"sensor_name"`
 	Status       string    `json:"status"`
+	Severity     string    `json:"severity"`
 	Description  string    `json:"description"`
 	CreatedAt    time.Time `json:"created_at"`
 }
@@ -232,6 +235,10 @@ func (s *HelpdeskService) GetHelpdeskOverview(status, sensorFilter, search strin
 		}
 
 		sensorCode := ResolveSensorCode(sensorName)
+		severity := t.Severity
+		if severity == "" && t.Alarm != nil {
+			severity = t.Alarm.AlarmLevel
+		}
 
 		items = append(items, HelpdeskTicketItem{
 			ID:           t.ID,
@@ -239,6 +246,7 @@ func (s *HelpdeskService) GetHelpdeskOverview(status, sensorFilter, search strin
 			SensorCode:   sensorCode,
 			SensorName:   sensorName,
 			Status:       canonStatus,
+			Severity:     severity,
 			Description:  description,
 			CreatedAt:    t.CreatedAt,
 		})
@@ -408,6 +416,7 @@ func (s *HelpdeskService) formatTicketDetail(ticket *model.HelpdeskTicket) *Help
 
 	return &HelpdeskDetailResponse{
 		ID:           ticket.ID,
+		AlarmID:      ticket.AlarmID,
 		TicketNumber: ticket.TicketNumber,
 		Description:  desc,
 		SensorCode:   sensorCode,
@@ -417,6 +426,7 @@ func (s *HelpdeskService) formatTicketDetail(ticket *model.HelpdeskTicket) *Help
 		Status:       canonStatus,
 		Severity:     ticket.Severity,
 		AssignedBy:   pelaporName,
+		AssignedByID: ticket.AssignedBy,
 		AssignedTo:   ticket.AssignedTo,
 		PICName:      picName,
 		Notes:        ticket.ResolutionNotes,
@@ -600,6 +610,11 @@ func (s *HelpdeskService) UpdateTicket(idStr string, input UpdateTicketInput, ac
 		return nil, err
 	}
 
+	if ticket.Alarm != nil && ticket.Alarm.AlarmLevel == model.SeverityKritis &&
+		(input.AssignedTo != nil || (input.Status != "" && input.Status != ticket.Status)) {
+		return nil, errors.New("gunakan aksi penugasan atau penanganan untuk mengubah tiket alarm kritis")
+	}
+
 	if input.Title != "" {
 		ticket.Title = input.Title
 	}
@@ -651,6 +666,13 @@ func (s *HelpdeskService) UpdateTicketStatus(idStr, status, notes string) error 
 	id, err := uuid.Parse(idStr)
 	if err != nil {
 		return errors.New("format ID tiket tidak valid")
+	}
+	ticket, err := s.repo.GetTicketByID(id)
+	if err != nil {
+		return err
+	}
+	if ticket.Alarm != nil && ticket.Alarm.AlarmLevel == model.SeverityKritis && ticket.Status != status {
+		return errors.New("gunakan aksi penanganan untuk mengubah status tiket alarm kritis")
 	}
 	return s.repo.UpdateTicketStatus(id, status, notes)
 }
@@ -783,14 +805,14 @@ func (s *HelpdeskService) generateHelpdeskPDF(tickets []model.HelpdeskTicket, us
 
 	// 3. Info Metadata
 	statusDisplay := "Semua Status"
-	if strings.TrimSpace(statusFilter) != "" && !strings.EqualFold(statusFilter, "all") {
-		statusDisplay = strings.TrimSpace(statusFilter)
+	if statusFilter != "" {
+		statusDisplay = statusFilter
 	}
 
-	pdf.SetFont("Times", "", 9)
+	pdf.SetFont("Times", "", 8.5)
 	pdf.SetTextColor(55, 65, 81)
 
-	pdf.CellFormat(36, 5, "Rentang Tanggal", "", 0, "L", false, 0, "")
+	pdf.CellFormat(36, 5, "Rentang Periode", "", 0, "L", false, 0, "")
 	pdf.CellFormat(66, 5, ": "+periodeStr, "", 0, "L", false, 0, "")
 	pdf.CellFormat(36, 5, "Tanggal Cetak", "", 0, "L", false, 0, "")
 	pdf.CellFormat(48, 5, ": "+now.Format("02/01/2006 15:04")+" WIB", "", 1, "L", false, 0, "")
@@ -948,4 +970,8 @@ func (s *HelpdeskService) generateHelpdeskPDF(tickets []model.HelpdeskTicket, us
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+func (s *HelpdeskService) GetFeedbackForAssigner(userID uuid.UUID) ([]model.HelpdeskTicketHistory, error) {
+	return s.repo.GetFeedbackForAssigner(userID)
 }
