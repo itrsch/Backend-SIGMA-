@@ -131,14 +131,24 @@ func TestHelpdeskTicketItemStructure(t *testing.T) {
 }
 
 func TestHelpdeskDetailResponseStructure(t *testing.T) {
+	testID := uuid.New()
 	detail := HelpdeskDetailResponse{
-		ID:           uuid.New(),
+		ID:           testID,
 		TicketNumber: "TKT-01",
 		Severity:     model.SeverityKritis,
 		Status:       model.TicketStatusAktif,
 	}
+	if detail.ID != testID {
+		t.Errorf("detail.ID = %s; want %s", detail.ID, testID)
+	}
+	if detail.TicketNumber != "TKT-01" {
+		t.Errorf("detail.TicketNumber = %s; want TKT-01", detail.TicketNumber)
+	}
 	if detail.Severity != model.SeverityKritis {
 		t.Errorf("detail.Severity = %s; want %s", detail.Severity, model.SeverityKritis)
+	}
+	if detail.Status != model.TicketStatusAktif {
+		t.Errorf("detail.Status = %s; want %s", detail.Status, model.TicketStatusAktif)
 	}
 }
 
