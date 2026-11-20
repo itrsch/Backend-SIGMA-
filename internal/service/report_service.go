@@ -177,7 +177,7 @@ func (s *ReportService) ExportReport(format, sensorFilter, startDateStr, endDate
 		return nil, "", err
 	}
 
-	filename := fmt.Sprintf("Riwayat Laporan Eksekutif Insiden (%s).png", filenamePeriode)
+	filename := fmt.Sprintf("Riwayat Laporan Tiket Insiden dan Kondisi Sensor (%s).png", filenamePeriode)
 	pngBytes, err := s.generateReportPNG(stats, sensorFilter, periodeStr, now)
 	if err != nil {
 		return nil, "", err
@@ -382,8 +382,8 @@ func (s *ReportService) generateReportPNG(stats *ReportStatisticsResponse, senso
 		fillRect(canvas, 60, 131, width-120, 1, textPrimary)
 	}
 
-	// 3. Judul Laporan Eksekutif
-	drawCenteredText(canvas, "LAPORAN EKSEKUTIF PEMANTAUAN RUANG SERVER & DISTRIBUSI INSIDEN", width/2, 334, fonts.repTitle, textPrimary)
+	// 3. Judul Laporan
+	drawCenteredText(canvas, "LAPORAN TIKET INSIDEN DAN KONDISI SENSOR", width/2, 334, fonts.repTitle, textPrimary)
 
 	// 4. Kotak Metadata Resmi Rumah Sakit (2 Baris x 2 Kolom Portait Bersih)
 	metaX := 60

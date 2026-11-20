@@ -47,7 +47,7 @@ func TestReportExportFormatStrictness(t *testing.T) {
 	if errPng != nil {
 		t.Errorf("Format png harus didukung, error: %v", errPng)
 	}
-	if fnPng != "Riwayat Laporan Eksekutif Insiden (01-11-2026 sd 20-11-2026).png" {
+	if fnPng != "Riwayat Laporan Tiket Insiden dan Kondisi Sensor (01-11-2026 sd 20-11-2026).png" {
 		t.Errorf("Nama file tidak sesuai standar, didapat: %s", fnPng)
 	}
 
