@@ -342,10 +342,10 @@ func (s *ReportService) generateReportPNG(stats *ReportStatisticsResponse, senso
 
 	canvas := image.NewRGBA(image.Rect(0, 0, width, height))
 
-	// Palet Warna Modern UI Dashboard (Tailwind Slate & Emerald/Amber/Rose)
-	bgCanvas := color.RGBA{248, 250, 252, 255}   // #F8FAFC (Slate 50)
-	bgCard := color.RGBA{255, 255, 255, 255}     // #FFFFFF (Card Surface)
-	borderCard := color.RGBA{226, 232, 240, 255} // #E2E8F0 (Slate 200)
+	// Palet Warna Modern UI Dokumen Resmi Eksekutif A4 Portrait
+	bgCanvas := color.RGBA{255, 255, 255, 255}   // #FFFFFF (Pure White Canvas - 100% menyatu dengan kop surat resmi)
+	bgCard := color.RGBA{248, 250, 252, 255}     // #F8FAFC (Slate 50 - kartu dashboard modern beraksen lembut)
+	borderCard := color.RGBA{226, 232, 240, 255} // #E2E8F0 (Slate 200 - garis bingkai rapi berwibawa)
 	textPrimary := color.RGBA{15, 23, 42, 255}   // #0F172A (Slate 900)
 	textSecondary := color.RGBA{51, 65, 85, 255} // #334155 (Slate 700)
 	textMuted := color.RGBA{100, 116, 139, 255}  // #64748B (Slate 500)
@@ -741,6 +741,9 @@ func drawModernDonutChart(img *image.RGBA, cx, cy int, outerR, innerR float64, s
 			}
 		}
 	}
+
+	// Lubang Donat Putih Murni Anti-Aliased
+	drawSmoothCircle(img, float64(cx), float64(cy), innerR-0.5, color.RGBA{255, 255, 255, 255})
 
 	// Teks Angka Besar & Label di Tengah Donat
 	drawCenteredText(img, centerValLabel, cx, cy+4, fonts.donutNum, color.RGBA{15, 23, 42, 255})
