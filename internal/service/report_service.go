@@ -209,7 +209,6 @@ type reportFonts struct {
 	legendVal   font.Face // 13pt Medium
 	condItem    font.Face // 15pt Medium
 	condVal     font.Face // 15pt Medium
-	footer      font.Face // 10pt Regular
 }
 
 func (rf *reportFonts) Close() {
@@ -254,9 +253,6 @@ func (rf *reportFonts) Close() {
 	}
 	if rf.condVal != nil {
 		_ = rf.condVal.Close()
-	}
-	if rf.footer != nil {
-		_ = rf.footer.Close()
 	}
 }
 
@@ -325,9 +321,6 @@ func initReportFonts() (*reportFonts, error) {
 		return nil, errFace
 	}
 	if rf.condVal, errFace = createFace(mediumFont, 15); errFace != nil {
-		return nil, errFace
-	}
-	if rf.footer, errFace = createFace(regFont, 10); errFace != nil {
 		return nil, errFace
 	}
 
@@ -605,9 +598,6 @@ func (s *ReportService) generateReportPNG(stats *ReportStatisticsResponse, senso
 		valStr := fmt.Sprintf("%d (%0.0f%%)", sl.Count, sl.Percentage)
 		drawRightAlignedText(canvas, valStr, legend2RightX, ry+13, fonts.condVal, valColor)
 	}
-
-	// 6. Footer Sistem
-	drawCenteredText(canvas, "SIGMA System • Sistem Pemantauan & Keamanan Ruang Server Terintegrasi RS Citra Husada Jember", width/2, 1695, fonts.footer, textLight)
 
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, canvas); err != nil {
