@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"image/png"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -96,7 +97,11 @@ func TestReportPNGChartGeneration(t *testing.T) {
 	}
 
 	bounds := img.Bounds()
-	if bounds.Dx() != 1920 || bounds.Dy() != 1080 {
-		t.Errorf("Dimensi PNG diharapkan 1920x1080 (Landscape), didapat %dx%d", bounds.Dx(), bounds.Dy())
+	if bounds.Dx() != 1240 || bounds.Dy() != 1754 {
+		t.Errorf("Dimensi PNG diharapkan 1240x1754 (A4 Portrait), didapat %dx%d", bounds.Dx(), bounds.Dy())
 	}
+
+	// Simpan contoh berkas untuk preview visual
+	previewPath := "C:/Users/khayr/.gemini/antigravity/brain/b7a4297f-9cd1-4eb8-9efd-6fb8b1d33e35/report_portrait_preview.png"
+	_ = os.WriteFile(previewPath, pngBytes, 0644)
 }

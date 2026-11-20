@@ -327,11 +327,11 @@ func initReportFonts() (*reportFonts, error) {
 	return rf, nil
 }
 
-// generateReportPNG merender infografik grafik donat, ringkasan kartu modern, dan metadata laporan eksekutif ke dalam gambar PNG Full HD Landscape
+// generateReportPNG merender infografik grafik donat, ringkasan kartu modern, dan metadata laporan eksekutif ke dalam gambar PNG A4 Portrait
 func (s *ReportService) generateReportPNG(stats *ReportStatisticsResponse, sensorFilter, periodeStr string, now time.Time) ([]byte, error) {
 	const (
-		width  = 1920
-		height = 1080
+		width  = 1240
+		height = 1754
 	)
 
 	fonts, err := initReportFonts()
@@ -354,53 +354,48 @@ func (s *ReportService) generateReportPNG(stats *ReportStatisticsResponse, senso
 	// 1. Latar Belakang Seluruh Kanvas
 	fillRect(canvas, 0, 0, width, height, bgCanvas)
 
-	// 2. Kop Surat Rumah Sakit Citra Husada Jember (Dual Logo & Teks Terpusat)
-	logoRSPath := getAssetImagePath("logo_rs.png")
-	logoKARSPath := getAssetImagePath("logo_kars.png")
-
-	if logoRSPath != "" {
-		if fRS, errRS := os.Open(logoRSPath); errRS == nil {
-			defer fRS.Close()
-			if imgRS, _, errDec := image.Decode(fRS); errDec == nil {
-				drawScaledImage(canvas, imgRS, 210, 28, 110, 72)
+	// 2. Kop Surat Rumah Sakit Citra Husada Jember (Menggunakan Berkas Gambar Resmi kop_surat.png Sesuai Versi PDF)
+	kopPath := getKopSuratImagePath()
+	kopDrawn := false
+	if kopPath != "" {
+		if fKop, errKop := os.Open(kopPath); errKop == nil {
+			defer fKop.Close()
+			if imgKop, _, errDec := image.Decode(fKop); errDec == nil {
+				sb := imgKop.Bounds()
+				srcW := sb.Dx()
+				srcH := sb.Dy()
+				if srcW > 0 && srcH > 0 {
+					targetW := 1120
+					targetH := int(float64(targetW) * float64(srcH) / float64(srcW))
+					drawScaledImage(canvas, imgKop, 60, 36, targetW, targetH)
+					kopDrawn = true
+				}
 			}
 		}
 	}
 
-	if logoKARSPath != "" {
-		if fKARS, errKARS := os.Open(logoKARSPath); errKARS == nil {
-			defer fKARS.Close()
-			if imgKARS, _, errDec := image.Decode(fKARS); errDec == nil {
-				drawScaledImage(canvas, imgKARS, 1600, 26, 100, 75)
-			}
-		}
+	if !kopDrawn {
+		drawCenteredText(canvas, "RUMAH SAKIT CITRA HUSADA JEMBER", width/2, 54, fonts.hospTitle, textPrimary)
+		drawCenteredText(canvas, "Jl. Teratai No. 22 Jember | Telp. (0331) 486200 Fax. (0331) 427088", width/2, 80, fonts.hospSub, textSecondary)
+		drawCenteredText(canvas, "Website : www.rscitrahusada.com  Email : rs_citrahusada@yahoo.co.id", width/2, 104, fonts.hospSub, textMuted)
+		fillRect(canvas, 60, 126, width-120, 3, textPrimary)
+		fillRect(canvas, 60, 131, width-120, 1, textPrimary)
 	}
-
-	drawCenteredText(canvas, "RUMAH SAKIT CITRA HUSADA JEMBER", width/2, 48, fonts.hospTitle, textPrimary)
-	drawCenteredText(canvas, "Jl. Teratai No. 22 Jember | Telp. (0331) 486200 Fax. (0331) 427088", width/2, 72, fonts.hospSub, textSecondary)
-	drawCenteredText(canvas, "Website : www.rscitrahusada.com  Email : rs_citrahusada@yahoo.co.id", width/2, 94, fonts.hospSub, textMuted)
-
-	// Garis Ganda Kop Surat (Compound Double Line)
-	fillRect(canvas, 80, 114, width-160, 3, textPrimary)
-	fillRect(canvas, 80, 119, width-160, 1, textPrimary)
 
 	// 3. Judul Laporan Eksekutif
-	drawCenteredText(canvas, "LAPORAN EKSEKUTIF PEMANTAUAN RUANG SERVER & DISTRIBUSI INSIDEN", width/2, 148, fonts.repTitle, textPrimary)
+	drawCenteredText(canvas, "LAPORAN EKSEKUTIF PEMANTAUAN RUANG SERVER & DISTRIBUSI INSIDEN", width/2, 334, fonts.repTitle, textPrimary)
 
-	// 4. Kotak Metadata Resmi Rumah Sakit
-	metaX := 48
-	metaY := 168
-	metaW := width - 96
-	metaH := 54
+	// 4. Kotak Metadata Resmi Rumah Sakit (2 Baris x 2 Kolom Portait Bersih)
+	metaX := 60
+	metaY := 366
+	metaW := 1120
+	metaH := 84
 	fillRoundedRect(canvas, metaX, metaY, metaW, metaH, 8, bgCard)
 	strokeRoundedRect(canvas, metaX, metaY, metaW, metaH, 8, 1, borderCard)
 
-	// 4 Kolom Informasi Metadata Terpisah
-	colW := metaW / 4
-	for i := 1; i < 4; i++ {
-		divX := metaX + i*colW
-		fillRect(canvas, divX, metaY+8, 1, metaH-16, borderCard)
-	}
+	// Garis Pemisah Antar-Kolom & Antar-Baris
+	fillRect(canvas, metaX+metaW/2, metaY+8, 1, metaH-16, borderCard)
+	fillRect(canvas, metaX+12, metaY+metaH/2, metaW-24, 1, color.RGBA{241, 245, 249, 255})
 
 	filterDisplay := strings.TrimSpace(sensorFilter)
 	if filterDisplay == "" || strings.EqualFold(filterDisplay, "all") {
@@ -415,40 +410,37 @@ func (s *ReportService) generateReportPNG(stats *ReportStatisticsResponse, senso
 		totalRecords = stats.ConditionDistribution.TotalRecords
 	}
 
-	// Teks Kolom 1: Rentang Tanggal
-	drawText(canvas, "Rentang Tanggal:", metaX+20, metaY+33, fonts.metaLabel, textSecondary)
-	drawText(canvas, periodeStr, metaX+150, metaY+33, fonts.metaVal, textPrimary)
+	// Baris 1: Rentang Tanggal (Kiri) & Tanggal Cetak (Kanan)
+	drawText(canvas, "Rentang Tanggal:", metaX+20, metaY+29, fonts.metaLabel, textSecondary)
+	drawText(canvas, periodeStr, metaX+150, metaY+29, fonts.metaVal, textPrimary)
 
-	// Teks Kolom 2: Filter Sensor
-	drawText(canvas, "Filter Sensor:", metaX+colW+20, metaY+33, fonts.metaLabel, textSecondary)
-	drawText(canvas, filterDisplay, metaX+colW+125, metaY+33, fonts.metaVal, textPrimary)
+	drawText(canvas, "Tanggal Cetak:", metaX+metaW/2+20, metaY+29, fonts.metaLabel, textSecondary)
+	drawText(canvas, nowStr, metaX+metaW/2+135, metaY+29, fonts.metaVal, textPrimary)
 
-	// Teks Kolom 3: Tanggal Cetak
-	drawText(canvas, "Tanggal Cetak:", metaX+2*colW+20, metaY+33, fonts.metaLabel, textSecondary)
-	drawText(canvas, nowStr, metaX+2*colW+132, metaY+33, fonts.metaVal, textPrimary)
+	// Baris 2: Filter Sensor (Kiri) & Ringkasan Data (Kanan)
+	drawText(canvas, "Filter Sensor:", metaX+20, metaY+69, fonts.metaLabel, textSecondary)
+	drawText(canvas, filterDisplay, metaX+150, metaY+69, fonts.metaVal, textPrimary)
 
-	// Teks Kolom 4: Ringkasan Data
-	summaryStr := fmt.Sprintf("%d Tiket | %d Rekaman", totalTickets, totalRecords)
-	drawText(canvas, "Ringkasan Data:", metaX+3*colW+20, metaY+33, fonts.metaLabel, textSecondary)
-	drawText(canvas, summaryStr, metaX+3*colW+140, metaY+33, fonts.metaVal, textPrimary)
+	summaryStr := fmt.Sprintf("%d Tiket Insiden | %d Rekaman Kondisi", totalTickets, totalRecords)
+	drawText(canvas, "Ringkasan Data:", metaX+metaW/2+20, metaY+69, fonts.metaLabel, textSecondary)
+	drawText(canvas, summaryStr, metaX+metaW/2+142, metaY+69, fonts.metaVal, textPrimary)
 
-	// 5. Dua Kartu Modern Berdampingan (Side-by-Side Landscape)
-	cardY := 240
-	cardH := 780
-	cardW := (width - 96 - 28) / 2
-	card1X := 48
-	card2X := card1X + cardW + 28
+	// 5. Dua Kartu Modern Bertingkat (Vertical Stack Portrait)
+	cardX := 60
+	cardW := 1120
 
 	// =========================================================================
 	// KARTU 1: DISTRIBUSI TIKET INSIDEN PER SENSOR
 	// =========================================================================
-	fillRoundedRect(canvas, card1X, cardY, cardW, cardH, 16, bgCard)
-	strokeRoundedRect(canvas, card1X, cardY, cardW, cardH, 16, 1, borderCard)
+	card1Y := 480
+	card1H := 570
+	fillRoundedRect(canvas, cardX, card1Y, cardW, card1H, 16, bgCard)
+	strokeRoundedRect(canvas, cardX, card1Y, cardW, card1H, 16, 1, borderCard)
 
 	// Header Kartu 1 (Icon Badge + Judul + Subjudul)
-	drawMicrochipIcon(canvas, card1X+32, cardY+28)
-	drawText(canvas, "Distribusi Tiket Insiden per Sensor", card1X+88, cardY+46, fonts.cardTitle, textPrimary)
-	drawText(canvas, "Persentase dan jumlah tiket insiden berdasarkan sensor.", card1X+88, cardY+67, fonts.cardSub, textMuted)
+	drawMicrochipIcon(canvas, cardX+32, card1Y+26)
+	drawText(canvas, "Distribusi Tiket Insiden per Sensor", cardX+88, card1Y+44, fonts.cardTitle, textPrimary)
+	drawText(canvas, "Persentase dan jumlah tiket insiden berdasarkan sensor.", cardX+88, card1Y+66, fonts.cardSub, textMuted)
 
 	// Palet & Nama Ringkas Bersih Sesuai UI Kartu Presentasi
 	type sensorLegendDef struct {
@@ -503,15 +495,15 @@ func (s *ReportService) generateReportPNG(stats *ReportStatisticsResponse, senso
 	}
 
 	// Gambar Donat Kartu 1 di Sisi Kiri Kartu
-	donut1CX := card1X + 215
-	donut1CY := cardY + 410
-	drawModernDonutChart(canvas, donut1CX, donut1CY, 130, 82, ticketSlices, totalTickets, "TOTAL INSIDEN", fmt.Sprintf("%d", totalTickets), fonts)
+	donut1CX := cardX + 225
+	donut1CY := card1Y + 315
+	drawModernDonutChart(canvas, donut1CX, donut1CY, 125, 78, ticketSlices, totalTickets, "TOTAL INSIDEN", fmt.Sprintf("%d", totalTickets), fonts)
 
 	// Gambar Legend Bersih di Sisi Kanan Kartu 1 (Persis Screenshot UI)
-	legend1StartX := card1X + 410
-	legend1StartY := cardY + 122
-	legend1RowH := 66
-	legend1RightX := card1X + cardW - 48
+	legend1StartX := cardX + 430
+	legend1StartY := card1Y + 115
+	legend1RowH := 48
+	legend1RightX := cardX + cardW - 48
 
 	for i, sl := range sensorDisplayItems {
 		ry := legend1StartY + i*legend1RowH
@@ -531,18 +523,20 @@ func (s *ReportService) generateReportPNG(stats *ReportStatisticsResponse, senso
 	// =========================================================================
 	// KARTU 2: DISTRIBUSI KONDISI SENSOR
 	// =========================================================================
-	fillRoundedRect(canvas, card2X, cardY, cardW, cardH, 16, bgCard)
-	strokeRoundedRect(canvas, card2X, cardY, cardW, cardH, 16, 1, borderCard)
+	card2Y := 1078
+	card2H := 540
+	fillRoundedRect(canvas, cardX, card2Y, cardW, card2H, 16, bgCard)
+	strokeRoundedRect(canvas, cardX, card2Y, cardW, card2H, 16, 1, borderCard)
 
 	// Header Kartu 2 (Icon Badge + Judul + Subjudul)
-	drawMicrochipIcon(canvas, card2X+32, cardY+28)
-	drawText(canvas, "Distribusi Kondisi Sensor", card2X+88, cardY+46, fonts.cardTitle, textPrimary)
-	drawText(canvas, "Persentase dan jumlah sensor berdasarkan kondisi saat ini.", card2X+88, cardY+67, fonts.cardSub, textMuted)
+	drawMicrochipIcon(canvas, cardX+32, card2Y+26)
+	drawText(canvas, "Distribusi Kondisi Sensor", cardX+88, card2Y+44, fonts.cardTitle, textPrimary)
+	drawText(canvas, "Persentase dan jumlah sensor berdasarkan kondisi saat ini.", cardX+88, card2Y+66, fonts.cardSub, textMuted)
 
 	condColors := map[string]color.RGBA{
-		"Normal":     {16, 185, 129, 255}, // #10B981 (Emerald)
-		"Peringatan": {245, 158, 11, 255}, // #F59E0B (Amber)
-		"Kritis":     {239, 68, 68, 255},  // #EF4444 (Rose)
+		"Normal":     {16, 185, 129, 255},  // #10B981 (Emerald)
+		"Peringatan": {245, 158, 11, 255},  // #F59E0B (Amber)
+		"Kritis":     {239, 68, 68, 255},   // #EF4444 (Rose)
 		"Offline":    {100, 116, 139, 255}, // #64748B (Slate)
 	}
 
@@ -580,15 +574,15 @@ func (s *ReportService) generateReportPNG(stats *ReportStatisticsResponse, senso
 	}
 
 	// Gambar Donat Kartu 2 di Sisi Kiri Kartu
-	donut2CX := card2X + 215
-	donut2CY := cardY + 410
-	drawModernDonutChart(canvas, donut2CX, donut2CY, 130, 82, condSlices, totalRecords, "TOTAL SENSOR", fmt.Sprintf("%d", totalRecords), fonts)
+	donut2CX := cardX + 225
+	donut2CY := card2Y + 300
+	drawModernDonutChart(canvas, donut2CX, donut2CY, 125, 78, condSlices, totalRecords, "TOTAL SENSOR", fmt.Sprintf("%d", totalRecords), fonts)
 
 	// Gambar Legend Bersih di Sisi Kanan Kartu 2
-	legend2StartX := card2X + 410
-	legend2StartY := cardY + 215
-	legend2RowH := 88
-	legend2RightX := card2X + cardW - 48
+	legend2StartX := cardX + 430
+	legend2StartY := card2Y + 155
+	legend2RowH := 82
+	legend2RightX := cardX + cardW - 48
 
 	for i, sl := range condDisplayItems {
 		ry := legend2StartY + i*legend2RowH
@@ -606,7 +600,7 @@ func (s *ReportService) generateReportPNG(stats *ReportStatisticsResponse, senso
 	}
 
 	// 6. Footer Sistem
-	drawCenteredText(canvas, "SIGMA System • Sistem Pemantauan & Keamanan Ruang Server Terintegrasi RS Citra Husada Jember", width/2, 1055, fonts.footer, textLight)
+	drawCenteredText(canvas, "SIGMA System • Sistem Pemantauan & Keamanan Ruang Server Terintegrasi RS Citra Husada Jember", width/2, 1695, fonts.footer, textLight)
 
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, canvas); err != nil {
