@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"image"
@@ -10,6 +11,7 @@ import (
 	"image/png"
 	"math"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,7 +27,7 @@ import (
 )
 
 var (
-	ErrUnsupportedExportFormat = errors.New("format ekspor tidak didukung (laporan tiket insiden dan kondisi sensor hanya mendukung format png)")
+	ErrUnsupportedExportFormat = errors.New("format ekspor tidak didukung (laporan tiket insiden dan kondisi sensor hanya mendukung format png dan csv)")
 )
 
 type ReportStatisticsResponse struct {
@@ -122,13 +124,13 @@ func (s *ReportService) GetReportStatistics(sensorFilter, startDateStr, endDateS
 	return res, nil
 }
 
-// ExportReport mengekspor grafik laporan tiket insiden dan kondisi sensor beserta persentasenya ke berkas gambar .png resmi
+// ExportReport mengekspor data laporan tiket insiden dan kondisi sensor ke berkas gambar (.png) atau spreadsheet (.csv) resmi
 func (s *ReportService) ExportReport(format, sensorFilter, startDateStr, endDateStr string) ([]byte, string, error) {
 	fmtClean := strings.ToLower(strings.TrimSpace(format))
 	if fmtClean == "" {
 		fmtClean = "png" // Format default resmi untuk Report adalah PNG
 	}
-	if fmtClean != "png" {
+	if fmtClean != "png" && fmtClean != "csv" {
 		return nil, "", ErrUnsupportedExportFormat
 	}
 
@@ -177,6 +179,15 @@ func (s *ReportService) ExportReport(format, sensorFilter, startDateStr, endDate
 		return nil, "", err
 	}
 
+	if fmtClean == "csv" {
+		filename := fmt.Sprintf("Riwayat Laporan Tiket Insiden dan Kondisi Sensor (%s).csv", filenamePeriode)
+		csvBytes, err := s.generateReportCSV(stats, sensorFilter, periodeStr, now)
+		if err != nil {
+			return nil, "", err
+		}
+		return csvBytes, filename, nil
+	}
+
 	filename := fmt.Sprintf("Riwayat Laporan Tiket Insiden dan Kondisi Sensor (%s).png", filenamePeriode)
 	pngBytes, err := s.generateReportPNG(stats, sensorFilter, periodeStr, now)
 	if err != nil {
@@ -184,6 +195,90 @@ func (s *ReportService) ExportReport(format, sensorFilter, startDateStr, endDate
 	}
 
 	return pngBytes, filename, nil
+}
+
+// generateReportCSV menghasilkan berkas CSV rekapitulasi distribusi tiket insiden dan kondisi sensor
+func (s *ReportService) generateReportCSV(stats *ReportStatisticsResponse, sensorFilter, periodeStr string, now time.Time) ([]byte, error) {
+	var buf bytes.Buffer
+
+	// 1. Tulis UTF-8 BOM agar Microsoft Excel di Windows membuka berkas dengan encoding UTF-8 tanpa karakter rusak
+	buf.Write([]byte{0xEF, 0xBB, 0xBF})
+
+	w := csv.NewWriter(&buf)
+
+	// Filter tampilan
+	filterDisplay := strings.TrimSpace(sensorFilter)
+	if filterDisplay == "" || strings.EqualFold(filterDisplay, "all") || strings.EqualFold(filterDisplay, "Semua Sensor") {
+		filterDisplay = "Semua Sensor (9 Sensor)"
+	}
+
+	// 2. Metadata Resmi Laporan
+	records := [][]string{
+		{"RUMAH SAKIT CITRA HUSADA JEMBER"},
+		{"LAPORAN TIKET INSIDEN DAN KONDISI SENSOR"},
+		{"Jl. Teratai No. 22 Jember | Telp. (0331) 486200 Fax. (0331) 427088"},
+		{""},
+		{"Rentang Waktu", periodeStr},
+		{"Filter Sensor", filterDisplay},
+		{"Waktu Unduh", now.Format("02/01/2006 15:04:05") + " WIB"},
+		{"Ringkasan Data", fmt.Sprintf("%d Tiket Insiden | %d Rekaman Kondisi", stats.TicketDistribution.TotalTickets, stats.ConditionDistribution.TotalRecords)},
+		{""},
+		{"BAGIAN 1: DISTRIBUSI TIKET INSIDEN PER SENSOR"},
+		{"No", "Kode Sensor", "Nama Sensor", "Jumlah Tiket Insiden", "Persentase (%)"},
+	}
+
+	// Tulis baris distribusi tiket insiden
+	for i, item := range stats.TicketDistribution.Items {
+		records = append(records, []string{
+			strconv.Itoa(i + 1),
+			item.SensorCode,
+			item.SensorName,
+			strconv.FormatInt(item.Count, 10),
+			fmt.Sprintf("%0.1f%%", item.Percentage),
+		})
+	}
+
+	totalIncidentPct := "0%"
+	if stats.TicketDistribution.TotalTickets > 0 {
+		totalIncidentPct = "100%"
+	}
+	records = append(records,
+		[]string{"", "TOTAL TIKET INSIDEN", "", strconv.FormatInt(stats.TicketDistribution.TotalTickets, 10), totalIncidentPct},
+		[]string{""},
+		[]string{"BAGIAN 2: DISTRIBUSI KONDISI SENSOR"},
+		[]string{"No", "Kondisi Sensor", "Jumlah Rekaman", "Persentase (%)"},
+	)
+
+	// Tulis baris distribusi kondisi sensor
+	for i, item := range stats.ConditionDistribution.Items {
+		records = append(records, []string{
+			strconv.Itoa(i + 1),
+			item.Condition,
+			strconv.FormatInt(item.Count, 10),
+			fmt.Sprintf("%0.1f%%", item.Percentage),
+		})
+	}
+
+	totalCondPct := "0%"
+	if stats.ConditionDistribution.TotalRecords > 0 {
+		totalCondPct = "100%"
+	}
+	records = append(records,
+		[]string{"", "TOTAL KONDISI SENSOR", strconv.FormatInt(stats.ConditionDistribution.TotalRecords, 10), totalCondPct},
+	)
+
+	for _, rec := range records {
+		if err := w.Write(rec); err != nil {
+			return nil, fmt.Errorf("gagal menulis baris CSV: %w", err)
+		}
+	}
+
+	w.Flush()
+	if err := w.Error(); err != nil {
+		return nil, fmt.Errorf("gagal memproses berkas CSV: %w", err)
+	}
+
+	return buf.Bytes(), nil
 }
 
 type chartSlice struct {

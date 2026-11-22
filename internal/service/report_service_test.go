@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"encoding/csv"
 	"image/png"
 	"os"
 	"strings"
@@ -51,8 +52,16 @@ func TestReportExportFormatStrictness(t *testing.T) {
 		t.Errorf("Nama file tidak sesuai standar, didapat: %s", fnPng)
 	}
 
-	// 2. Format dilarang: xlsx, pdf, csv, docx, jpg
-	for _, invalidFmt := range []string{"xlsx", "pdf", "csv", "docx", "jpg", "excel"} {
+	_, fnCsv, errCsv := svc.ExportReport("csv", "Semua Sensor", "2026-11-01", "2026-11-20")
+	if errCsv != nil {
+		t.Errorf("Format csv harus didukung, error: %v", errCsv)
+	}
+	if fnCsv != "Riwayat Laporan Tiket Insiden dan Kondisi Sensor (01-11-2026 sd 20-11-2026).csv" {
+		t.Errorf("Nama file CSV tidak sesuai standar, didapat: %s", fnCsv)
+	}
+
+	// 2. Format dilarang: xlsx, pdf, docx, jpg, excel
+	for _, invalidFmt := range []string{"xlsx", "pdf", "docx", "jpg", "excel"} {
 		_, _, err := svc.ExportReport(invalidFmt, "Semua Sensor", "", "")
 		if err != ErrUnsupportedExportFormat {
 			t.Errorf("Format '%s' harus ditolak dengan ErrUnsupportedExportFormat, didapat: %v", invalidFmt, err)
@@ -104,4 +113,55 @@ func TestReportPNGChartGeneration(t *testing.T) {
 	// Simpan contoh berkas untuk preview visual
 	previewPath := "C:/Users/khayr/.gemini/antigravity/brain/b7a4297f-9cd1-4eb8-9efd-6fb8b1d33e35/report_portrait_preview.png"
 	_ = os.WriteFile(previewPath, pngBytes, 0644)
+}
+
+func TestReportCSVGeneration(t *testing.T) {
+	svc := NewReportService(nil, nil)
+	csvBytes, fnCsv, err := svc.ExportReport("csv", "Semua Sensor", "2026-11-01", "2026-11-20")
+	if err != nil {
+		t.Fatalf("Gagal menghasilkan berkas CSV report: %v", err)
+	}
+
+	expectedFn := "Riwayat Laporan Tiket Insiden dan Kondisi Sensor (01-11-2026 sd 20-11-2026).csv"
+	if fnCsv != expectedFn {
+		t.Errorf("Nama berkas CSV diharapkan '%s', didapat: '%s'", expectedFn, fnCsv)
+	}
+
+	// 1. Validasi UTF-8 BOM (\xEF\xBB\xBF) di awal byte stream
+	if len(csvBytes) < 3 || csvBytes[0] != 0xEF || csvBytes[1] != 0xBB || csvBytes[2] != 0xBF {
+		t.Fatalf("Berkas CSV wajib diawali UTF-8 BOM untuk kompatibilitas Microsoft Excel")
+	}
+
+	// 2. Validasi pembacaan struktur CSV oleh parser RFC 4180
+	r := csv.NewReader(bytes.NewReader(csvBytes[3:])) // Lewati 3 byte BOM
+	r.FieldsPerRecord = -1                            // Mengizinkan jumlah kolom berbeda antar-bagian (metadata vs tabel)
+	records, errRead := r.ReadAll()
+	if errRead != nil {
+		t.Fatalf("Berkas CSV gagal dibaca oleh parser CSV Go: %v", errRead)
+	}
+
+	if len(records) < 15 {
+		t.Errorf("Jumlah baris CSV diharapkan minimal 15 baris, didapat: %d", len(records))
+	}
+
+	// 3. Validasi konten kunci pada baris CSV
+	csvStr := string(csvBytes)
+	requiredPhrases := []string{
+		"RUMAH SAKIT CITRA HUSADA JEMBER",
+		"LAPORAN TIKET INSIDEN DAN KONDISI SENSOR",
+		"BAGIAN 1: DISTRIBUSI TIKET INSIDEN PER SENSOR",
+		"BAGIAN 2: DISTRIBUSI KONDISI SENSOR",
+		"TOTAL TIKET INSIDEN",
+		"TOTAL KONDISI SENSOR",
+	}
+
+	for _, phrase := range requiredPhrases {
+		if !strings.Contains(csvStr, phrase) {
+			t.Errorf("Berkas CSV tidak memuat frasa wajib: '%s'", phrase)
+		}
+	}
+
+	// Simpan contoh berkas CSV untuk inspeksi visual
+	previewCSVPath := "C:/Users/khayr/.gemini/antigravity/brain/b7a4297f-9cd1-4eb8-9efd-6fb8b1d33e35/report_preview.csv"
+	_ = os.WriteFile(previewCSVPath, csvBytes, 0644)
 }

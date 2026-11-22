@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"server-room-auth/internal/service"
 	"server-room-auth/pkg/response"
@@ -38,7 +39,7 @@ func (h *ReportHandler) GetReportStatistics(c *gin.Context) {
 	response.Success(c, http.StatusOK, "Data statistik laporan berhasil dimuat", data)
 }
 
-// ExportReport menangani unduhan berkas grafik laporan tiket insiden dan kondisi sensor resmi dalam bentuk gambar (.png)
+// ExportReport menangani unduhan berkas grafik laporan tiket insiden dan kondisi sensor resmi dalam format gambar (.png) atau spreadsheet (.csv)
 func (h *ReportHandler) ExportReport(c *gin.Context) {
 	if h.reportService == nil {
 		response.Error(c, http.StatusInternalServerError, "Layanan ekspor laporan belum diinisialisasi", "ERR_SERVICE_UNAVAILABLE", "")
@@ -61,6 +62,9 @@ func (h *ReportHandler) ExportReport(c *gin.Context) {
 	}
 
 	contentType := "image/png"
+	if strings.HasSuffix(strings.ToLower(filename), ".csv") {
+		contentType = "text/csv; charset=utf-8"
+	}
 	c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
 	c.Header("Content-Type", contentType)
 	c.Data(http.StatusOK, contentType, fileBytes)
