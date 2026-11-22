@@ -181,7 +181,7 @@ func (s *ReportService) ExportReport(format, sensorFilter, startDateStr, endDate
 
 	if fmtClean == "csv" {
 		filename := fmt.Sprintf("Riwayat Laporan Tiket Insiden dan Kondisi Sensor (%s).csv", filenamePeriode)
-		csvBytes, err := s.generateReportCSV(stats, sensorFilter, periodeStr, now)
+		csvBytes, err := s.generateReportCSV(stats)
 		if err != nil {
 			return nil, "", err
 		}
@@ -198,7 +198,7 @@ func (s *ReportService) ExportReport(format, sensorFilter, startDateStr, endDate
 }
 
 // generateReportCSV menghasilkan berkas CSV rekapitulasi distribusi tiket insiden dan kondisi sensor
-func (s *ReportService) generateReportCSV(stats *ReportStatisticsResponse, sensorFilter, periodeStr string, now time.Time) ([]byte, error) {
+func (s *ReportService) generateReportCSV(stats *ReportStatisticsResponse) ([]byte, error) {
 	var buf bytes.Buffer
 
 	// 1. Tulis UTF-8 BOM dan direktif pemisah Excel agar Microsoft Excel di Windows membuka berkas dengan pemisahan kolom yang presisi
