@@ -215,7 +215,7 @@ func (r *ReportRepository) GetConditionDistribution(sensorFilter string, startDa
 	return items, totalRecords, nil
 }
 
-// GetIncidentTicketsForReport mengambil rekaman tiket lengkap untuk laporan eksekutif
+// GetIncidentTicketsForReport mengambil rekaman tiket lengkap untuk laporan tiket insiden dan kondisi sensor
 func (r *ReportRepository) GetIncidentTicketsForReport(sensorFilter string, startDate, endDate *time.Time) ([]model.HelpdeskTicket, error) {
 	if r == nil || r.db == nil {
 		return nil, nil

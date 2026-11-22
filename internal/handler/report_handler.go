@@ -18,7 +18,7 @@ func NewReportHandler(reportService *service.ReportService) *ReportHandler {
 	return &ReportHandler{reportService: reportService}
 }
 
-// GetReportStatistics menangani permintaan data statistik diagram donat laporan eksekutif
+// GetReportStatistics menangani permintaan data statistik diagram donat laporan tiket insiden dan kondisi sensor
 func (h *ReportHandler) GetReportStatistics(c *gin.Context) {
 	if h.reportService == nil {
 		response.Success(c, http.StatusOK, "Data statistik laporan berhasil dimuat", gin.H{})
@@ -38,7 +38,7 @@ func (h *ReportHandler) GetReportStatistics(c *gin.Context) {
 	response.Success(c, http.StatusOK, "Data statistik laporan berhasil dimuat", data)
 }
 
-// ExportReport menangani unduhan berkas grafik laporan eksekutif resmi dalam bentuk gambar (.png)
+// ExportReport menangani unduhan berkas grafik laporan tiket insiden dan kondisi sensor resmi dalam bentuk gambar (.png)
 func (h *ReportHandler) ExportReport(c *gin.Context) {
 	if h.reportService == nil {
 		response.Error(c, http.StatusInternalServerError, "Layanan ekspor laporan belum diinisialisasi", "ERR_SERVICE_UNAVAILABLE", "")

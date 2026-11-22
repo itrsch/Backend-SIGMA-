@@ -25,7 +25,7 @@ import (
 )
 
 var (
-	ErrUnsupportedExportFormat = errors.New("format ekspor tidak didukung (laporan eksekutif hanya mendukung format png)")
+	ErrUnsupportedExportFormat = errors.New("format ekspor tidak didukung (laporan tiket insiden dan kondisi sensor hanya mendukung format png)")
 )
 
 type ReportStatisticsResponse struct {
@@ -122,7 +122,7 @@ func (s *ReportService) GetReportStatistics(sensorFilter, startDateStr, endDateS
 	return res, nil
 }
 
-// ExportReport mengekspor grafik laporan eksekutif beserta persentasenya ke berkas gambar .png resmi
+// ExportReport mengekspor grafik laporan tiket insiden dan kondisi sensor beserta persentasenya ke berkas gambar .png resmi
 func (s *ReportService) ExportReport(format, sensorFilter, startDateStr, endDateStr string) ([]byte, string, error) {
 	fmtClean := strings.ToLower(strings.TrimSpace(format))
 	if fmtClean == "" {
@@ -327,7 +327,7 @@ func initReportFonts() (*reportFonts, error) {
 	return rf, nil
 }
 
-// generateReportPNG merender infografik grafik donat, ringkasan kartu modern, dan metadata laporan eksekutif ke dalam gambar PNG A4 Portrait
+// generateReportPNG merender infografik grafik donat, ringkasan kartu modern, dan metadata laporan tiket insiden dan kondisi sensor ke dalam gambar PNG A4 Portrait
 func (s *ReportService) generateReportPNG(stats *ReportStatisticsResponse, sensorFilter, periodeStr string, now time.Time) ([]byte, error) {
 	const (
 		width  = 1240
@@ -342,7 +342,7 @@ func (s *ReportService) generateReportPNG(stats *ReportStatisticsResponse, senso
 
 	canvas := image.NewRGBA(image.Rect(0, 0, width, height))
 
-	// Palet Warna Modern UI Dokumen Resmi Eksekutif A4 Portrait
+	// Palet Warna Modern UI Dokumen Resmi A4 Portrait
 	bgCanvas := color.RGBA{255, 255, 255, 255}   // #FFFFFF (Pure White Canvas - 100% menyatu dengan kop surat resmi)
 	bgCard := color.RGBA{248, 250, 252, 255}     // #F8FAFC (Slate 50 - kartu dashboard modern beraksen lembut)
 	borderCard := color.RGBA{226, 232, 240, 255} // #E2E8F0 (Slate 200 - garis bingkai rapi berwibawa)

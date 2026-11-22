@@ -263,7 +263,7 @@ func SetupRouter(
 			sensorExport.GET("/export", sensorHandler.ExportSensorHistory)
 		}
 
-		// Laporan Eksekutif Pemantauan & Insiden (Super Admin dan IT Support)
+		// Laporan Tiket Insiden & Kondisi Sensor (Super Admin dan IT Support)
 		reportRoles := []string{model.RoleSuperAdmin, model.RoleITSupport}
 		report := secure.Group("/report")
 		report.Use(middleware.RoleMiddleware(reportRoles...))
