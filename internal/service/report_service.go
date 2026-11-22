@@ -201,8 +201,9 @@ func (s *ReportService) ExportReport(format, sensorFilter, startDateStr, endDate
 func (s *ReportService) generateReportCSV(stats *ReportStatisticsResponse, sensorFilter, periodeStr string, now time.Time) ([]byte, error) {
 	var buf bytes.Buffer
 
-	// 1. Tulis UTF-8 BOM agar Microsoft Excel di Windows membuka berkas dengan encoding UTF-8 tanpa karakter rusak
+	// 1. Tulis UTF-8 BOM dan direktif pemisah Excel agar Microsoft Excel di Windows membuka berkas dengan pemisahan kolom yang presisi
 	buf.Write([]byte{0xEF, 0xBB, 0xBF})
+	buf.WriteString("sep=,\r\n")
 
 	w := csv.NewWriter(&buf)
 

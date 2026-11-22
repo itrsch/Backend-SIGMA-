@@ -127,9 +127,12 @@ func TestReportCSVGeneration(t *testing.T) {
 		t.Errorf("Nama berkas CSV diharapkan '%s', didapat: '%s'", expectedFn, fnCsv)
 	}
 
-	// 1. Validasi UTF-8 BOM (\xEF\xBB\xBF) di awal byte stream
-	if len(csvBytes) < 3 || csvBytes[0] != 0xEF || csvBytes[1] != 0xBB || csvBytes[2] != 0xBF {
+	// 1. Validasi UTF-8 BOM (\xEF\xBB\xBF) dan direktif sep=, di awal byte stream
+	if len(csvBytes) < 10 || csvBytes[0] != 0xEF || csvBytes[1] != 0xBB || csvBytes[2] != 0xBF {
 		t.Fatalf("Berkas CSV wajib diawali UTF-8 BOM untuk kompatibilitas Microsoft Excel")
+	}
+	if !strings.HasPrefix(string(csvBytes[3:]), "sep=,\r\n") {
+		t.Errorf("Berkas CSV wajib diawali direktif 'sep=,\\r\\n' untuk memecah kolom otomatis di Excel Windows")
 	}
 
 	// 2. Validasi pembacaan struktur CSV oleh parser RFC 4180
