@@ -218,3 +218,10 @@ var ValidServerAccessPurposes = map[string]string{
 	"pengembangan sistem":    PurposePengembanganSistem,
 }
 
+// Tipe aksi riwayat backup dan restore database
+const (
+	RestoreActionExport = "Export"
+	RestoreActionImport = "Import"
+)
+
+

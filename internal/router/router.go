@@ -30,6 +30,7 @@ func SetupRouter(
 	var auditLogHandler *handler.AuditLogHandler
 	var reportHandler *handler.ReportHandler
 	var serverAccessHandler *handler.ServerAccessHandler
+	var restoreHandler *handler.RestoreHandler
 	var auditLogService *service.AuditLogService
 	var customSessionChecker middleware.SessionChecker
 
@@ -43,6 +44,8 @@ func SetupRouter(
 			reportHandler = v
 		case *handler.ServerAccessHandler:
 			serverAccessHandler = v
+		case *handler.RestoreHandler:
+			restoreHandler = v
 		case *service.AuditLogService:
 			auditLogService = v
 		case middleware.SessionChecker:
@@ -60,6 +63,9 @@ func SetupRouter(
 	}
 	if serverAccessHandler == nil {
 		serverAccessHandler = &handler.ServerAccessHandler{}
+	}
+	if restoreHandler == nil {
+		restoreHandler = &handler.RestoreHandler{}
 	}
 
 	r := gin.New()
@@ -381,6 +387,15 @@ func SetupRouter(
 		{
 			serverAccessAdminGroup.GET("/history", serverAccessHandler.GetAccessHistory)
 			serverAccessAdminGroup.GET("/export", serverAccessHandler.ExportAccessHistory)
+		}
+
+		// 8. Restore Database - Khusus Super Admin (Full SQL Backup & Disaster Recovery)
+		restoreAdminGroup := secure.Group("/restore")
+		restoreAdminGroup.Use(middleware.RoleMiddleware(model.RoleSuperAdmin))
+		{
+			restoreAdminGroup.GET("/history", restoreHandler.GetRestoreHistory)
+			restoreAdminGroup.GET("/export", restoreHandler.ExportDatabase)
+			restoreAdminGroup.POST("/import", restoreHandler.ImportDatabase)
 		}
 	}
 

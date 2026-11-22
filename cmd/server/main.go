@@ -41,6 +41,7 @@ func main() {
 		&model.SessionPresence{},
 		&model.AccessLog{},
 		&model.ServerAccess{},
+		&model.RestoreHistory{},
 	); err != nil {
 		log.Fatalf("Gagal migrasi skema database: %v", err)
 	}
@@ -81,6 +82,10 @@ func main() {
 	serverAccessRepo := repository.NewServerAccessRepository(database.DB)
 	serverAccessService := service.NewServerAccessService(serverAccessRepo)
 	serverAccessHandler := handler.NewServerAccessHandler(serverAccessService)
+
+	restoreRepo := repository.NewRestoreRepository(database.DB)
+	restoreService := service.NewRestoreService(restoreRepo, userRepo)
+	restoreHandler := handler.NewRestoreHandler(restoreService)
 
 	// Mulai worker pemantau mesin akses pintu Hikvision DS-K1T804
 	hikvisionWorker := service.NewHikvisionWorker(serverAccessService)
@@ -143,7 +148,7 @@ func main() {
 	}()
 
 	// 5. Setup router dan HTTP server
-	r := router.SetupRouter(authHandler, sensorHandler, accessLogHandler, userHandler, helpdeskHandler, auditLogHandler, auditLogService, reportHandler, serverAccessHandler)
+	r := router.SetupRouter(authHandler, sensorHandler, accessLogHandler, userHandler, helpdeskHandler, auditLogHandler, auditLogService, reportHandler, serverAccessHandler, restoreHandler)
 
 	port := config.AppConfig.AppPort
 	srv := &http.Server{
