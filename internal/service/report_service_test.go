@@ -150,8 +150,6 @@ func TestReportCSVGeneration(t *testing.T) {
 	// 3. Validasi konten kunci pada baris CSV
 	csvStr := string(csvBytes)
 	requiredPhrases := []string{
-		"RUMAH SAKIT CITRA HUSADA JEMBER",
-		"LAPORAN TIKET INSIDEN DAN KONDISI SENSOR",
 		"BAGIAN 1: DISTRIBUSI TIKET INSIDEN PER SENSOR",
 		"BAGIAN 2: DISTRIBUSI KONDISI SENSOR",
 		"TOTAL TIKET INSIDEN",
@@ -162,6 +160,10 @@ func TestReportCSVGeneration(t *testing.T) {
 		if !strings.Contains(csvStr, phrase) {
 			t.Errorf("Berkas CSV tidak memuat frasa wajib: '%s'", phrase)
 		}
+	}
+
+	if strings.Contains(csvStr, "RUMAH SAKIT CITRA HUSADA JEMBER") {
+		t.Errorf("Kop surat institusi tidak boleh ada di berkas CSV sesuai permintaan pengguna")
 	}
 
 	// Simpan contoh berkas CSV untuk inspeksi visual

@@ -207,23 +207,8 @@ func (s *ReportService) generateReportCSV(stats *ReportStatisticsResponse, senso
 
 	w := csv.NewWriter(&buf)
 
-	// Filter tampilan
-	filterDisplay := strings.TrimSpace(sensorFilter)
-	if filterDisplay == "" || strings.EqualFold(filterDisplay, "all") || strings.EqualFold(filterDisplay, "Semua Sensor") {
-		filterDisplay = "Semua Sensor (9 Sensor)"
-	}
-
-	// 2. Metadata Resmi Laporan
+	// 2. Baris Data CSV (Tanpa Kop Surat / Header Teks Bebas Sesuai Permintaan)
 	records := [][]string{
-		{"RUMAH SAKIT CITRA HUSADA JEMBER"},
-		{"LAPORAN TIKET INSIDEN DAN KONDISI SENSOR"},
-		{"Jl. Teratai No. 22 Jember | Telp. (0331) 486200 Fax. (0331) 427088"},
-		{""},
-		{"Rentang Waktu", periodeStr},
-		{"Filter Sensor", filterDisplay},
-		{"Waktu Unduh", now.Format("02/01/2006 15:04:05") + " WIB"},
-		{"Ringkasan Data", fmt.Sprintf("%d Tiket Insiden | %d Rekaman Kondisi", stats.TicketDistribution.TotalTickets, stats.ConditionDistribution.TotalRecords)},
-		{""},
 		{"BAGIAN 1: DISTRIBUSI TIKET INSIDEN PER SENSOR"},
 		{"No", "Kode Sensor", "Nama Sensor", "Jumlah Tiket Insiden", "Persentase (%)"},
 	}
