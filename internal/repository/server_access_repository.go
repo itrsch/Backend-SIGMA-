@@ -64,6 +64,39 @@ func (r *ServerAccessRepository) FindUserByID(userID uuid.UUID) (*model.User, er
 	return &user, nil
 }
 
+// ReapExpiredSessions menutup otomatis seluruh sesi akses ruang server yang belum fingerprint keluar lebih dari 8 jam
+func (r *ServerAccessRepository) ReapExpiredSessions(now time.Time) (int64, error) {
+	if r == nil || r.db == nil {
+		return 0, nil
+	}
+
+	maxDuration := time.Duration(model.ServerAccessAutoTimeoutHours) * time.Hour
+	cutoff := now.Add(-maxDuration)
+
+	var expiredList []model.ServerAccess
+	if err := r.db.Where("exit_time IS NULL AND entry_time <= ?", cutoff).Find(&expiredList).Error; err != nil {
+		return 0, err
+	}
+	if len(expiredList) == 0 {
+		return 0, nil
+	}
+
+	var closedCount int64
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		for i := range expiredList {
+			autoExit := expiredList[i].EntryTime.Add(maxDuration)
+			expiredList[i].ExitTime = &autoExit
+			expiredList[i].Status = model.ServerAccessStatusCompleted
+			if errSave := tx.Save(&expiredList[i]).Error; errSave != nil {
+				return errSave
+			}
+			closedCount++
+		}
+		return nil
+	})
+	return closedCount, err
+}
+
 // ProcessHikvisionEventTransaction menangani logika 2-fase (Autentikasi 1 = Masuk, Autentikasi 2 = Keluar) secara atomic
 func (r *ServerAccessRepository) ProcessHikvisionEventTransaction(user *model.User, eventTime time.Time, verificationMode string) (*model.ServerAccess, string, error) {
 	if r == nil || r.db == nil {
@@ -74,6 +107,7 @@ func (r *ServerAccessRepository) ProcessHikvisionEventTransaction(user *model.Us
 		verificationMode = "HIKVision"
 	}
 
+	maxDuration := time.Duration(model.ServerAccessAutoTimeoutHours) * time.Hour
 	var resultAccess *model.ServerAccess
 	var actionType string
 
@@ -83,6 +117,17 @@ func (r *ServerAccessRepository) ProcessHikvisionEventTransaction(user *model.Us
 			Where("user_id = ? AND exit_time IS NULL", user.ID).
 			Order("entry_time DESC").
 			First(&activeAccess).Error
+
+		// Jika ditemukan sesi lama yang sudah melewati batas auto-timeout 8 jam, tutup otomatis sesi lama tersebut lalu perlakukan tap ini sebagai sesi MASUK baru
+		if errFind == nil && eventTime.Sub(activeAccess.EntryTime) >= maxDuration {
+			autoExit := activeAccess.EntryTime.Add(maxDuration)
+			activeAccess.ExitTime = &autoExit
+			activeAccess.Status = model.ServerAccessStatusCompleted
+			if errCloseOld := tx.Save(&activeAccess).Error; errCloseOld != nil {
+				return errCloseOld
+			}
+			errFind = gorm.ErrRecordNotFound
+		}
 
 		if errFind != nil {
 			if errors.Is(errFind, gorm.ErrRecordNotFound) {
@@ -137,11 +182,13 @@ func (r *ServerAccessRepository) ProcessHikvisionEventTransaction(user *model.Us
 	return resultAccess, actionType, err
 }
 
-// GetActiveAccessByUserID mengambil sesi akses ruang server yang sedang aktif (belum fingerprint keluar)
+// GetActiveAccessByUserID mengambil sesi akses ruang server yang sedang aktif (belum fingerprint keluar dan belum melewati batas 8 jam)
 func (r *ServerAccessRepository) GetActiveAccessByUserID(userID uuid.UUID) (*model.ServerAccess, error) {
 	if r == nil || r.db == nil {
 		return nil, errors.New("database belum diinisialisasi")
 	}
+
+	_, _ = r.ReapExpiredSessions(time.Now())
 
 	var access model.ServerAccess
 	err := r.db.Preload("User").
@@ -155,11 +202,13 @@ func (r *ServerAccessRepository) GetActiveAccessByUserID(userID uuid.UUID) (*mod
 	return &access, nil
 }
 
-// UpdateAccessPurpose memperbarui tujuan kunjungan hanya untuk sesi akses yang masih aktif (exit_time IS NULL)
+// UpdateAccessPurpose memperbarui tujuan kunjungan hanya untuk sesi akses yang masih aktif (exit_time IS NULL dan belum melewati batas 8 jam)
 func (r *ServerAccessRepository) UpdateAccessPurpose(accessID *uuid.UUID, userID uuid.UUID, isSuperAdmin bool, purpose string) (*model.ServerAccess, error) {
 	if r == nil || r.db == nil {
 		return nil, errors.New("database belum diinisialisasi")
 	}
+
+	_, _ = r.ReapExpiredSessions(time.Now())
 
 	var access model.ServerAccess
 
@@ -193,6 +242,8 @@ func (r *ServerAccessRepository) GetAccessHistoryPaged(page, limit int, search s
 	if r == nil || r.db == nil {
 		return []model.ServerAccess{}, 0, nil
 	}
+
+	_, _ = r.ReapExpiredSessions(time.Now())
 
 	if page < 1 {
 		page = 1
@@ -243,6 +294,8 @@ func (r *ServerAccessRepository) GetAllAccessHistoryForExport(search string, sta
 	if r == nil || r.db == nil {
 		return []model.ServerAccess{}, nil
 	}
+
+	_, _ = r.ReapExpiredSessions(time.Now())
 
 	query := r.db.Model(&model.ServerAccess{}).
 		Joins("LEFT JOIN users ON users.id = server_accesses.user_id").

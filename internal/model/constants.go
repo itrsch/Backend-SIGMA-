@@ -1,10 +1,11 @@
 package model
 
-// Level keparahan sensor dan alarm
+// Level keparahan dan status kondisi operasional sensor
 const (
-	SeverityNormal     = "Normal"
-	SeverityPeringatan = "Peringatan"
-	SeverityKritis     = "Kritis"
+	SeverityNormal      = "Normal"
+	SeverityPeringatan  = "Peringatan"
+	SeverityKritis      = "Kritis"
+	SeverityMaintenance = "Maintenance"
 )
 
 // Status koneksi perangkat IoT
@@ -168,10 +169,11 @@ var UserEmployeeTypesList = []string{
 	EmployeeTypeEksternal,
 }
 
-// Status kunjungan akses ruang server
+// Status kunjungan akses ruang server dan batas auto-timeout sesi (8 jam)
 const (
-	ServerAccessStatusInProgress = "Sedang Berlangsung"
-	ServerAccessStatusCompleted  = "Selesai"
+	ServerAccessStatusInProgress   = "Sedang Berlangsung"
+	ServerAccessStatusCompleted    = "Selesai"
+	ServerAccessAutoTimeoutHours   = 8
 )
 
 // Pilihan tujuan kunjungan resmi ruang server

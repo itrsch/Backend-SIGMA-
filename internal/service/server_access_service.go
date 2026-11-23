@@ -76,6 +76,14 @@ func NewServerAccessService(repo *repository.ServerAccessRepository) *ServerAcce
 	return &ServerAccessService{repo: repo}
 }
 
+// ReapExpiredAccessSessions menutup otomatis sesi akses ruang server yang belum fingerprint keluar lebih dari 8 jam
+func (s *ServerAccessService) ReapExpiredAccessSessions() (int64, error) {
+	if s == nil || s.repo == nil {
+		return 0, nil
+	}
+	return s.repo.ReapExpiredSessions(time.Now())
+}
+
 // GetPurposeOptions mengembalikan 10 pilihan tujuan kunjungan resmi
 func (s *ServerAccessService) GetPurposeOptions() []string {
 	return model.ServerAccessPurposesList

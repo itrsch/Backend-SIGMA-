@@ -450,3 +450,31 @@ func (r *SensorRepository) CheckTelemetryExists(sensorID uuid.UUID, recordedAt t
 		Count(&count).Error
 	return count > 0, err
 }
+
+// HasActiveServerAccess mengecek apakah saat ini terdapat pengguna di dalam ruang server (sudah fingerprint masuk, belum fingerprint keluar, dan belum melewati batas auto-timeout 8 jam)
+func (r *SensorRepository) HasActiveServerAccess() bool {
+	if r == nil || r.db == nil {
+		return false
+	}
+
+	now := time.Now()
+	maxDuration := time.Duration(model.ServerAccessAutoTimeoutHours) * time.Hour
+	cutoff := now.Add(-maxDuration)
+
+	// Tutup otomatis sesi menggantung yang sudah melewati batas 8 jam
+	var expiredList []model.ServerAccess
+	if err := r.db.Where("exit_time IS NULL AND entry_time <= ?", cutoff).Find(&expiredList).Error; err == nil && len(expiredList) > 0 {
+		for i := range expiredList {
+			autoExit := expiredList[i].EntryTime.Add(maxDuration)
+			expiredList[i].ExitTime = &autoExit
+			expiredList[i].Status = model.ServerAccessStatusCompleted
+			_ = r.db.Save(&expiredList[i]).Error
+		}
+	}
+
+	var count int64
+	if err := r.db.Model(&model.ServerAccess{}).Where("exit_time IS NULL AND entry_time > ?", cutoff).Limit(1).Count(&count).Error; err != nil {
+		return false
+	}
+	return count > 0
+}

@@ -109,6 +109,11 @@ func main() {
 			log.Printf("[SESSION] Rekonsiliasi sesi saat boot (reconciled=%d)", reapedCount)
 		}
 	}
+	if serverAccessService != nil {
+		if closedAccess, err := serverAccessService.ReapExpiredAccessSessions(); err == nil && closedAccess > 0 {
+			log.Printf("[SERVER ACCESS] Auto-timeout menutup sesi akses menggantung > 8 jam saat boot (closed=%d)", closedAccess)
+		}
+	}
 
 	stopReaper := make(chan struct{})
 	go func() {
@@ -128,7 +133,7 @@ func main() {
 		}
 	}()
 
-	// 4b. Background session checker setiap 15 detik untuk memantau tab presence dan menutup sesi ditinggalkan
+	// 4b. Background session checker setiap 15 detik untuk memantau tab presence dan auto-timeout sesi akses ruang server (> 8 jam)
 	stopPresenceReaper := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(15 * time.Second)
@@ -139,6 +144,11 @@ func main() {
 				if auditLogService != nil {
 					if reapedCount, err := auditLogService.ReapInactivePresences(); err == nil && reapedCount > 0 {
 						log.Printf("[SESSION] Sesi tab tidak aktif ditutup (closed=%d)", reapedCount)
+					}
+				}
+				if serverAccessService != nil {
+					if closedAccess, err := serverAccessService.ReapExpiredAccessSessions(); err == nil && closedAccess > 0 {
+						log.Printf("[SERVER ACCESS] Auto-timeout menutup sesi akses ruang server > 8 jam (closed=%d)", closedAccess)
 					}
 				}
 			case <-stopPresenceReaper:

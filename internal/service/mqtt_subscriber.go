@@ -248,7 +248,10 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 	}
 	s.stateMu.Unlock()
 
-	if motionStr == "MOTION_ACTIVE" || motionStr == "MOTION_DETECTED" || motionStr == "ACTIVE" || motionStr == "1" || strings.Contains(motionStr, "MOTION") {
+	if s.sensorService != nil && s.sensorService.IsSensorInMaintenance("Gerakan", "Deteksi Gerakan") {
+		s.sensorService.SuppressMaintenanceSensor("Deteksi Gerakan", now)
+		s.processSensorReading("Deteksi Gerakan", 0.0, 0, now)
+	} else if motionStr == "MOTION_ACTIVE" || motionStr == "MOTION_DETECTED" || motionStr == "ACTIVE" || motionStr == "1" || strings.Contains(motionStr, "MOTION") {
 		if s.sensorService != nil {
 			s.sensorService.TriggerDetection("Deteksi Gerakan", now)
 			dur := s.sensorService.GetActiveDuration("Deteksi Gerakan", now)
@@ -267,7 +270,10 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 		vibVal = payload.Vib
 	}
 	if v, ok := parseBinarySensorValue(vibVal); ok {
-		if v >= 1.0 {
+		if s.sensorService != nil && s.sensorService.IsSensorInMaintenance("Getaran", "Deteksi Getaran") {
+			s.sensorService.SuppressMaintenanceSensor("Deteksi Getaran", now)
+			s.processSensorReading("Deteksi Getaran", 0.0, 0, now)
+		} else if v >= 1.0 {
 			if s.sensorService != nil {
 				s.sensorService.TriggerDetection("Deteksi Getaran", now)
 				dur := s.sensorService.GetActiveDuration("Deteksi Getaran", now)
@@ -351,7 +357,17 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 		return
 	}
 
+	isMaintenance := s.sensorService != nil && s.sensorService.IsSensorInMaintenance(sensor.SensorType, sensor.SensorName)
+	if isMaintenance {
+		val = 0.0
+		dur = 0.0
+		s.sensorService.SuppressMaintenanceSensor(sensor.SensorName, now)
+	}
+
 	currentStatus, minThresh, maxThresh := s.evaluateSensorStatus(sensor, val, dur)
+	if isMaintenance {
+		currentStatus = model.SeverityNormal
+	}
 
 	s.stateMu.Lock()
 	prevStatus, statusExists := s.sensorStatus[sensor.ID]
@@ -363,6 +379,10 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 			return
 		}
 		s.sensorStatus[sensor.ID] = prevStatus
+	}
+	if isMaintenance {
+		prevStatus = model.SeverityNormal
+		s.sensorStatus[sensor.ID] = model.SeverityNormal
 	}
 
 	lastSaved, hasSaved := s.lastSavedTime[sensor.ID]
@@ -535,25 +555,43 @@ func (s *MQTTSubscriber) handleAlert(client mqtt.Client, msg mqtt.Message) {
 	switch alert.Alert {
 	case "VIBRATION_DETECTED":
 		if s.sensorService != nil {
-			s.sensorService.TriggerDetection("Deteksi Getaran", now)
-			dur := s.sensorService.GetActiveDuration("Deteksi Getaran", now)
-			s.processSensorReading("Deteksi Getaran", 1.0, dur, now)
+			if s.sensorService.IsSensorInMaintenance("Getaran", "Deteksi Getaran") {
+				s.sensorService.SuppressMaintenanceSensor("Deteksi Getaran", now)
+				s.processSensorReading("Deteksi Getaran", 0.0, 0, now)
+			} else {
+				s.sensorService.TriggerDetection("Deteksi Getaran", now)
+				dur := s.sensorService.GetActiveDuration("Deteksi Getaran", now)
+				s.processSensorReading("Deteksi Getaran", 1.0, dur, now)
+			}
 		}
 	case "VIBRATION_STOPPED", "VIBRATION_NORMAL", "VIBRATION_STANDBY":
 		if s.sensorService != nil {
-			s.sensorService.EndDetection("Deteksi Getaran", now)
+			if s.sensorService.IsSensorInMaintenance("Getaran", "Deteksi Getaran") {
+				s.sensorService.SuppressMaintenanceSensor("Deteksi Getaran", now)
+			} else {
+				s.sensorService.EndDetection("Deteksi Getaran", now)
+			}
 			s.processSensorReading("Deteksi Getaran", 0.0, 0, now)
 		}
 
 	case "MOTION_DETECTED":
 		if s.sensorService != nil {
-			s.sensorService.TriggerDetection("Deteksi Gerakan", now)
-			dur := s.sensorService.GetActiveDuration("Deteksi Gerakan", now)
-			s.processSensorReading("Deteksi Gerakan", 1.0, dur, now)
+			if s.sensorService.IsSensorInMaintenance("Gerakan", "Deteksi Gerakan") {
+				s.sensorService.SuppressMaintenanceSensor("Deteksi Gerakan", now)
+				s.processSensorReading("Deteksi Gerakan", 0.0, 0, now)
+			} else {
+				s.sensorService.TriggerDetection("Deteksi Gerakan", now)
+				dur := s.sensorService.GetActiveDuration("Deteksi Gerakan", now)
+				s.processSensorReading("Deteksi Gerakan", 1.0, dur, now)
+			}
 		}
 	case "MOTION_STANDBY", "MOTION_STOPPED", "MOTION_NORMAL":
 		if s.sensorService != nil {
-			s.sensorService.EndDetection("Deteksi Gerakan", now)
+			if s.sensorService.IsSensorInMaintenance("Gerakan", "Deteksi Gerakan") {
+				s.sensorService.SuppressMaintenanceSensor("Deteksi Gerakan", now)
+			} else {
+				s.sensorService.EndDetection("Deteksi Gerakan", now)
+			}
 			s.processSensorReading("Deteksi Gerakan", 0.0, 0, now)
 		}
 

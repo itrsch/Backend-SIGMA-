@@ -47,12 +47,89 @@ type SensorService struct {
 	liveMu              sync.RWMutex
 	liveData            map[string]LiveSensorReading
 	lastDeviceHeartbeat time.Time
+	occupiedOverride    *bool
 }
 
 func NewSensorService(repo *repository.SensorRepository) *SensorService {
 	return &SensorService{
 		sensorRepo: repo,
 		liveData:   make(map[string]LiveSensorReading),
+	}
+}
+
+// IsMaintenanceTargetSensor mengecek apakah sensor termasuk sensor yang otomatis masuk mode Maintenance saat ada petugas di ruang server (hanya Getaran & Gerakan)
+func IsMaintenanceTargetSensor(sensorType, sensorName string) bool {
+	return strings.EqualFold(sensorType, "Getaran") ||
+		strings.EqualFold(sensorType, "Gerakan") ||
+		strings.EqualFold(sensorName, "Deteksi Getaran") ||
+		strings.EqualFold(sensorName, "Deteksi Gerakan")
+}
+
+// IsServerRoomOccupied mengecek apakah saat ini ada pengguna yang sudah fingerprint masuk dan belum fingerprint keluar (exit_time IS NULL)
+func (s *SensorService) IsServerRoomOccupied() bool {
+	if s == nil {
+		return false
+	}
+	s.liveMu.RLock()
+	override := s.occupiedOverride
+	s.liveMu.RUnlock()
+	if override != nil {
+		return *override
+	}
+	if s.sensorRepo == nil {
+		return false
+	}
+	return s.sensorRepo.HasActiveServerAccess()
+}
+
+// IsSensorInMaintenance mengecek apakah sensor tertentu saat ini sedang berada dalam mode Maintenance
+func (s *SensorService) IsSensorInMaintenance(sensorType, sensorName string) bool {
+	if !IsMaintenanceTargetSensor(sensorType, sensorName) {
+		return false
+	}
+	return s.IsServerRoomOccupied()
+}
+
+// SuppressMaintenanceSensor meredam sinyal deteksi fisik di memori live menjadi Normal (0.0) selama mode Maintenance aktif
+func (s *SensorService) SuppressMaintenanceSensor(sensorName string, now time.Time) {
+	if s == nil {
+		return
+	}
+	s.liveMu.Lock()
+	defer s.liveMu.Unlock()
+	if s.liveData == nil {
+		s.liveData = make(map[string]LiveSensorReading)
+	}
+	s.liveData[sensorName] = LiveSensorReading{
+		Value:          0.0,
+		UpdatedAt:      now,
+		ActiveSince:    nil,
+		LastActive:     now,
+		ActiveDuration: 0.0,
+		LatchedValue:   0.0,
+		LatchedStatus:  "",
+		LatchedUntil:   time.Time{},
+	}
+}
+
+// ClearSensorDetectionLatch membersihkan sisa hold-time latch deteksi pada sensor tanpa mengubah waktu update terakhir
+func (s *SensorService) ClearSensorDetectionLatch(sensorName string) {
+	if s == nil {
+		return
+	}
+	s.liveMu.Lock()
+	defer s.liveMu.Unlock()
+	if s.liveData == nil {
+		return
+	}
+	if reading, exists := s.liveData[sensorName]; exists {
+		reading.Value = 0.0
+		reading.ActiveSince = nil
+		reading.ActiveDuration = 0.0
+		reading.LatchedValue = 0.0
+		reading.LatchedStatus = ""
+		reading.LatchedUntil = time.Time{}
+		s.liveData[sensorName] = reading
 	}
 }
 
@@ -565,6 +642,7 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 		return nil, err
 	}
 	allConfigsMap, _ := s.sensorRepo.GetAllActiveConfigurations()
+	isOccupied := s.IsServerRoomOccupied()
 
 	var result []DashboardSensorResponse
 
@@ -579,8 +657,14 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 		durationStatus := ""
 
 		deviceOnline := s.IsDeviceOnline(now)
+		isMaintenanceSensor := isOccupied && IsMaintenanceTargetSensor(sensor.SensorType, sensor.SensorName)
 
-		if sensor.SensorType == "Getaran" {
+		if isMaintenanceSensor {
+			s.ClearSensorDetectionLatch(sensor.SensorName)
+			currentVal = 0.0
+			hasData = true
+			lastUpdate = now
+		} else if sensor.SensorType == "Getaran" {
 			v, stat := s.EvaluateDurationSensor(sensor.SensorName, now)
 			currentVal = v
 			durationStatus = stat
@@ -590,6 +674,9 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 			} else if deviceOnline {
 				lastUpdate = s.lastDeviceHeartbeat
 				hasData = true
+			} else if telemetry, _ := s.sensorRepo.GetLatestTelemetry(sensorIDStr); telemetry != nil {
+				lastUpdate = telemetry.RecordedAt
+				hasData = true
 			}
 		} else if sensor.SensorType == "Gerakan" {
 			v, stat := s.EvaluateDurationSensor(sensor.SensorName, now)
@@ -597,6 +684,12 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 			durationStatus = stat
 			if live, exists := s.GetLiveReading(sensor.SensorName); exists {
 				lastUpdate = live.UpdatedAt
+				hasData = true
+			} else if deviceOnline {
+				lastUpdate = s.lastDeviceHeartbeat
+				hasData = true
+			} else if telemetry, _ := s.sensorRepo.GetLatestTelemetry(sensorIDStr); telemetry != nil {
+				lastUpdate = telemetry.RecordedAt
 				hasData = true
 			}
 		} else if live, exists := s.GetLiveReading(sensor.SensorName); exists {
@@ -621,12 +714,14 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 		}
 
 		isOffline := false
-		if !deviceOnline || !hasData || now.Sub(lastUpdate) > 5*time.Minute {
+		if !isMaintenanceSensor && (!deviceOnline || !hasData || now.Sub(lastUpdate) > 5*time.Minute) {
 			isOffline = true
 		}
 
 		status := model.SeverityNormal
-		if isOffline {
+		if isMaintenanceSensor {
+			status = model.SeverityMaintenance
+		} else if isOffline {
 			status = model.DeviceStatusOffline
 		}
 
@@ -648,7 +743,7 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 			activeMax = configs[0].MaxThreshold
 		}
 
-		if !isOffline {
+		if !isOffline && !isMaintenanceSensor {
 			if durationStatus != "" && (sensor.SensorType == "Getaran" || sensor.SensorType == "Gerakan" || sensor.SensorType == "Pintu") {
 				status = durationStatus
 			} else {
@@ -1744,6 +1839,7 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 
 	now := time.Now()
 	deviceOnline := s.IsDeviceOnline(now)
+	isOccupied := s.IsServerRoomOccupied()
 
 	var allItems []SensorManagementItem
 	onlineCount := 0
@@ -1756,8 +1852,14 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 		lastUpdate := sensor.UpdatedAt
 		hasData := false
 		durationStatus := ""
+		isMaintenanceSensor := isOccupied && IsMaintenanceTargetSensor(sensor.SensorType, sensor.SensorName)
 
-		if sensor.SensorType == "Getaran" {
+		if isMaintenanceSensor {
+			s.ClearSensorDetectionLatch(sensor.SensorName)
+			currentVal = 0.0
+			hasData = true
+			lastUpdate = now
+		} else if sensor.SensorType == "Getaran" {
 			v, stat := s.EvaluateDurationSensor(sensor.SensorName, now)
 			currentVal = v
 			durationStatus = stat
@@ -1767,6 +1869,9 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 			} else if deviceOnline {
 				lastUpdate = s.lastDeviceHeartbeat
 				hasData = true
+			} else if telemetry, _ := s.sensorRepo.GetLatestTelemetry(sensorIDStr); telemetry != nil {
+				lastUpdate = telemetry.RecordedAt
+				hasData = true
 			}
 		} else if sensor.SensorType == "Gerakan" {
 			v, stat := s.EvaluateDurationSensor(sensor.SensorName, now)
@@ -1774,6 +1879,12 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 			durationStatus = stat
 			if live, exists := s.GetLiveReading(sensor.SensorName); exists {
 				lastUpdate = live.UpdatedAt
+				hasData = true
+			} else if deviceOnline {
+				lastUpdate = s.lastDeviceHeartbeat
+				hasData = true
+			} else if telemetry, _ := s.sensorRepo.GetLatestTelemetry(sensorIDStr); telemetry != nil {
+				lastUpdate = telemetry.RecordedAt
 				hasData = true
 			}
 		} else if live, exists := s.GetLiveReading(sensor.SensorName); exists {
@@ -1798,12 +1909,15 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 		}
 
 		isOffline := false
-		if !deviceOnline || !hasData || now.Sub(lastUpdate) > 5*time.Minute {
+		if !isMaintenanceSensor && (!deviceOnline || !hasData || now.Sub(lastUpdate) > 5*time.Minute) {
 			isOffline = true
 		}
 
 		status := model.SeverityNormal
-		if isOffline {
+		if isMaintenanceSensor {
+			status = model.SeverityMaintenance
+			onlineCount++
+		} else if isOffline {
 			status = model.DeviceStatusOffline
 			offlineCount++
 		} else {
