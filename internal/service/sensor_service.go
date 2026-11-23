@@ -659,12 +659,7 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 		deviceOnline := s.IsDeviceOnline(now)
 		isMaintenanceSensor := isOccupied && IsMaintenanceTargetSensor(sensor.SensorType, sensor.SensorName)
 
-		if isMaintenanceSensor {
-			s.ClearSensorDetectionLatch(sensor.SensorName)
-			currentVal = 0.0
-			hasData = true
-			lastUpdate = now
-		} else if sensor.SensorType == "Getaran" {
+		if sensor.SensorType == "Getaran" {
 			v, stat := s.EvaluateDurationSensor(sensor.SensorName, now)
 			currentVal = v
 			durationStatus = stat
@@ -714,12 +709,14 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 		}
 
 		isOffline := false
-		if !isMaintenanceSensor && (!deviceOnline || !hasData || now.Sub(lastUpdate) > 5*time.Minute) {
+		if !deviceOnline || !hasData || now.Sub(lastUpdate) > 5*time.Minute {
 			isOffline = true
 		}
 
 		status := model.SeverityNormal
 		if isMaintenanceSensor {
+			s.ClearSensorDetectionLatch(sensor.SensorName)
+			currentVal = 0.0
 			status = model.SeverityMaintenance
 		} else if isOffline {
 			status = model.DeviceStatusOffline
@@ -1576,6 +1573,7 @@ type SensorManagementItem struct {
 	IsEditable   bool                    `json:"is_editable"`
 	Thresholds   []SensorThresholdDetail `json:"thresholds"`
 	sensorType   string
+	isOffline    bool
 }
 
 type SensorManagementSummary struct {
@@ -1854,12 +1852,7 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 		durationStatus := ""
 		isMaintenanceSensor := isOccupied && IsMaintenanceTargetSensor(sensor.SensorType, sensor.SensorName)
 
-		if isMaintenanceSensor {
-			s.ClearSensorDetectionLatch(sensor.SensorName)
-			currentVal = 0.0
-			hasData = true
-			lastUpdate = now
-		} else if sensor.SensorType == "Getaran" {
+		if sensor.SensorType == "Getaran" {
 			v, stat := s.EvaluateDurationSensor(sensor.SensorName, now)
 			currentVal = v
 			durationStatus = stat
@@ -1909,19 +1902,21 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 		}
 
 		isOffline := false
-		if !isMaintenanceSensor && (!deviceOnline || !hasData || now.Sub(lastUpdate) > 5*time.Minute) {
+		if !deviceOnline || !hasData || now.Sub(lastUpdate) > 5*time.Minute {
 			isOffline = true
+			offlineCount++
+		} else {
+			onlineCount++
 		}
 
 		status := model.SeverityNormal
 		if isMaintenanceSensor {
+			s.ClearSensorDetectionLatch(sensor.SensorName)
+			currentVal = 0.0
 			status = model.SeverityMaintenance
-			onlineCount++
 		} else if isOffline {
 			status = model.DeviceStatusOffline
-			offlineCount++
 		} else {
-			onlineCount++
 			if durationStatus != "" && (sensor.SensorType == "Getaran" || sensor.SensorType == "Gerakan" || sensor.SensorType == "Pintu") {
 				status = durationStatus
 			} else {
@@ -1952,6 +1947,7 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 			IsEditable:   isSensorEditable(sensor.SensorType),
 			Thresholds:   thresholds,
 			sensorType:   sensor.SensorType,
+			isOffline:    isOffline,
 		}
 
 		allItems = append(allItems, item)
@@ -1971,10 +1967,10 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 		}
 
 		if statusFilter != "" && statusFilter != "ALL" && statusFilter != "SEMUA" {
-			if strings.EqualFold(statusFilter, model.DeviceStatusOnline) && strings.EqualFold(item.Status, model.DeviceStatusOffline) {
+			if strings.EqualFold(statusFilter, model.DeviceStatusOnline) && item.isOffline {
 				continue
 			}
-			if strings.EqualFold(statusFilter, model.DeviceStatusOffline) && !strings.EqualFold(item.Status, model.DeviceStatusOffline) {
+			if strings.EqualFold(statusFilter, model.DeviceStatusOffline) && !item.isOffline {
 				continue
 			}
 			if !strings.EqualFold(statusFilter, model.DeviceStatusOnline) && !strings.EqualFold(statusFilter, model.DeviceStatusOffline) {
