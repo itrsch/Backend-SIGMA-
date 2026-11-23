@@ -137,36 +137,25 @@ func (r *ServerAccessRepository) ProcessHikvisionEventTransaction(user *model.Us
 	return resultAccess, actionType, err
 }
 
-// GetActiveOrPendingAccessByUserID mengambil sesi akses aktif atau yang belum diisi tujuannya oleh pengguna
-func (r *ServerAccessRepository) GetActiveOrPendingAccessByUserID(userID uuid.UUID) (*model.ServerAccess, error) {
+// GetActiveAccessByUserID mengambil sesi akses ruang server yang sedang aktif (belum fingerprint keluar)
+func (r *ServerAccessRepository) GetActiveAccessByUserID(userID uuid.UUID) (*model.ServerAccess, error) {
 	if r == nil || r.db == nil {
 		return nil, errors.New("database belum diinisialisasi")
 	}
 
 	var access model.ServerAccess
-
-	// 1. Prioritaskan sesi yang sedang berlangsung (exit_time IS NULL)
 	err := r.db.Preload("User").
 		Where("user_id = ? AND exit_time IS NULL", userID).
 		Order("entry_time DESC").
 		First(&access).Error
-	if err == nil {
-		return &access, nil
+	if err != nil {
+		return nil, err
 	}
 
-	// 2. Jika user sudah keluar tapi belum sempat mengisi tujuan kunjungan (purpose IS NULL)
-	err = r.db.Preload("User").
-		Where("user_id = ? AND purpose IS NULL", userID).
-		Order("entry_time DESC").
-		First(&access).Error
-	if err == nil {
-		return &access, nil
-	}
-
-	return nil, gorm.ErrRecordNotFound
+	return &access, nil
 }
 
-// UpdateAccessPurpose memperbarui tujuan kunjungan pada rekaman akses
+// UpdateAccessPurpose memperbarui tujuan kunjungan hanya untuk sesi akses yang masih aktif (exit_time IS NULL)
 func (r *ServerAccessRepository) UpdateAccessPurpose(accessID *uuid.UUID, userID uuid.UUID, isSuperAdmin bool, purpose string) (*model.ServerAccess, error) {
 	if r == nil || r.db == nil {
 		return nil, errors.New("database belum diinisialisasi")
@@ -175,7 +164,7 @@ func (r *ServerAccessRepository) UpdateAccessPurpose(accessID *uuid.UUID, userID
 	var access model.ServerAccess
 
 	if accessID != nil && *accessID != uuid.Nil {
-		query := r.db.Preload("User").Where("id = ?", *accessID)
+		query := r.db.Preload("User").Where("id = ? AND exit_time IS NULL", *accessID)
 		if !isSuperAdmin {
 			query = query.Where("user_id = ?", userID)
 		}
@@ -183,8 +172,8 @@ func (r *ServerAccessRepository) UpdateAccessPurpose(accessID *uuid.UUID, userID
 			return nil, err
 		}
 	} else {
-		// Jika access_id tidak dikirim oleh client, cari sesi aktif / pending terbaru milik user tersebut
-		found, err := r.GetActiveOrPendingAccessByUserID(userID)
+		// Jika access_id tidak dikirim oleh client, cari sesi aktif terbaru milik user tersebut
+		found, err := r.GetActiveAccessByUserID(userID)
 		if err != nil {
 			return nil, err
 		}

@@ -235,7 +235,7 @@ func (s *ServerAccessService) GetActiveAccessForUser(userID uuid.UUID) (*ServerA
 		return nil, nil
 	}
 
-	access, err := s.repo.GetActiveOrPendingAccessByUserID(userID)
+	access, err := s.repo.GetActiveAccessByUserID(userID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
