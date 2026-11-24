@@ -515,86 +515,98 @@ func (s *ServerAccessService) generateServerAccessExcel(records []model.ServerAc
 	})
 
 	metaLabelStyle, _ := f.NewStyle(&excelize.Style{
-		Font:      &excelize.Font{Bold: true, Size: 11, Color: "#000000", Family: "Times New Roman"},
+		Font:      &excelize.Font{Bold: true, Size: 11, Color: "#1E293B", Family: "Times New Roman"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#F1F5F9"}, Pattern: 1},
 		Alignment: &excelize.Alignment{Horizontal: "left", Vertical: "center"},
 		Border: []excelize.Border{
-			{Type: "left", Color: "#000000", Style: 1},
-			{Type: "top", Color: "#000000", Style: 1},
-			{Type: "bottom", Color: "#000000", Style: 1},
-			{Type: "right", Color: "#000000", Style: 1},
+			{Type: "left", Color: "#94A3B8", Style: 1},
+			{Type: "top", Color: "#94A3B8", Style: 1},
+			{Type: "bottom", Color: "#94A3B8", Style: 1},
+			{Type: "right", Color: "#94A3B8", Style: 1},
 		},
 	})
 
 	metaValStyle, _ := f.NewStyle(&excelize.Style{
-		Font:      &excelize.Font{Size: 11, Color: "#000000", Family: "Times New Roman"},
+		Font:      &excelize.Font{Size: 11, Color: "#0F172A", Family: "Times New Roman"},
 		Alignment: &excelize.Alignment{Horizontal: "left", Vertical: "center"},
 		Border: []excelize.Border{
-			{Type: "left", Color: "#000000", Style: 1},
-			{Type: "top", Color: "#000000", Style: 1},
-			{Type: "bottom", Color: "#000000", Style: 1},
-			{Type: "right", Color: "#000000", Style: 1},
+			{Type: "left", Color: "#94A3B8", Style: 1},
+			{Type: "top", Color: "#94A3B8", Style: 1},
+			{Type: "bottom", Color: "#94A3B8", Style: 1},
+			{Type: "right", Color: "#94A3B8", Style: 1},
 		},
 	})
 
 	headerStyle, _ := f.NewStyle(&excelize.Style{
-		Font:      &excelize.Font{Bold: true, Color: "#000000", Size: 12, Family: "Times New Roman"},
+		Font:      &excelize.Font{Bold: true, Color: "#FFFFFF", Size: 11, Family: "Times New Roman"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#374151"}, Pattern: 1},
 		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center", WrapText: false},
 		Border: []excelize.Border{
-			{Type: "left", Color: "#000000", Style: 1},
-			{Type: "top", Color: "#000000", Style: 1},
-			{Type: "bottom", Color: "#000000", Style: 1},
-			{Type: "right", Color: "#000000", Style: 1},
+			{Type: "left", Color: "#9CA3AF", Style: 1},
+			{Type: "top", Color: "#9CA3AF", Style: 1},
+			{Type: "bottom", Color: "#9CA3AF", Style: 1},
+			{Type: "right", Color: "#9CA3AF", Style: 1},
 		},
 	})
 
-	cellCenter, _ := f.NewStyle(&excelize.Style{
-		Font:      &excelize.Font{Size: 12, Color: "#000000", Family: "Times New Roman"},
-		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center", WrapText: true},
-		Border: []excelize.Border{
-			{Type: "left", Color: "#000000", Style: 1},
-			{Type: "top", Color: "#000000", Style: 1},
-			{Type: "bottom", Color: "#000000", Style: 1},
-			{Type: "right", Color: "#000000", Style: 1},
-		},
-	})
+	makeDataRowStyles := func(bgHex string) (int, int) {
+		var fill excelize.Fill
+		if bgHex != "" {
+			fill = excelize.Fill{Type: "pattern", Color: []string{bgHex}, Pattern: 1}
+		}
+		borders := []excelize.Border{
+			{Type: "left", Color: "#CBD5E1", Style: 1},
+			{Type: "top", Color: "#CBD5E1", Style: 1},
+			{Type: "bottom", Color: "#CBD5E1", Style: 1},
+			{Type: "right", Color: "#CBD5E1", Style: 1},
+		}
+		cCenter, _ := f.NewStyle(&excelize.Style{
+			Font:      &excelize.Font{Size: 11, Color: "#1E293B", Family: "Times New Roman"},
+			Fill:      fill,
+			Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center", WrapText: true},
+			Border:    borders,
+		})
+		cLeft, _ := f.NewStyle(&excelize.Style{
+			Font:      &excelize.Font{Size: 11, Color: "#1E293B", Family: "Times New Roman"},
+			Fill:      fill,
+			Alignment: &excelize.Alignment{Horizontal: "left", Vertical: "center", WrapText: true},
+			Border:    borders,
+		})
+		return cCenter, cLeft
+	}
+	cellCenter, cellLeft := makeDataRowStyles("")
+	cellCenterOdd, cellLeftOdd := makeDataRowStyles("#F8FAFC")
 
-	cellLeft, _ := f.NewStyle(&excelize.Style{
-		Font:      &excelize.Font{Size: 12, Color: "#000000", Family: "Times New Roman"},
-		Alignment: &excelize.Alignment{Horizontal: "left", Vertical: "center", WrapText: true},
-		Border: []excelize.Border{
-			{Type: "left", Color: "#000000", Style: 1},
-			{Type: "top", Color: "#000000", Style: 1},
-			{Type: "bottom", Color: "#000000", Style: 1},
-			{Type: "right", Color: "#000000", Style: 1},
-		},
-	})
-
-	// 2. Kop Surat Native Resmi RS Citra Husada Jember (Baris 1-4 pada Kolom E, persis template)
+	// 2. Kop Surat Native Resmi RS Citra Husada Jember (100% Center terhadap Lebar Penuh A-J)
 	for r := 1; r <= 4; r++ {
 		_ = f.SetRowHeight(sheetName, r, 18)
 	}
 	_ = f.SetRowHeight(sheetName, 5, 15)
 	_ = f.SetRowHeight(sheetName, 6, 15)
 
-	_ = f.SetCellValue(sheetName, "E1", "RUMAH SAKIT CITRA HUSADA JEMBER")
-	_ = f.SetCellStyle(sheetName, "E1", "E1", kopBold14Style)
+	_ = f.MergeCell(sheetName, "A1", "J1")
+	_ = f.SetCellValue(sheetName, "A1", "RUMAH SAKIT CITRA HUSADA JEMBER")
+	_ = f.SetCellStyle(sheetName, "A1", "J1", kopBold14Style)
 
-	_ = f.SetCellValue(sheetName, "E2", "Jl. Teratai No. 22 Jember")
-	_ = f.SetCellStyle(sheetName, "E2", "E2", kopBold14Style)
+	_ = f.MergeCell(sheetName, "A2", "J2")
+	_ = f.SetCellValue(sheetName, "A2", "Jl. Teratai No. 22 Jember")
+	_ = f.SetCellStyle(sheetName, "A2", "J2", kopBold14Style)
 
-	_ = f.SetCellValue(sheetName, "E3", "Telp. (0331) 486200 Fax. (0331) 427088")
-	_ = f.SetCellStyle(sheetName, "E3", "E3", kopBold14Style)
+	_ = f.MergeCell(sheetName, "A3", "J3")
+	_ = f.SetCellValue(sheetName, "A3", "Telp. (0331) 486200 Fax. (0331) 427088")
+	_ = f.SetCellStyle(sheetName, "A3", "J3", kopBold14Style)
 
-	_ = f.SetCellValue(sheetName, "E4", "Website : www.rscitrahusada.com  Email : rs_citrahusada@yahoo.co.id")
-	_ = f.SetCellStyle(sheetName, "E4", "E4", kopWebEmail14Style)
-	_ = f.SetCellHyperLink(sheetName, "E4", "http://www.rscitrahusada.com/", "External")
+	_ = f.MergeCell(sheetName, "A4", "J4")
+	_ = f.SetCellValue(sheetName, "A4", "Website : www.rscitrahusada.com  Email : rs_citrahusada@yahoo.co.id")
+	_ = f.SetCellStyle(sheetName, "A4", "J4", kopWebEmail14Style)
+	_ = f.SetCellHyperLink(sheetName, "A4", "http://www.rscitrahusada.com/", "External")
 
-	// Sematkan Logo RS di Kiri (C1) dan Logo KARS di Kanan (H1) dengan ukuran visual seimbang persis template
+	// Dual Logo Simetris Tepat di Kiri & Kanan Teks Kop Surat (Berjarak Sama dari Titik Tengah A-J)
 	if logoRSPath := getAssetImagePath("logo_rs.png"); logoRSPath != "" {
 		_ = f.AddPicture(sheetName, "C1", logoRSPath, &excelize.GraphicOptions{
 			ScaleX:          0.40,
 			ScaleY:          0.40,
-			OffsetX:         77,
+			OffsetX:         55,
 			OffsetY:         10,
 			LockAspectRatio: true,
 		})
@@ -603,7 +615,7 @@ func (s *ServerAccessService) generateServerAccessExcel(records []model.ServerAc
 		_ = f.AddPicture(sheetName, "H1", logoKarsPath, &excelize.GraphicOptions{
 			ScaleX:          0.43,
 			ScaleY:          0.43,
-			OffsetX:         61,
+			OffsetX:         32,
 			OffsetY:         0,
 			LockAspectRatio: true,
 		})
@@ -755,9 +767,13 @@ func (s *ServerAccessService) generateServerAccessExcel(records []model.ServerAc
 			_ = f.SetCellValue(sheetName, fmt.Sprintf("H%d", rowNum), jamKeluarStr)
 			_ = f.SetCellValue(sheetName, fmt.Sprintf("I%d", rowNum), purposeStr)
 
-			_ = f.SetCellStyle(sheetName, fmt.Sprintf("A%d", rowNum), fmt.Sprintf("A%d", rowNum), cellCenter)
-			_ = f.SetCellStyle(sheetName, fmt.Sprintf("B%d", rowNum), fmt.Sprintf("B%d", rowNum), cellLeft)
-			_ = f.SetCellStyle(sheetName, fmt.Sprintf("C%d", rowNum), fmt.Sprintf("J%d", rowNum), cellCenter)
+			rowCenterStyle, rowLeftStyle := cellCenter, cellLeft
+			if idx%2 == 1 {
+				rowCenterStyle, rowLeftStyle = cellCenterOdd, cellLeftOdd
+			}
+			_ = f.SetCellStyle(sheetName, fmt.Sprintf("A%d", rowNum), fmt.Sprintf("A%d", rowNum), rowCenterStyle)
+			_ = f.SetCellStyle(sheetName, fmt.Sprintf("B%d", rowNum), fmt.Sprintf("B%d", rowNum), rowLeftStyle)
+			_ = f.SetCellStyle(sheetName, fmt.Sprintf("C%d", rowNum), fmt.Sprintf("J%d", rowNum), rowCenterStyle)
 
 			_ = f.SetRowHeight(sheetName, rowNum, 42)
 
@@ -798,7 +814,7 @@ func injectKopThickThinLine(xlsxBytes []byte) ([]byte, error) {
 		return xlsxBytes, nil
 	}
 
-	const kopLineXML = `<xdr:twoCellAnchor><xdr:from><xdr:col>2</xdr:col><xdr:colOff>120015</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>52070</xdr:rowOff></xdr:from><xdr:to><xdr:col>8</xdr:col><xdr:colOff>1127125</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>52070</xdr:rowOff></xdr:to><xdr:cxnSp macro=""><xdr:nvCxnSpPr><xdr:cNvPr id="999" name="Line 2"/><xdr:cNvCxnSpPr><a:cxnSpLocks noChangeShapeType="1"/></xdr:cNvCxnSpPr></xdr:nvCxnSpPr><xdr:spPr bwMode="auto"><a:xfrm><a:off x="1727835" y="1042670"/><a:ext cx="9396730" cy="0"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="57150" cmpd="thickThin"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:round/><a:headEnd/><a:tailEnd/></a:ln></xdr:spPr></xdr:cxnSp><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>`
+	const kopLineXML = `<xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>52070</xdr:rowOff></xdr:from><xdr:to><xdr:col>10</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>52070</xdr:rowOff></xdr:to><xdr:cxnSp macro=""><xdr:nvCxnSpPr><xdr:cNvPr id="999" name="Line 2"/><xdr:cNvCxnSpPr><a:cxnSpLocks noChangeShapeType="1"/></xdr:cNvCxnSpPr></xdr:nvCxnSpPr><xdr:spPr bwMode="auto"><a:xfrm><a:off x="0" y="1042670"/><a:ext cx="13600000" cy="0"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="57150" cmpd="thickThin"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:round/><a:headEnd/><a:tailEnd/></a:ln></xdr:spPr></xdr:cxnSp><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>`
 
 	var outBuf bytes.Buffer
 	zw := zip.NewWriter(&outBuf)

@@ -2,12 +2,13 @@ package service
 
 import (
 	"bytes"
-	"encoding/csv"
 	"image/png"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/xuri/excelize/v2"
 
 	"server-room-auth/internal/repository"
 )
@@ -52,16 +53,16 @@ func TestReportExportFormatStrictness(t *testing.T) {
 		t.Errorf("Nama file tidak sesuai standar, didapat: %s", fnPng)
 	}
 
-	_, fnCsv, errCsv := svc.ExportReport("csv", "Semua Sensor", "2026-11-01", "2026-11-20")
-	if errCsv != nil {
-		t.Errorf("Format csv harus didukung, error: %v", errCsv)
+	_, fnXlsx, errXlsx := svc.ExportReport("xlsx", "Semua Sensor", "2026-11-01", "2026-11-20")
+	if errXlsx != nil {
+		t.Errorf("Format xlsx harus didukung, error: %v", errXlsx)
 	}
-	if fnCsv != "Riwayat Laporan Tiket Insiden dan Kondisi Sensor (01-11-2026 sd 20-11-2026).csv" {
-		t.Errorf("Nama file CSV tidak sesuai standar, didapat: %s", fnCsv)
+	if fnXlsx != "Riwayat Laporan Tiket Insiden dan Kondisi Sensor (01-11-2026 sd 20-11-2026).xlsx" {
+		t.Errorf("Nama file XLSX tidak sesuai standar, didapat: %s", fnXlsx)
 	}
 
-	// 2. Format dilarang: xlsx, pdf, docx, jpg, excel
-	for _, invalidFmt := range []string{"xlsx", "pdf", "docx", "jpg", "excel"} {
+	// 2. Format dilarang: csv, pdf, docx, jpg, excel
+	for _, invalidFmt := range []string{"csv", "pdf", "docx", "jpg", "excel"} {
 		_, _, err := svc.ExportReport(invalidFmt, "Semua Sensor", "", "")
 		if err != ErrUnsupportedExportFormat {
 			t.Errorf("Format '%s' harus ditolak dengan ErrUnsupportedExportFormat, didapat: %v", invalidFmt, err)
@@ -115,58 +116,64 @@ func TestReportPNGChartGeneration(t *testing.T) {
 	_ = os.WriteFile(previewPath, pngBytes, 0644)
 }
 
-func TestReportCSVGeneration(t *testing.T) {
+func TestReportXLSXGeneration(t *testing.T) {
 	svc := NewReportService(nil, nil)
-	csvBytes, fnCsv, err := svc.ExportReport("csv", "Semua Sensor", "2026-11-01", "2026-11-20")
+	xlsxBytes, fnXlsx, err := svc.ExportReport("xlsx", "Semua Sensor", "2026-11-01", "2026-11-20")
 	if err != nil {
-		t.Fatalf("Gagal menghasilkan berkas CSV report: %v", err)
+		t.Fatalf("Gagal menghasilkan berkas XLSX report: %v", err)
 	}
 
-	expectedFn := "Riwayat Laporan Tiket Insiden dan Kondisi Sensor (01-11-2026 sd 20-11-2026).csv"
-	if fnCsv != expectedFn {
-		t.Errorf("Nama berkas CSV diharapkan '%s', didapat: '%s'", expectedFn, fnCsv)
+	expectedFn := "Riwayat Laporan Tiket Insiden dan Kondisi Sensor (01-11-2026 sd 20-11-2026).xlsx"
+	if fnXlsx != expectedFn {
+		t.Errorf("Nama berkas XLSX diharapkan '%s', didapat: '%s'", expectedFn, fnXlsx)
 	}
 
-	// 1. Validasi UTF-8 BOM (\xEF\xBB\xBF) dan direktif sep=, di awal byte stream
-	if len(csvBytes) < 10 || csvBytes[0] != 0xEF || csvBytes[1] != 0xBB || csvBytes[2] != 0xBF {
-		t.Fatalf("Berkas CSV wajib diawali UTF-8 BOM untuk kompatibilitas Microsoft Excel")
+	// 1. Buka workbook menggunakan excelize untuk memvalidasi struktur Kop Surat, Tabel, dan Grafik
+	f, errOpen := excelize.OpenReader(bytes.NewReader(xlsxBytes))
+	if errOpen != nil {
+		t.Fatalf("Berkas XLSX gagal dibuka oleh excelize: %v", errOpen)
 	}
-	if !strings.HasPrefix(string(csvBytes[3:]), "sep=,\r\n") {
-		t.Errorf("Berkas CSV wajib diawali direktif 'sep=,\\r\\n' untuk memecah kolom otomatis di Excel Windows")
+	defer f.Close()
+
+	sheetName := "Laporan Sensor"
+	kopA1, _ := f.GetCellValue(sheetName, "A1")
+	if kopA1 != "RUMAH SAKIT CITRA HUSADA JEMBER" {
+		t.Errorf("Kop surat A1 diharapkan 'RUMAH SAKIT CITRA HUSADA JEMBER', didapat: '%s'", kopA1)
 	}
 
-	// 2. Validasi pembacaan struktur CSV oleh parser RFC 4180
-	r := csv.NewReader(bytes.NewReader(csvBytes[3:])) // Lewati 3 byte BOM
-	r.FieldsPerRecord = -1                            // Mengizinkan jumlah kolom berbeda antar-bagian (metadata vs tabel)
-	records, errRead := r.ReadAll()
-	if errRead != nil {
-		t.Fatalf("Berkas CSV gagal dibaca oleh parser CSV Go: %v", errRead)
+	titleA7, _ := f.GetCellValue(sheetName, "A7")
+	if titleA7 != "LAPORAN TIKET INSIDEN DAN KONDISI SENSOR" {
+		t.Errorf("Judul A7 diharapkan 'LAPORAN TIKET INSIDEN DAN KONDISI SENSOR', didapat: '%s'", titleA7)
 	}
 
-	if len(records) < 15 {
-		t.Errorf("Jumlah baris CSV diharapkan minimal 15 baris, didapat: %d", len(records))
+	sec1, _ := f.GetCellValue(sheetName, "A12")
+	if sec1 != "BAGIAN 1: DISTRIBUSI TIKET INSIDEN PER SENSOR" {
+		t.Errorf("Judul Bagian 1 tidak sesuai, didapat: '%s'", sec1)
 	}
 
-	// 3. Validasi konten kunci pada baris CSV
-	csvStr := string(csvBytes)
-	requiredPhrases := []string{
-		"BAGIAN 1: DISTRIBUSI TIKET INSIDEN PER SENSOR",
-		"BAGIAN 2: DISTRIBUSI KONDISI SENSOR",
-		"TOTAL TIKET INSIDEN",
-		"TOTAL KONDISI SENSOR",
+	sec2, _ := f.GetCellValue(sheetName, "A25")
+	if sec2 != "BAGIAN 2: DISTRIBUSI KONDISI SENSOR" {
+		t.Errorf("Judul Bagian 2 tidak sesuai, didapat: '%s'", sec2)
 	}
 
-	for _, phrase := range requiredPhrases {
-		if !strings.Contains(csvStr, phrase) {
-			t.Errorf("Berkas CSV tidak memuat frasa wajib: '%s'", phrase)
-		}
+	// 2. Pastikan rumus native Excel (SUM & IF) dan objek grafik native Excel (chart1.xml & chart2.xml) telah terbentuk
+	formulaD23, _ := f.GetCellFormula(sheetName, "D23")
+	if formulaD23 != "SUM(D14:D22)" {
+		t.Errorf("Rumus D23 diharapkan 'SUM(D14:D22)', didapat: '%s'", formulaD23)
+	}
+	formulaE14, _ := f.GetCellFormula(sheetName, "E14")
+	if formulaE14 != "IF($D$23=0,0,D14/$D$23)" {
+		t.Errorf("Rumus E14 diharapkan 'IF($D$23=0,0,D14/$D$23)', didapat: '%s'", formulaE14)
+	}
+	formulaD31, _ := f.GetCellFormula(sheetName, "D31")
+	if formulaD31 != "SUM(D27:D30)" {
+		t.Errorf("Rumus D31 diharapkan 'SUM(D27:D30)', didapat: '%s'", formulaD31)
+	}
+	if !bytes.Contains(xlsxBytes, []byte("xl/charts/chart1.xml")) || !bytes.Contains(xlsxBytes, []byte("xl/charts/chart2.xml")) {
+		t.Errorf("Objek grafik bulat native Excel (chart1.xml & chart2.xml) wajib terbentuk di dalam berkas XLSX")
 	}
 
-	if strings.Contains(csvStr, "RUMAH SAKIT CITRA HUSADA JEMBER") {
-		t.Errorf("Kop surat institusi tidak boleh ada di berkas CSV sesuai permintaan pengguna")
-	}
-
-	// Simpan contoh berkas CSV untuk inspeksi visual
-	previewCSVPath := "C:/Users/khayr/.gemini/antigravity/brain/b7a4297f-9cd1-4eb8-9efd-6fb8b1d33e35/report_preview.csv"
-	_ = os.WriteFile(previewCSVPath, csvBytes, 0644)
+	// Simpan contoh berkas XLSX untuk inspeksi visual
+	previewXLSXPath := "C:/Users/khayr/.gemini/antigravity/brain/b7a4297f-9cd1-4eb8-9efd-6fb8b1d33e35/report_preview.xlsx"
+	_ = os.WriteFile(previewXLSXPath, xlsxBytes, 0644)
 }

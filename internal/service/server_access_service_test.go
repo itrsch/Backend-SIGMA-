@@ -188,12 +188,12 @@ func TestServerAccessExportExcelGenerationAndSignatureRule(t *testing.T) {
 
 	sheetName := "Riwayat Akses"
 
-	// Verifikasi Kop Surat Native (Baris 1-4 pada Kolom E & Judul pada A7)
+	// Verifikasi Kop Surat Native (Baris 1-4 ter-merge penuh A1:J4 & Judul pada A7)
 	kopChecks := map[string]string{
-		"E1": "RUMAH SAKIT CITRA HUSADA JEMBER",
-		"E2": "Jl. Teratai No. 22 Jember",
-		"E3": "Telp. (0331) 486200 Fax. (0331) 427088",
-		"E4": "Website : www.rscitrahusada.com  Email : rs_citrahusada@yahoo.co.id",
+		"A1": "RUMAH SAKIT CITRA HUSADA JEMBER",
+		"A2": "Jl. Teratai No. 22 Jember",
+		"A3": "Telp. (0331) 486200 Fax. (0331) 427088",
+		"A4": "Website : www.rscitrahusada.com  Email : rs_citrahusada@yahoo.co.id",
 		"A7": "FORMULIR PENCATATAN AKSES RUANG SERVER",
 	}
 	for cell, expected := range kopChecks {
@@ -203,10 +203,10 @@ func TestServerAccessExportExcelGenerationAndSignatureRule(t *testing.T) {
 		}
 	}
 
-	// Pastikan Hyperlink aktif pada E4
-	hasLink, linkTarget, _ := f.GetCellHyperLink(sheetName, "E4")
+	// Pastikan Hyperlink aktif pada A4
+	hasLink, linkTarget, _ := f.GetCellHyperLink(sheetName, "A4")
 	if !hasLink || linkTarget != "http://www.rscitrahusada.com/" {
-		t.Errorf("Sel E4 wajib memiliki hyperlink 'http://www.rscitrahusada.com/', didapat hasLink=%v, target=%s", hasLink, linkTarget)
+		t.Errorf("Sel A4 wajib memiliki hyperlink 'http://www.rscitrahusada.com/', didapat hasLink=%v, target=%s", hasLink, linkTarget)
 	}
 
 	// Pastikan Logo RS (C1) dan Logo KARS (H1) tersemat sebagai logo individual

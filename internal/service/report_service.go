@@ -1,20 +1,21 @@
 package service
 
 import (
+	"archive/zip"
 	"bytes"
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
+	"io"
 	"math"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/xuri/excelize/v2"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/gomedium"
@@ -27,7 +28,7 @@ import (
 )
 
 var (
-	ErrUnsupportedExportFormat = errors.New("format ekspor tidak didukung (laporan tiket insiden dan kondisi sensor hanya mendukung format png dan csv)")
+	ErrUnsupportedExportFormat = errors.New("format ekspor tidak didukung (laporan tiket insiden dan kondisi sensor hanya mendukung format png dan xlsx)")
 )
 
 type ReportStatisticsResponse struct {
@@ -124,13 +125,13 @@ func (s *ReportService) GetReportStatistics(sensorFilter, startDateStr, endDateS
 	return res, nil
 }
 
-// ExportReport mengekspor data laporan tiket insiden dan kondisi sensor ke berkas gambar (.png) atau spreadsheet (.csv) resmi
+// ExportReport mengekspor data laporan tiket insiden dan kondisi sensor ke berkas gambar (.png) atau lembar kerja Excel (.xlsx) resmi
 func (s *ReportService) ExportReport(format, sensorFilter, startDateStr, endDateStr string) ([]byte, string, error) {
 	fmtClean := strings.ToLower(strings.TrimSpace(format))
 	if fmtClean == "" {
 		fmtClean = "png" // Format default resmi untuk Report adalah PNG
 	}
-	if fmtClean != "png" && fmtClean != "csv" {
+	if fmtClean != "png" && fmtClean != "xlsx" {
 		return nil, "", ErrUnsupportedExportFormat
 	}
 
@@ -179,13 +180,13 @@ func (s *ReportService) ExportReport(format, sensorFilter, startDateStr, endDate
 		return nil, "", err
 	}
 
-	if fmtClean == "csv" {
-		filename := fmt.Sprintf("Riwayat Laporan Tiket Insiden dan Kondisi Sensor (%s).csv", filenamePeriode)
-		csvBytes, err := s.generateReportCSV(stats)
+	if fmtClean == "xlsx" {
+		filename := fmt.Sprintf("Riwayat Laporan Tiket Insiden dan Kondisi Sensor (%s).xlsx", filenamePeriode)
+		xlsxBytes, err := s.generateReportXLSX(stats, sensorFilter, periodeStr, now)
 		if err != nil {
 			return nil, "", err
 		}
-		return csvBytes, filename, nil
+		return xlsxBytes, filename, nil
 	}
 
 	filename := fmt.Sprintf("Riwayat Laporan Tiket Insiden dan Kondisi Sensor (%s).png", filenamePeriode)
@@ -197,74 +198,578 @@ func (s *ReportService) ExportReport(format, sensorFilter, startDateStr, endDate
 	return pngBytes, filename, nil
 }
 
-// generateReportCSV menghasilkan berkas CSV rekapitulasi distribusi tiket insiden dan kondisi sensor
-func (s *ReportService) generateReportCSV(stats *ReportStatisticsResponse) ([]byte, error) {
-	var buf bytes.Buffer
+// generateReportXLSX menghasilkan berkas Excel (.xlsx) resmi dengan Kop Surat RS Citra Husada (identik Server Access), tabel distribusi berumus Excel, dan grafik bulat native Excel (Doughnut Chart)
+func (s *ReportService) generateReportXLSX(stats *ReportStatisticsResponse, sensorFilter, periodeStr string, now time.Time) ([]byte, error) {
+	f := excelize.NewFile()
+	defer f.Close()
 
-	// 1. Tulis UTF-8 BOM dan direktif pemisah Excel agar Microsoft Excel di Windows membuka berkas dengan pemisahan kolom yang presisi
-	buf.Write([]byte{0xEF, 0xBB, 0xBF})
-	buf.WriteString("sep=,\r\n")
+	sheetName := "Laporan Sensor"
+	defaultSheet := f.GetSheetName(0)
+	_ = f.SetSheetName(defaultSheet, sheetName)
 
-	w := csv.NewWriter(&buf)
-
-	// 2. Baris Data CSV (Tanpa Kop Surat / Header Teks Bebas Sesuai Permintaan)
-	records := [][]string{
-		{"BAGIAN 1: DISTRIBUSI TIKET INSIDEN PER SENSOR"},
-		{"No", "Kode Sensor", "Nama Sensor", "Jumlah Tiket Insiden", "Persentase (%)"},
+	// 1. Atur Lebar Kolom A-J Identik 100% dengan Kop Surat Server Access
+	colWidths := map[string]float64{
+		"A": 5.66,
+		"B": 22.00,
+		"C": 34.55,
+		"D": 22.00,
+		"E": 21.00,
+		"F": 14.00,
+		"G": 15.33,
+		"H": 15.44,
+		"I": 20.55,
+		"J": 14.66,
+	}
+	for col, w := range colWidths {
+		_ = f.SetColWidth(sheetName, col, col, w)
 	}
 
-	// Tulis baris distribusi tiket insiden
-	for i, item := range stats.TicketDistribution.Items {
-		records = append(records, []string{
-			strconv.Itoa(i + 1),
-			item.SensorCode,
-			item.SensorName,
-			strconv.FormatInt(item.Count, 10),
-			fmt.Sprintf("%0.1f%%", item.Percentage),
+	// Styles - Times New Roman Sesuai Template Resmi RS Citra Husada
+	kopBold14Style, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Size: 14, Color: "#000000", Family: "Times New Roman"},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
+	})
+
+	kopWebEmail14Style, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: false, Size: 14, Color: "#000000", Family: "Times New Roman", Underline: "single"},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
+	})
+
+	docTitleStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Size: 12, Color: "#000000", Family: "Times New Roman"},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
+	})
+
+	metaLabelStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Size: 11, Color: "#1E293B", Family: "Times New Roman"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#F1F5F9"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "left", Vertical: "center"},
+		Border: []excelize.Border{
+			{Type: "left", Color: "#94A3B8", Style: 1},
+			{Type: "top", Color: "#94A3B8", Style: 1},
+			{Type: "bottom", Color: "#94A3B8", Style: 1},
+			{Type: "right", Color: "#94A3B8", Style: 1},
+		},
+	})
+
+	metaValStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Size: 11, Color: "#0F172A", Family: "Times New Roman"},
+		Alignment: &excelize.Alignment{Horizontal: "left", Vertical: "center"},
+		Border: []excelize.Border{
+			{Type: "left", Color: "#94A3B8", Style: 1},
+			{Type: "top", Color: "#94A3B8", Style: 1},
+			{Type: "bottom", Color: "#94A3B8", Style: 1},
+			{Type: "right", Color: "#94A3B8", Style: 1},
+		},
+	})
+
+	sectionHeaderStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Color: "#0F172A", Size: 11, Family: "Times New Roman"},
+		Alignment: &excelize.Alignment{Horizontal: "left", Vertical: "center"},
+	})
+
+	headerStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Color: "#FFFFFF", Size: 10.5, Family: "Times New Roman"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#374151"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center", WrapText: true},
+		Border: []excelize.Border{
+			{Type: "left", Color: "#9CA3AF", Style: 1},
+			{Type: "top", Color: "#9CA3AF", Style: 1},
+			{Type: "bottom", Color: "#9CA3AF", Style: 1},
+			{Type: "right", Color: "#9CA3AF", Style: 1},
+		},
+	})
+
+	makeDataStyles := func(bgHex string) (int, int, int) {
+		var fill excelize.Fill
+		if bgHex != "" {
+			fill = excelize.Fill{Type: "pattern", Color: []string{bgHex}, Pattern: 1}
+		}
+		borders := []excelize.Border{
+			{Type: "left", Color: "#CBD5E1", Style: 1},
+			{Type: "top", Color: "#CBD5E1", Style: 1},
+			{Type: "bottom", Color: "#CBD5E1", Style: 1},
+			{Type: "right", Color: "#CBD5E1", Style: 1},
+		}
+		cCenter, _ := f.NewStyle(&excelize.Style{
+			Font:      &excelize.Font{Size: 11, Color: "#1E293B", Family: "Times New Roman"},
+			Fill:      fill,
+			Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center", WrapText: true},
+			Border:    borders,
+		})
+		cLeft, _ := f.NewStyle(&excelize.Style{
+			Font:      &excelize.Font{Size: 11, Color: "#1E293B", Family: "Times New Roman"},
+			Fill:      fill,
+			Alignment: &excelize.Alignment{Horizontal: "left", Vertical: "center", WrapText: true},
+			Border:    borders,
+		})
+		cPct, _ := f.NewStyle(&excelize.Style{
+			Font:      &excelize.Font{Size: 11, Color: "#1E293B", Family: "Times New Roman"},
+			Fill:      fill,
+			Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
+			NumFmt:    10, // 0.0%
+			Border:    borders,
+		})
+		return cCenter, cLeft, cPct
+	}
+	cellCenterEven, cellLeftEven, cellPctEven := makeDataStyles("")
+	cellCenterOdd, cellLeftOdd, cellPctOdd := makeDataStyles("#F8FAFC")
+
+	totalStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Size: 11, Color: "#0F172A", Family: "Times New Roman"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#E2E8F0"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
+		Border: []excelize.Border{
+			{Type: "left", Color: "#94A3B8", Style: 1},
+			{Type: "top", Color: "#94A3B8", Style: 1},
+			{Type: "bottom", Color: "#94A3B8", Style: 1},
+			{Type: "right", Color: "#94A3B8", Style: 1},
+		},
+	})
+
+	totalPctStyle, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Size: 11, Color: "#0F172A", Family: "Times New Roman"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#E2E8F0"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
+		NumFmt:    9, // 0%
+		Border: []excelize.Border{
+			{Type: "left", Color: "#94A3B8", Style: 1},
+			{Type: "top", Color: "#94A3B8", Style: 1},
+			{Type: "bottom", Color: "#94A3B8", Style: 1},
+			{Type: "right", Color: "#94A3B8", Style: 1},
+		},
+	})
+
+	// 2. Kop Surat Native Resmi RS Citra Husada Jember (100% Center terhadap Lebar Penuh A-J)
+	for r := 1; r <= 4; r++ {
+		_ = f.SetRowHeight(sheetName, r, 18)
+	}
+	_ = f.SetRowHeight(sheetName, 5, 15)
+	_ = f.SetRowHeight(sheetName, 6, 15)
+
+	_ = f.MergeCell(sheetName, "A1", "J1")
+	_ = f.SetCellValue(sheetName, "A1", "RUMAH SAKIT CITRA HUSADA JEMBER")
+	_ = f.SetCellStyle(sheetName, "A1", "J1", kopBold14Style)
+
+	_ = f.MergeCell(sheetName, "A2", "J2")
+	_ = f.SetCellValue(sheetName, "A2", "Jl. Teratai No. 22 Jember")
+	_ = f.SetCellStyle(sheetName, "A2", "J2", kopBold14Style)
+
+	_ = f.MergeCell(sheetName, "A3", "J3")
+	_ = f.SetCellValue(sheetName, "A3", "Telp. (0331) 486200 Fax. (0331) 427088")
+	_ = f.SetCellStyle(sheetName, "A3", "J3", kopBold14Style)
+
+	_ = f.MergeCell(sheetName, "A4", "J4")
+	_ = f.SetCellValue(sheetName, "A4", "Website : www.rscitrahusada.com  Email : rs_citrahusada@yahoo.co.id")
+	_ = f.SetCellStyle(sheetName, "A4", "J4", kopWebEmail14Style)
+	_ = f.SetCellHyperLink(sheetName, "A4", "http://www.rscitrahusada.com/", "External")
+
+	// Dual Logo Simetris Tepat di Kiri & Kanan Teks Kop Surat (Berjarak Sama dari Titik Tengah A-J)
+	if logoRSPath := getAssetImagePath("logo_rs.png"); logoRSPath != "" {
+		_ = f.AddPicture(sheetName, "C1", logoRSPath, &excelize.GraphicOptions{
+			ScaleX:          0.40,
+			ScaleY:          0.40,
+			OffsetX:         55,
+			OffsetY:         10,
+			LockAspectRatio: true,
+		})
+	}
+	if logoKarsPath := getAssetImagePath("logo_kars.png"); logoKarsPath != "" {
+		_ = f.AddPicture(sheetName, "H1", logoKarsPath, &excelize.GraphicOptions{
+			ScaleX:          0.43,
+			ScaleY:          0.43,
+			OffsetX:         32,
+			OffsetY:         0,
+			LockAspectRatio: true,
 		})
 	}
 
-	totalIncidentPct := "0%"
-	if stats.TicketDistribution.TotalTickets > 0 {
-		totalIncidentPct = "100%"
-	}
-	records = append(records,
-		[]string{"", "TOTAL TIKET INSIDEN", "", strconv.FormatInt(stats.TicketDistribution.TotalTickets, 10), totalIncidentPct},
-		[]string{""},
-		[]string{"BAGIAN 2: DISTRIBUSI KONDISI SENSOR"},
-		[]string{"No", "Kondisi Sensor", "Jumlah Rekaman", "Persentase (%)"},
-	)
+	// 3. Judul Laporan (Baris 7: Merged A7:J7)
+	_ = f.MergeCell(sheetName, "A7", "J7")
+	_ = f.SetCellValue(sheetName, "A7", "LAPORAN TIKET INSIDEN DAN KONDISI SENSOR")
+	_ = f.SetCellStyle(sheetName, "A7", "J7", docTitleStyle)
+	_ = f.SetRowHeight(sheetName, 7, 16)
+	_ = f.SetRowHeight(sheetName, 8, 10)
 
-	// Tulis baris distribusi kondisi sensor
-	for i, item := range stats.ConditionDistribution.Items {
-		records = append(records, []string{
-			strconv.Itoa(i + 1),
-			item.Condition,
-			strconv.FormatInt(item.Count, 10),
-			fmt.Sprintf("%0.1f%%", item.Percentage),
-		})
+	// 4. Kotak Metadata Resmi RS Citra Husada (Baris 9 & 10)
+	filterDisplay := strings.TrimSpace(sensorFilter)
+	if filterDisplay == "" || strings.EqualFold(filterDisplay, "all") {
+		filterDisplay = "Semua Sensor (9 Sensor)"
+	}
+	loc := time.FixedZone("WIB", 7*3600)
+	nowWIB := now.In(loc).Format("02/01/2006 15:04:05") + " WIB"
+
+	var totalTickets int64
+	var totalRecords int64
+	if stats != nil {
+		totalTickets = stats.TicketDistribution.TotalTickets
+		totalRecords = stats.ConditionDistribution.TotalRecords
 	}
 
-	totalCondPct := "0%"
-	if stats.ConditionDistribution.TotalRecords > 0 {
-		totalCondPct = "100%"
-	}
-	records = append(records,
-		[]string{"", "TOTAL KONDISI SENSOR", strconv.FormatInt(stats.ConditionDistribution.TotalRecords, 10), totalCondPct},
-	)
+	_ = f.MergeCell(sheetName, "A9", "B9")
+	_ = f.SetCellValue(sheetName, "A9", "Rentang Tanggal")
+	_ = f.SetCellStyle(sheetName, "A9", "B9", metaLabelStyle)
 
-	for _, rec := range records {
-		if err := w.Write(rec); err != nil {
-			return nil, fmt.Errorf("gagal menulis baris CSV: %w", err)
+	_ = f.MergeCell(sheetName, "C9", "E9")
+	_ = f.SetCellValue(sheetName, "C9", ": "+periodeStr)
+	_ = f.SetCellStyle(sheetName, "C9", "E9", metaValStyle)
+
+	_ = f.MergeCell(sheetName, "F9", "G9")
+	_ = f.SetCellValue(sheetName, "F9", "Tanggal Cetak")
+	_ = f.SetCellStyle(sheetName, "F9", "G9", metaLabelStyle)
+
+	_ = f.MergeCell(sheetName, "H9", "J9")
+	_ = f.SetCellValue(sheetName, "H9", ": "+nowWIB)
+	_ = f.SetCellStyle(sheetName, "H9", "J9", metaValStyle)
+
+	_ = f.MergeCell(sheetName, "A10", "B10")
+	_ = f.SetCellValue(sheetName, "A10", "Filter Sensor")
+	_ = f.SetCellStyle(sheetName, "A10", "B10", metaLabelStyle)
+
+	_ = f.MergeCell(sheetName, "C10", "E10")
+	_ = f.SetCellValue(sheetName, "C10", ": "+filterDisplay)
+	_ = f.SetCellStyle(sheetName, "C10", "E10", metaValStyle)
+
+	_ = f.MergeCell(sheetName, "F10", "G10")
+	_ = f.SetCellValue(sheetName, "F10", "Ringkasan Data")
+	_ = f.SetCellStyle(sheetName, "F10", "G10", metaLabelStyle)
+
+	_ = f.MergeCell(sheetName, "H10", "J10")
+	_ = f.SetCellValue(sheetName, "H10", fmt.Sprintf(": %d Tiket Insiden | %d Rekaman Kondisi", totalTickets, totalRecords))
+	_ = f.SetCellStyle(sheetName, "H10", "J10", metaValStyle)
+
+	_ = f.SetRowHeight(sheetName, 9, 20)
+	_ = f.SetRowHeight(sheetName, 10, 20)
+	_ = f.SetRowHeight(sheetName, 11, 10)
+
+	// 5. BAGIAN 1: DISTRIBUSI TIKET INSIDEN PER SENSOR (Kolom A-E: Tabel Data Berumus Excel, Kolom F-J: Native Excel Doughnut Chart)
+	_ = f.MergeCell(sheetName, "A12", "E12")
+	_ = f.SetCellValue(sheetName, "A12", "BAGIAN 1: DISTRIBUSI TIKET INSIDEN PER SENSOR")
+	_ = f.SetCellStyle(sheetName, "A12", "E12", sectionHeaderStyle)
+	_ = f.SetRowHeight(sheetName, 12, 22)
+
+	_ = f.SetCellValue(sheetName, "A13", "No")
+	_ = f.SetCellValue(sheetName, "B13", "Kode Sensor")
+	_ = f.SetCellValue(sheetName, "C13", "Nama Sensor")
+	_ = f.SetCellValue(sheetName, "D13", "Jumlah Tiket Insiden")
+	_ = f.SetCellValue(sheetName, "E13", "Persentase (%)")
+	_ = f.SetCellStyle(sheetName, "A13", "E13", headerStyle)
+	_ = f.SetRowHeight(sheetName, 13, 24)
+
+	var ticketItems []repository.IncidentDistributionItem
+	if stats != nil {
+		ticketItems = stats.TicketDistribution.Items
+	}
+	if len(ticketItems) == 0 {
+		for _, cs := range repository.CanonicalSensorOrder {
+			ticketItems = append(ticketItems, repository.IncidentDistributionItem{
+				SensorCode: cs.Code,
+				SensorName: cs.Name,
+				Count:      0,
+				Percentage: 0.0,
+			})
 		}
 	}
 
-	w.Flush()
-	if err := w.Error(); err != nil {
-		return nil, fmt.Errorf("gagal memproses berkas CSV: %w", err)
+	bagian1StartDataRow := 14
+	bagian1EndDataRow := bagian1StartDataRow + len(ticketItems) - 1
+	bagian1TotalRow := bagian1EndDataRow + 1
+
+	rowCursor := bagian1StartDataRow
+	for idx, item := range ticketItems {
+		cCenter, cLeft, cPct := cellCenterEven, cellLeftEven, cellPctEven
+		if idx%2 == 1 {
+			cCenter, cLeft, cPct = cellCenterOdd, cellLeftOdd, cellPctOdd
+		}
+		_ = f.SetCellValue(sheetName, fmt.Sprintf("A%d", rowCursor), idx+1)
+		_ = f.SetCellValue(sheetName, fmt.Sprintf("B%d", rowCursor), item.SensorCode)
+		_ = f.SetCellValue(sheetName, fmt.Sprintf("C%d", rowCursor), item.SensorName)
+		_ = f.SetCellValue(sheetName, fmt.Sprintf("D%d", rowCursor), item.Count)
+		_ = f.SetCellFormula(sheetName, fmt.Sprintf("E%d", rowCursor), fmt.Sprintf("IF($D$%d=0,0,D%d/$D$%d)", bagian1TotalRow, rowCursor, bagian1TotalRow))
+
+		_ = f.SetCellStyle(sheetName, fmt.Sprintf("A%d", rowCursor), fmt.Sprintf("B%d", rowCursor), cCenter)
+		_ = f.SetCellStyle(sheetName, fmt.Sprintf("C%d", rowCursor), fmt.Sprintf("C%d", rowCursor), cLeft)
+		_ = f.SetCellStyle(sheetName, fmt.Sprintf("D%d", rowCursor), fmt.Sprintf("D%d", rowCursor), cCenter)
+		_ = f.SetCellStyle(sheetName, fmt.Sprintf("E%d", rowCursor), fmt.Sprintf("E%d", rowCursor), cPct)
+		_ = f.SetRowHeight(sheetName, rowCursor, 25)
+		rowCursor++
 	}
 
-	return buf.Bytes(), nil
+	_ = f.MergeCell(sheetName, fmt.Sprintf("A%d", rowCursor), fmt.Sprintf("C%d", rowCursor))
+	_ = f.SetCellValue(sheetName, fmt.Sprintf("A%d", rowCursor), "TOTAL TIKET INSIDEN")
+	_ = f.SetCellFormula(sheetName, fmt.Sprintf("D%d", rowCursor), fmt.Sprintf("SUM(D%d:D%d)", bagian1StartDataRow, bagian1EndDataRow))
+	_ = f.SetCellFormula(sheetName, fmt.Sprintf("E%d", rowCursor), fmt.Sprintf("IF(D%d=0,0,SUM(E%d:E%d))", rowCursor, bagian1StartDataRow, bagian1EndDataRow))
+	_ = f.SetCellStyle(sheetName, fmt.Sprintf("A%d", rowCursor), fmt.Sprintf("D%d", rowCursor), totalStyle)
+	_ = f.SetCellStyle(sheetName, fmt.Sprintf("E%d", rowCursor), fmt.Sprintf("E%d", rowCursor), totalPctStyle)
+	_ = f.SetRowHeight(sheetName, rowCursor, 26)
+	rowCursor++
+
+	_ = f.SetRowHeight(sheetName, rowCursor, 18)
+	rowCursor++
+
+	// 6. BAGIAN 2: DISTRIBUSI KONDISI SENSOR (Kolom A-E: Tabel Data Berumus Excel, Kolom F-J: Native Excel Doughnut Chart)
+	bagian2StartRow := rowCursor
+	_ = f.MergeCell(sheetName, fmt.Sprintf("A%d", rowCursor), fmt.Sprintf("E%d", rowCursor))
+	_ = f.SetCellValue(sheetName, fmt.Sprintf("A%d", rowCursor), "BAGIAN 2: DISTRIBUSI KONDISI SENSOR")
+	_ = f.SetCellStyle(sheetName, fmt.Sprintf("A%d", rowCursor), fmt.Sprintf("E%d", rowCursor), sectionHeaderStyle)
+	_ = f.SetRowHeight(sheetName, rowCursor, 22)
+	rowCursor++
+
+	bagian2HeaderRow := rowCursor
+	_ = f.SetCellValue(sheetName, fmt.Sprintf("A%d", rowCursor), "No")
+	_ = f.MergeCell(sheetName, fmt.Sprintf("B%d", rowCursor), fmt.Sprintf("C%d", rowCursor))
+	_ = f.SetCellValue(sheetName, fmt.Sprintf("B%d", rowCursor), "Kondisi Sensor")
+	_ = f.SetCellValue(sheetName, fmt.Sprintf("D%d", rowCursor), "Jumlah Rekaman")
+	_ = f.SetCellValue(sheetName, fmt.Sprintf("E%d", rowCursor), "Persentase (%)")
+	_ = f.SetCellStyle(sheetName, fmt.Sprintf("A%d", rowCursor), fmt.Sprintf("E%d", rowCursor), headerStyle)
+	_ = f.SetRowHeight(sheetName, rowCursor, 24)
+	rowCursor++
+
+	var condItems []repository.ConditionDistributionItem
+	if stats != nil {
+		condItems = stats.ConditionDistribution.Items
+	}
+	if len(condItems) == 0 {
+		for _, cName := range []string{model.SeverityNormal, model.SeverityPeringatan, model.SeverityKritis, "Offline"} {
+			condItems = append(condItems, repository.ConditionDistributionItem{
+				Condition:  cName,
+				Count:      0,
+				Percentage: 0.0,
+			})
+		}
+	}
+
+	bagian2StartDataRow := rowCursor
+	bagian2EndDataRow := bagian2StartDataRow + len(condItems) - 1
+	bagian2TotalRow := bagian2EndDataRow + 1
+
+	for idx, item := range condItems {
+		cCenter, _, cPct := cellCenterEven, cellLeftEven, cellPctEven
+		if idx%2 == 1 {
+			cCenter, _, cPct = cellCenterOdd, cellLeftOdd, cellPctOdd
+		}
+		_ = f.SetCellValue(sheetName, fmt.Sprintf("A%d", rowCursor), idx+1)
+		_ = f.MergeCell(sheetName, fmt.Sprintf("B%d", rowCursor), fmt.Sprintf("C%d", rowCursor))
+		_ = f.SetCellValue(sheetName, fmt.Sprintf("B%d", rowCursor), item.Condition)
+		_ = f.SetCellValue(sheetName, fmt.Sprintf("D%d", rowCursor), item.Count)
+		_ = f.SetCellFormula(sheetName, fmt.Sprintf("E%d", rowCursor), fmt.Sprintf("IF($D$%d=0,0,D%d/$D$%d)", bagian2TotalRow, rowCursor, bagian2TotalRow))
+
+		_ = f.SetCellStyle(sheetName, fmt.Sprintf("A%d", rowCursor), fmt.Sprintf("D%d", rowCursor), cCenter)
+		_ = f.SetCellStyle(sheetName, fmt.Sprintf("E%d", rowCursor), fmt.Sprintf("E%d", rowCursor), cPct)
+		_ = f.SetRowHeight(sheetName, rowCursor, 28)
+		rowCursor++
+	}
+
+	_ = f.MergeCell(sheetName, fmt.Sprintf("A%d", rowCursor), fmt.Sprintf("C%d", rowCursor))
+	_ = f.SetCellValue(sheetName, fmt.Sprintf("A%d", rowCursor), "TOTAL KONDISI SENSOR")
+	_ = f.SetCellFormula(sheetName, fmt.Sprintf("D%d", rowCursor), fmt.Sprintf("SUM(D%d:D%d)", bagian2StartDataRow, bagian2EndDataRow))
+	_ = f.SetCellFormula(sheetName, fmt.Sprintf("E%d", rowCursor), fmt.Sprintf("IF(D%d=0,0,SUM(E%d:E%d))", rowCursor, bagian2StartDataRow, bagian2EndDataRow))
+	_ = f.SetCellStyle(sheetName, fmt.Sprintf("A%d", rowCursor), fmt.Sprintf("D%d", rowCursor), totalStyle)
+	_ = f.SetCellStyle(sheetName, fmt.Sprintf("E%d", rowCursor), fmt.Sprintf("E%d", rowCursor), totalPctStyle)
+	_ = f.SetRowHeight(sheetName, rowCursor, 26)
+
+	// 7. Buat 2 Objek Grafik Bulat Native Microsoft Excel (Doughnut Chart) Sejajar Rapi dengan Tabel & Batas Kanan Kolom J
+	varyColors := true
+	_ = f.AddChart(sheetName, "F12", &excelize.Chart{
+		Type:       excelize.Doughnut,
+		VaryColors: &varyColors,
+		HoleSize:   58,
+		Format: excelize.GraphicOptions{
+			OffsetX: 16,
+			OffsetY: 0,
+		},
+		Dimension: excelize.ChartDimension{
+			Width:  608,
+			Height: 352,
+		},
+		Fill: excelize.Fill{
+			Type:    "pattern",
+			Color:   []string{"#FFFFFF"},
+			Pattern: 1,
+		},
+		Border: excelize.LineOptions{
+			Fill:  excelize.Fill{Type: "pattern", Color: []string{"#CBD5E1"}, Pattern: 1},
+			Width: 1,
+		},
+		Title: excelize.ChartTitle{
+			Paragraph: []excelize.RichTextRun{
+				{
+					Text: "Distribusi Tiket Insiden per Sensor",
+					Font: &excelize.Font{Bold: true, Size: 11.5, Family: "Times New Roman", Color: "#0F172A"},
+				},
+			},
+		},
+		Legend: excelize.ChartLegend{
+			Position:      "right",
+			ShowLegendKey: false,
+			Font:          &excelize.Font{Size: 9.5, Family: "Times New Roman", Color: "#334155"},
+		},
+		PlotArea: excelize.ChartPlotArea{
+			ShowPercent: true,
+			ShowVal:     false,
+			ShowCatName: false,
+			ShowSerName: false,
+			NumFmt: excelize.ChartNumFmt{
+				CustomNumFmt: `0%;-0%;""`,
+				SourceLinked: false,
+			},
+		},
+		Series: []excelize.ChartSeries{
+			{
+				Name:       fmt.Sprintf("'%s'!$D$13", sheetName),
+				Categories: fmt.Sprintf("'%s'!$C$%d:$C$%d", sheetName, bagian1StartDataRow, bagian1EndDataRow),
+				Values:     fmt.Sprintf("'%s'!$D$%d:$D$%d", sheetName, bagian1StartDataRow, bagian1EndDataRow),
+				Line: excelize.LineOptions{
+					Fill:  excelize.Fill{Type: "pattern", Color: []string{"#FFFFFF"}, Pattern: 1},
+					Width: 1.5,
+				},
+				DataPoint: []excelize.ChartDataPoint{
+					{Index: 0, Fill: excelize.Fill{Type: "pattern", Color: []string{"#3B82F6"}, Pattern: 1}},
+					{Index: 1, Fill: excelize.Fill{Type: "pattern", Color: []string{"#10B981"}, Pattern: 1}},
+					{Index: 2, Fill: excelize.Fill{Type: "pattern", Color: []string{"#F59E0B"}, Pattern: 1}},
+					{Index: 3, Fill: excelize.Fill{Type: "pattern", Color: []string{"#8B5CF6"}, Pattern: 1}},
+					{Index: 4, Fill: excelize.Fill{Type: "pattern", Color: []string{"#EF4444"}, Pattern: 1}},
+					{Index: 5, Fill: excelize.Fill{Type: "pattern", Color: []string{"#06B6D4"}, Pattern: 1}},
+					{Index: 6, Fill: excelize.Fill{Type: "pattern", Color: []string{"#F97316"}, Pattern: 1}},
+					{Index: 7, Fill: excelize.Fill{Type: "pattern", Color: []string{"#A855F7"}, Pattern: 1}},
+					{Index: 8, Fill: excelize.Fill{Type: "pattern", Color: []string{"#14B8A6"}, Pattern: 1}},
+				},
+			},
+		},
+	})
+
+	_ = f.AddChart(sheetName, fmt.Sprintf("F%d", bagian2StartRow), &excelize.Chart{
+		Type:       excelize.Doughnut,
+		VaryColors: &varyColors,
+		HoleSize:   58,
+		Format: excelize.GraphicOptions{
+			OffsetX: 16,
+			OffsetY: 0,
+		},
+		Dimension: excelize.ChartDimension{
+			Width:  608,
+			Height: 218,
+		},
+		Fill: excelize.Fill{
+			Type:    "pattern",
+			Color:   []string{"#FFFFFF"},
+			Pattern: 1,
+		},
+		Border: excelize.LineOptions{
+			Fill:  excelize.Fill{Type: "pattern", Color: []string{"#CBD5E1"}, Pattern: 1},
+			Width: 1,
+		},
+		Title: excelize.ChartTitle{
+			Paragraph: []excelize.RichTextRun{
+				{
+					Text: "Distribusi Kondisi Sensor",
+					Font: &excelize.Font{Bold: true, Size: 11.5, Family: "Times New Roman", Color: "#0F172A"},
+				},
+			},
+		},
+		Legend: excelize.ChartLegend{
+			Position:      "right",
+			ShowLegendKey: false,
+			Font:          &excelize.Font{Size: 10, Family: "Times New Roman", Color: "#334155"},
+		},
+		PlotArea: excelize.ChartPlotArea{
+			ShowPercent: true,
+			ShowVal:     false,
+			ShowCatName: false,
+			ShowSerName: false,
+			NumFmt: excelize.ChartNumFmt{
+				CustomNumFmt: `0%;-0%;""`,
+				SourceLinked: false,
+			},
+		},
+		Series: []excelize.ChartSeries{
+			{
+				Name:       fmt.Sprintf("'%s'!$D$%d", sheetName, bagian2HeaderRow),
+				Categories: fmt.Sprintf("'%s'!$B$%d:$B$%d", sheetName, bagian2StartDataRow, bagian2EndDataRow),
+				Values:     fmt.Sprintf("'%s'!$D$%d:$D$%d", sheetName, bagian2StartDataRow, bagian2EndDataRow),
+				Line: excelize.LineOptions{
+					Fill:  excelize.Fill{Type: "pattern", Color: []string{"#FFFFFF"}, Pattern: 1},
+					Width: 1.5,
+				},
+				DataPoint: []excelize.ChartDataPoint{
+					{Index: 0, Fill: excelize.Fill{Type: "pattern", Color: []string{"#10B981"}, Pattern: 1}},
+					{Index: 1, Fill: excelize.Fill{Type: "pattern", Color: []string{"#F59E0B"}, Pattern: 1}},
+					{Index: 2, Fill: excelize.Fill{Type: "pattern", Color: []string{"#EF4444"}, Pattern: 1}},
+					{Index: 3, Fill: excelize.Fill{Type: "pattern", Color: []string{"#64748B"}, Pattern: 1}},
+				},
+			},
+		},
+	})
+
+	var buf bytes.Buffer
+	if err := f.Write(&buf); err != nil {
+		return nil, err
+	}
+	return polishReportXLSXDrawingsAndCharts(buf.Bytes())
+}
+
+// polishReportXLSXDrawingsAndCharts menyisipkan garis kop surat simetris penuh (A-J) dan menyelaraskan posisi horizontal plot area serta legenda antara Chart 1 dan Chart 2
+func polishReportXLSXDrawingsAndCharts(xlsxBytes []byte) ([]byte, error) {
+	zr, err := zip.NewReader(bytes.NewReader(xlsxBytes), int64(len(xlsxBytes)))
+	if err != nil {
+		return xlsxBytes, nil
+	}
+
+	// Garis kop surat compound thickThin (4.5 pt) membentang penuh simetris dari tepi kiri Kolom A (col 0) hingga tepi kanan Kolom J (col 10)
+	const fullWidthKopLineXML = `<xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>52070</xdr:rowOff></xdr:from><xdr:to><xdr:col>10</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>52070</xdr:rowOff></xdr:to><xdr:cxnSp macro=""><xdr:nvCxnSpPr><xdr:cNvPr id="999" name="Line 2"/><xdr:cNvCxnSpPr><a:cxnSpLocks noChangeShapeType="1"/></xdr:cNvCxnSpPr></xdr:nvCxnSpPr><xdr:spPr bwMode="auto"><a:xfrm><a:off x="0" y="1042670"/><a:ext cx="13600000" cy="0"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="57150" cmpd="thickThin"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:round/><a:headEnd/><a:tailEnd/></a:ln></xdr:spPr></xdr:cxnSp><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>`
+
+	// Manual layout seragam (default namespace OpenXML chart tanpa prefix c:) agar plot area donat dan batas kiri legenda Chart 1 & Chart 2 sejajar lurus secara vertikal
+	const plotAreaLayoutXML = `<plotArea><layout><manualLayout><layoutTarget val="inner"/><xMode val="edge"/><yMode val="edge"/><x val="0.06"/><y val="0.16"/><w val="0.50"/><h val="0.76"/></manualLayout></layout>`
+	const legend1LayoutXML = `<legend><legendPos val="r"></legendPos><layout><manualLayout><xMode val="edge"/><yMode val="edge"/><x val="0.62"/><y val="0.14"/><w val="0.36"/><h val="0.80"/></manualLayout></layout>`
+	const legend2LayoutXML = `<legend><legendPos val="r"></legendPos><layout><manualLayout><xMode val="edge"/><yMode val="edge"/><x val="0.62"/><y val="0.24"/><w val="0.22"/><h val="0.56"/></manualLayout></layout>`
+
+	var outBuf bytes.Buffer
+	zw := zip.NewWriter(&outBuf)
+
+	for _, zf := range zr.File {
+		rc, errOpen := zf.Open()
+		if errOpen != nil {
+			return xlsxBytes, nil
+		}
+		content, errRead := io.ReadAll(rc)
+		_ = rc.Close()
+		if errRead != nil {
+			return xlsxBytes, nil
+		}
+
+		switch zf.Name {
+		case "xl/drawings/drawing1.xml":
+			strContent := string(content)
+			if strings.Contains(strContent, "</xdr:wsDr>") {
+				strContent = strings.Replace(strContent, "</xdr:wsDr>", fullWidthKopLineXML, 1)
+				content = []byte(strContent)
+			}
+		case "xl/charts/chart1.xml":
+			strContent := string(content)
+			strContent = strings.Replace(strContent, "<plotArea>", plotAreaLayoutXML, 1)
+			strContent = strings.Replace(strContent, `<legend><legendPos val="r"></legendPos>`, legend1LayoutXML, 1)
+			content = []byte(strContent)
+		case "xl/charts/chart2.xml":
+			strContent := string(content)
+			strContent = strings.Replace(strContent, "<plotArea>", plotAreaLayoutXML, 1)
+			strContent = strings.Replace(strContent, `<legend><legendPos val="r"></legendPos>`, legend2LayoutXML, 1)
+			content = []byte(strContent)
+		}
+
+		hdr := zf.FileHeader
+		w, errCreate := zw.CreateHeader(&hdr)
+		if errCreate != nil {
+			return xlsxBytes, nil
+		}
+		if _, errWrite := w.Write(content); errWrite != nil {
+			return xlsxBytes, nil
+		}
+	}
+
+	if err := zw.Close(); err != nil {
+		return xlsxBytes, nil
+	}
+	return outBuf.Bytes(), nil
 }
 
 type chartSlice struct {

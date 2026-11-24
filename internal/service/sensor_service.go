@@ -713,13 +713,16 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 			isOffline = true
 		}
 
-		status := model.SeverityNormal
 		if isMaintenanceSensor {
 			s.ClearSensorDetectionLatch(sensor.SensorName)
 			currentVal = 0.0
-			status = model.SeverityMaintenance
-		} else if isOffline {
+		}
+
+		status := model.SeverityNormal
+		if isOffline {
 			status = model.DeviceStatusOffline
+		} else if isMaintenanceSensor {
+			status = model.SeverityMaintenance
 		}
 
 		configs := allConfigsMap[sensorIDStr]
@@ -1909,13 +1912,16 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 			onlineCount++
 		}
 
-		status := model.SeverityNormal
 		if isMaintenanceSensor {
 			s.ClearSensorDetectionLatch(sensor.SensorName)
 			currentVal = 0.0
-			status = model.SeverityMaintenance
-		} else if isOffline {
+		}
+
+		status := model.SeverityNormal
+		if isOffline {
 			status = model.DeviceStatusOffline
+		} else if isMaintenanceSensor {
+			status = model.SeverityMaintenance
 		} else {
 			if durationStatus != "" && (sensor.SensorType == "Getaran" || sensor.SensorType == "Gerakan" || sensor.SensorType == "Pintu") {
 				status = durationStatus
