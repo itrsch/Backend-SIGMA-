@@ -79,7 +79,7 @@ func (h *HelpdeskHandler) GetTickets(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "8"))
 
-	res, err := h.helpdeskService.GetHelpdeskOverview(status, sensor, search, assignedTo, page, limit)
+	res, err := h.helpdeskService.GetHelpdeskOverview(status, sensor, search, c.Query("start_date"), c.Query("end_date"), assignedTo, page, limit)
 	if err != nil {
 		response.Error(c, http.StatusInternalServerError, "Gagal memuat data tiket helpdesk", "ERR_FETCH_TICKETS", err.Error())
 		return

@@ -156,7 +156,7 @@ func ResolveSensorCode(sensorName string) string {
 }
 
 // GetHelpdeskOverview memuat data kartu KPI summary, data list tiket terpaginasi, dan filter terpadu
-func (s *HelpdeskService) GetHelpdeskOverview(status, sensorFilter, search string, assignedTo *uuid.UUID, page, limit int) (*HelpdeskOverviewResponse, error) {
+func (s *HelpdeskService) GetHelpdeskOverview(status, sensorFilter, search, startDateStr, endDateStr string, assignedTo *uuid.UUID, page, limit int) (*HelpdeskOverviewResponse, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -180,7 +180,8 @@ func (s *HelpdeskService) GetHelpdeskOverview(status, sensorFilter, search strin
 	// 2. Saring data berdasarkan sensor filter
 	resolvedSensorName := ResolveSensorNameFromFilter(sensorFilter)
 
-	tickets, totalRows, err := s.repo.GetAllTickets(status, resolvedSensorName, search, assignedTo, page, limit)
+	startDate, endDate := parseDateRange(startDateStr, endDateStr)
+	tickets, totalRows, err := s.repo.GetAllTickets(status, resolvedSensorName, search, assignedTo, startDate, endDate, page, limit)
 	if err != nil {
 		return nil, fmt.Errorf("gagal memuat daftar tiket: %w", err)
 	}
@@ -277,7 +278,7 @@ func (s *HelpdeskService) GetTickets(status, severity, search string, page, limi
 		limit = 20
 	}
 
-	tickets, totalRows, err := s.repo.GetAllTickets(status, "", search, nil, page, limit)
+	tickets, totalRows, err := s.repo.GetAllTickets(status, "", search, nil, nil, nil, page, limit)
 	if err != nil {
 		return nil, response.PaginationMeta{}, err
 	}

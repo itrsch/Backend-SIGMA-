@@ -81,7 +81,7 @@ func SetupRouter(
 		AllowAllOrigins: true,
 		AllowMethods:    []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"},
 		AllowHeaders:    []string{"Origin", "Content-Type", "Authorization"},
-		ExposeHeaders:   []string{"Content-Length"},
+		ExposeHeaders:   []string{"Content-Length", "Content-Disposition"},
 		MaxAge:          12 * time.Hour,
 	}))
 

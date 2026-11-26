@@ -21,7 +21,7 @@ func NewHelpdeskRepository(db *gorm.DB) *HelpdeskRepository {
 }
 
 // GetAllTickets mengambil daftar tiket dengan filter dan pagination
-func (r *HelpdeskRepository) GetAllTickets(status, sensorName, search string, assignedTo *uuid.UUID, page, limit int) ([]model.HelpdeskTicket, int64, error) {
+func (r *HelpdeskRepository) GetAllTickets(status, sensorName, search string, assignedTo *uuid.UUID, startDate, endDate *time.Time, page, limit int) ([]model.HelpdeskTicket, int64, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -61,6 +61,13 @@ func (r *HelpdeskRepository) GetAllTickets(status, sensorName, search string, as
 	if search != "" {
 		p := "%" + strings.ToLower(search) + "%"
 		query = query.Where("LOWER(helpdesk_tickets.ticket_number) LIKE ? OR LOWER(sensors.sensor_name) LIKE ? OR LOWER(alarms.message) LIKE ? OR LOWER(helpdesk_tickets.description) LIKE ? OR LOWER(helpdesk_tickets.title) LIKE ?", p, p, p, p, p)
+	}
+
+	if startDate != nil {
+		query = query.Where("helpdesk_tickets.created_at >= ?", *startDate)
+	}
+	if endDate != nil {
+		query = query.Where("helpdesk_tickets.created_at <= ?", *endDate)
 	}
 
 	if err := query.Count(&totalRows).Error; err != nil {
