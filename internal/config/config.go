@@ -41,10 +41,10 @@ func LoadConfig() {
 		}
 	}
 
-	intervalMinStr := getEnv("TELEGRAM_REMINDER_INTERVAL_MINUTES", "5")
+	intervalMinStr := getEnv("TELEGRAM_REMINDER_INTERVAL_MINUTES", "15")
 	intervalMin, err := strconv.Atoi(intervalMinStr)
 	if err != nil || intervalMin <= 0 {
-		intervalMin = 5
+		intervalMin = 15
 	}
 
 	AppConfig = Config{

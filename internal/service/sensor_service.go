@@ -352,28 +352,50 @@ func (s *SensorService) TriggerDetection(sensorName string, now time.Time) {
 	dur := now.Sub(*reading.ActiveSince).Seconds()
 	reading.ActiveDuration = dur
 
-	// Tahan aktif selama 20 detik dari trigger terakhir
-	reading.LatchedUntil = now.Add(20 * time.Second)
-	reading.LatchedValue = 1.0
-
 	switch sensorName {
 	case "Pintu Ruang Server":
-		if dur >= 300.0 {
-			reading.LatchedStatus = model.SeverityPeringatan
-		} else {
-			reading.LatchedStatus = model.SeverityNormal
-		}
+		reading.LatchedStatus = model.SeverityPeringatan
+		reading.LatchedUntil = now.Add(20 * time.Second)
+		reading.LatchedValue = 1.0
 	case "Deteksi Getaran":
 		if dur >= 5.0 {
 			reading.LatchedStatus = model.SeverityKritis
+			reading.LatchedUntil = now.Add(20 * time.Second)
+			reading.LatchedValue = 1.0
 		} else {
 			reading.LatchedStatus = model.SeverityNormal
 		}
 	default:
 		reading.LatchedStatus = model.SeverityKritis
+		reading.LatchedUntil = now.Add(20 * time.Second)
+		reading.LatchedValue = 1.0
 	}
 
 	s.liveData[sensorName] = reading
+}
+
+// Cek apakah sensor berbasis durasi sedang berada dalam jendela deteksi aktif
+func (s *SensorService) IsDetectionActive(sensorName string, now time.Time) bool {
+	if s == nil {
+		return false
+	}
+	s.liveMu.RLock()
+	defer s.liveMu.RUnlock()
+	if s.liveData == nil {
+		return false
+	}
+	reading, exists := s.liveData[sensorName]
+	if !exists || reading.ActiveSince == nil {
+		return false
+	}
+	windowTimeout := 3 * time.Second
+	switch sensorName {
+	case "Deteksi Gerakan":
+		windowTimeout = 6 * time.Second
+	case "Pintu Ruang Server":
+		windowTimeout = 10 * time.Second
+	}
+	return now.Sub(reading.LastActive) <= windowTimeout
 }
 
 // Ambil batas durasi sensor (dalam detik) dari konfigurasi database
@@ -405,39 +427,46 @@ func (s *SensorService) EndDetection(sensorName string, now time.Time) {
 	s.liveMu.Lock()
 	defer s.liveMu.Unlock()
 	if s.liveData == nil {
-		return
+		s.liveData = make(map[string]LiveSensorReading)
 	}
 
 	reading, exists := s.liveData[sensorName]
 	if !exists || reading.ActiveSince == nil {
+		if !now.Before(reading.LatchedUntil) {
+			reading.Value = 0.0
+			reading.LatchedValue = 0.0
+			reading.LatchedStatus = ""
+		}
+		reading.UpdatedAt = now
+		s.liveData[sensorName] = reading
 		return
 	}
 
 	dur := now.Sub(*reading.ActiveSince).Seconds()
-	reading.LatchedUntil = now.Add(20 * time.Second)
-	reading.LatchedValue = 1.0
-
+	var latchedStatus string
 	switch sensorName {
 	case "Pintu Ruang Server":
-		if dur >= thresholdSec {
-			reading.LatchedStatus = model.SeverityPeringatan
-		} else {
-			reading.LatchedStatus = model.SeverityNormal
-		}
+		latchedStatus = model.SeverityNormal
 	case "Deteksi Getaran":
 		if dur >= thresholdSec {
-			reading.LatchedStatus = model.SeverityKritis
+			latchedStatus = model.SeverityKritis
 		} else {
-			reading.LatchedStatus = model.SeverityNormal
+			latchedStatus = model.SeverityNormal
 		}
 	default:
-		reading.LatchedStatus = model.SeverityKritis
+		latchedStatus = model.SeverityKritis
 	}
 
-	if reading.LatchedStatus != model.SeverityNormal {
+	if latchedStatus != model.SeverityNormal {
+		reading.LatchedUntil = now.Add(20 * time.Second)
+		reading.LatchedValue = 1.0
+		reading.LatchedStatus = latchedStatus
 		reading.Value = 1.0
 	} else {
 		reading.Value = 0.0
+		reading.LatchedValue = 0.0
+		reading.LatchedStatus = ""
+		reading.LatchedUntil = time.Time{}
 	}
 	reading.ActiveSince = nil
 	reading.ActiveDuration = 0.0
@@ -495,15 +524,10 @@ func (s *SensorService) EvaluateDurationSensor(sensorName string, now time.Time)
 
 		switch sensorName {
 		case "Pintu Ruang Server":
-			if dur >= thresholdSec {
-				reading.LatchedStatus = model.SeverityPeringatan
-				reading.LatchedUntil = now.Add(20 * time.Second)
-				reading.LatchedValue = 1.0
-				currentVal = 1.0
-			} else {
-				reading.LatchedStatus = model.SeverityNormal
-				currentVal = 1.0
-			}
+			reading.LatchedStatus = model.SeverityPeringatan
+			reading.LatchedUntil = now.Add(20 * time.Second)
+			reading.LatchedValue = 1.0
+			currentVal = 1.0
 		case "Deteksi Getaran":
 			if dur >= thresholdSec {
 				reading.LatchedStatus = model.SeverityKritis
@@ -744,7 +768,13 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 		}
 
 		if !isOffline && !isMaintenanceSensor {
-			if durationStatus != "" && (sensor.SensorType == "Getaran" || sensor.SensorType == "Gerakan" || sensor.SensorType == "Pintu") {
+			if strings.EqualFold(sensor.SensorType, "Pintu") || strings.EqualFold(sensor.SensorName, "Pintu Ruang Server") {
+				if currentVal >= 1.0 {
+					status = model.SeverityPeringatan
+				} else {
+					status = model.SeverityNormal
+				}
+			} else if durationStatus != "" && (sensor.SensorType == "Getaran" || sensor.SensorType == "Gerakan") {
 				status = durationStatus
 			} else {
 				status, _, _ = EvaluateSensorWithConfigs(sensor.SensorType, currentVal, 0, configs)
@@ -1923,7 +1953,13 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 		} else if isMaintenanceSensor {
 			status = model.SeverityMaintenance
 		} else {
-			if durationStatus != "" && (sensor.SensorType == "Getaran" || sensor.SensorType == "Gerakan" || sensor.SensorType == "Pintu") {
+			if strings.EqualFold(sensor.SensorType, "Pintu") || strings.EqualFold(sensor.SensorName, "Pintu Ruang Server") {
+				if currentVal >= 1.0 {
+					status = model.SeverityPeringatan
+				} else {
+					status = model.SeverityNormal
+				}
+			} else if durationStatus != "" && (sensor.SensorType == "Getaran" || sensor.SensorType == "Gerakan") {
 				status = durationStatus
 			} else {
 				status, _, _ = EvaluateSensorWithConfigs(sensor.SensorType, currentVal, 0, configs)

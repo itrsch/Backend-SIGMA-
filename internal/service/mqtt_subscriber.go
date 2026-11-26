@@ -107,13 +107,15 @@ func parseBinarySensorValue(v interface{}) (float64, bool) {
 		return 0.0, true
 	case string:
 		s := strings.TrimSpace(strings.ToUpper(val))
-		if strings.Contains(s, "LEAK") || s == "TERDETEKSI" || s == "WET" || s == "1" || s == "BASAH" || s == "DANGER" || s == "ALARM" ||
-			s == "SMOKE" || s == "FIRE" || s == "OPEN" || s == "TERBUKA" || strings.Contains(s, "MOTION") || strings.Contains(s, "VIBRAT") || s == "ACTIVE" {
-			return 1.0, true
-		}
 		if s == "AMAN" || s == "STANDBY" || s == "NORMAL" || s == "0" || s == "DRY" || s == "KERING" || s == "OK" || s == "TIDAK ADA" ||
-			s == "CLOSE" || s == "CLOSED" || s == "TERTUTUP" {
+			s == "CLOSE" || s == "CLOSED" || s == "TERTUTUP" || strings.Contains(s, "CLEARED") || strings.Contains(s, "SAFE") ||
+			strings.Contains(s, "STOPPED") || strings.Contains(s, "NORMAL") {
 			return 0.0, true
+		}
+		if strings.Contains(s, "LEAK") || s == "TERDETEKSI" || s == "WET" || s == "1" || s == "BASAH" || s == "DANGER" || s == "ALARM" ||
+			strings.Contains(s, "SMOKE") || strings.Contains(s, "FIRE") || s == "OPEN" || s == "TERBUKA" || strings.Contains(s, "MOTION") ||
+			strings.Contains(s, "VIBRAT") || s == "ACTIVE" {
+			return 1.0, true
 		}
 		if parsed, err := strconv.ParseFloat(s, 64); err == nil {
 			return parsed, true
@@ -131,10 +133,14 @@ func parseWaterLeakValue(v interface{}) (float64, bool) {
 // Payload alert ESP32
 type AlertPayload struct {
 	Alert     string `json:"alert"`
+	Location  string `json:"location"`
 	SensorPin int    `json:"sensor_pin"`
 	Severity  string `json:"severity"`
 	Device    string `json:"device"`
 	Event     string `json:"event"`
+	Link      string `json:"link"`
+	IP        string `json:"ip"`
+	Broker    string `json:"broker"`
 }
 
 func (s *MQTTSubscriber) Start() {
@@ -285,6 +291,15 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 				s.processSensorReading("Deteksi Getaran", 0.0, 0, now)
 			}
 		}
+	} else if s.sensorService != nil {
+		// Firmware ESP32-S3 mengirim getaran via interrupt alert (VIBRATION_DETECTED) tanpa field vibration di telemetri rutin
+		if s.sensorService.IsSensorInMaintenance("Getaran", "Deteksi Getaran") {
+			s.sensorService.SuppressMaintenanceSensor("Deteksi Getaran", now)
+			s.processSensorReading("Deteksi Getaran", 0.0, 0, now)
+		} else if !s.sensorService.IsDetectionActive("Deteksi Getaran", now) {
+			s.sensorService.EndDetection("Deteksi Getaran", now)
+			s.processSensorReading("Deteksi Getaran", 0.0, 0, now)
+		}
 	}
 
 	// Pintu Ruang Server
@@ -380,10 +395,6 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 		}
 		s.sensorStatus[sensor.ID] = prevStatus
 	}
-	if isMaintenance {
-		prevStatus = model.SeverityNormal
-		s.sensorStatus[sensor.ID] = model.SeverityNormal
-	}
 
 	lastSaved, hasSaved := s.lastSavedTime[sensor.ID]
 	if !hasSaved {
@@ -423,16 +434,24 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 		}
 
 		// Simpan telemetri, alarm, dan tiket helpdesk dalam satu transaksi database
-		ticketNumber, txErr := s.sensorRepo.SaveAnomalyTransaction(&telemetry, &alarm, sensor.SensorName, val)
+		ticketNumber, createdNewTicket, txErr := s.sensorRepo.SaveAnomalyTransaction(&telemetry, &alarm, sensor.SensorName, val)
 		if txErr != nil {
 			log.Printf("[MQTT ERROR] Gagal menyimpan transaksi anomali sensor '%s': %v", sensor.SensorName, txErr)
 			return
 		}
 
-		log.Printf("[ANOMALI BARU] Sensor '%s': status berubah '%s' -> '%s' (nilai: %.2f)",
-			sensor.SensorName, prevStatus, currentStatus, val)
+		if currentStatus == model.SeverityKritis && !createdNewTicket && ticketNumber != "" {
+			log.Printf("[ANOMALI BERULANG] Sensor '%s' masih memiliki tiket terbuka #%s, tidak membuat tiket baru (nilai: %.2f)",
+				sensor.SensorName, ticketNumber, val)
+		} else {
+			log.Printf("[ANOMALI BARU] Sensor '%s': status berubah '%s' -> '%s' (nilai: %.2f)",
+				sensor.SensorName, prevStatus, currentStatus, val)
 
-		s.dispatchAlarmNotification(sensor, &alarm, val, s.getSensorUnit(sensor), minThresh, maxThresh, ticketNumber)
+			// Hindari spam notifikasi Telegram saat kondisi membaik (Kritis -> Peringatan)
+			if !(prevStatus == model.SeverityKritis && currentStatus == model.SeverityPeringatan) {
+				s.dispatchAlarmNotification(sensor, &alarm, val, s.getSensorUnit(sensor), minThresh, maxThresh, ticketNumber)
+			}
+		}
 
 		s.stateMu.Lock()
 		s.sensorStatus[sensor.ID] = currentStatus
@@ -616,7 +635,7 @@ func (s *MQTTSubscriber) handleAlert(client mqtt.Client, msg mqtt.Message) {
 		}
 		s.processSensorReading("Deteksi Kebocoran Air", 1.0, 0, now)
 
-	case "WATER_NORMAL", "WATER_SAFE", "WATER_CLEARED":
+	case "WATER_NORMAL", "WATER_SAFE", "WATER_CLEARED", "WATER_LEAK_CLEARED", "LEAK_CLEARED":
 		log.Printf("[ALERT MQTT] Kebocoran air teratasi / kembali kering")
 		if s.sensorService != nil {
 			s.sensorService.UpdateLiveReading("Deteksi Kebocoran Air", 0.0, now)

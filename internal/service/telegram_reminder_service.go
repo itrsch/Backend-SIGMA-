@@ -35,7 +35,7 @@ type TelegramReminderService struct {
 func NewTelegramReminderService(sensorRepo *repository.SensorRepository, sensorService *SensorService) *TelegramReminderService {
 	intervalMin := config.AppConfig.TelegramReminderIntervalMinutes
 	if intervalMin <= 0 {
-		intervalMin = 5
+		intervalMin = 15
 	}
 	interval := time.Duration(intervalMin) * time.Minute
 
@@ -154,7 +154,7 @@ func (s *TelegramReminderService) checkAndSendReminders() {
 					maxVal = 29.0
 				}
 			case "Kelembapan":
-				unit = "%RH"
+				unit = "%"
 				if value <= 29.0 {
 					minVal = 0.0
 					maxVal = 29.0

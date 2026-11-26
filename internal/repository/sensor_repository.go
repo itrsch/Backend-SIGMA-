@@ -3,6 +3,7 @@ package repository
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"server-room-auth/internal/model"
@@ -12,7 +13,8 @@ import (
 )
 
 type SensorRepository struct {
-	db *gorm.DB
+	db       *gorm.DB
+	ticketMu sync.Mutex
 }
 
 func NewSensorRepository(db *gorm.DB) *SensorRepository {
@@ -120,8 +122,15 @@ func (r *SensorRepository) SaveAlarm(alarm *model.Alarm) error {
 }
 
 // Simpan telemetri, alarm, dan tiket helpdesk dalam satu transaksi ACID
-func (r *SensorRepository) SaveAnomalyTransaction(telemetry *model.SensorTelemetry, alarm *model.Alarm, sensorName string, value float64) (string, error) {
+func (r *SensorRepository) SaveAnomalyTransaction(telemetry *model.SensorTelemetry, alarm *model.Alarm, sensorName string, value float64) (string, bool, error) {
 	var ticketNumber string
+	var createdNewTicket bool
+
+	// Kunci proses pengecekan & pembuatan tiket agar goroutine MQTT paralel tidak membuat tiket kembar
+	if alarm.AlarmLevel == model.SeverityKritis {
+		r.ticketMu.Lock()
+		defer r.ticketMu.Unlock()
+	}
 
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		// Apabila gagal simpan telemetri, batalkan transaksi
@@ -134,8 +143,24 @@ func (r *SensorRepository) SaveAnomalyTransaction(telemetry *model.SensorTelemet
 			return fmt.Errorf("gagal menyimpan alarm: %w", err)
 		}
 
-		// Buat tiket helpdesk otomatis khusus level Kritis
+		// Buat tiket helpdesk otomatis khusus level Kritis (maksimal 1 tiket terbuka per sensor)
 		if alarm.AlarmLevel == model.SeverityKritis {
+			var existingTicket model.HelpdeskTicket
+			errExisting := tx.Model(&model.HelpdeskTicket{}).
+				Joins("JOIN alarms ON alarms.id = helpdesk_tickets.alarm_id").
+				Where("alarms.sensor_id = ? AND helpdesk_tickets.status IN ?", alarm.SensorID, []string{model.TicketStatusAktif, model.TicketStatusProses}).
+				Order("helpdesk_tickets.created_at DESC").
+				First(&existingTicket).Error
+
+			if errExisting == nil && existingTicket.ID != uuid.Nil {
+				ticketNumber = existingTicket.TicketNumber
+				createdNewTicket = false
+				return nil
+			}
+			if errExisting != nil && !errors.Is(errExisting, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("gagal memeriksa tiket terbuka sensor: %w", errExisting)
+			}
+
 			var count int64
 			tx.Model(&model.HelpdeskTicket{}).Count(&count)
 			ticketNumber = fmt.Sprintf("TKT-%02d", count+1)
@@ -179,12 +204,13 @@ func (r *SensorRepository) SaveAnomalyTransaction(telemetry *model.SensorTelemet
 			if err := tx.Create(&initHist).Error; err != nil {
 				return fmt.Errorf("gagal mencatat riwayat awal tiket: %w", err)
 			}
+			createdNewTicket = true
 		}
 
 		return nil
 	})
 
-	return ticketNumber, err
+	return ticketNumber, createdNewTicket, err
 }
 
 // Simpan telemetri dan alarm pemulihan dalam satu transaksi

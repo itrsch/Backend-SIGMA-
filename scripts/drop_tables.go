@@ -20,7 +20,7 @@ func main() {
 		"session_presences",
 		"helpdesk_ticket_histories", "helpdesk_tickets", "notifications", "alarms",
 		"sensor_telemetries", "sensor_configurations", "sensors",
-		"audit_logs", "access_logs", "users",
+		"audit_logs", "access_logs", "server_accesses", "restore_histories", "users",
 	}
 
 	for _, table := range tables {
@@ -45,12 +45,13 @@ func main() {
 		&model.AuditLog{},
 		&model.SessionPresence{},
 		&model.AccessLog{},
+		&model.ServerAccess{},
+		&model.RestoreHistory{},
 	)
 	fmt.Println("AutoMigrate untuk semua model berhasil dijalankan.")
 
 	database.SeedUsers()
 	database.SeedSensors()
-	database.SeedHelpdeskTickets()
 
 	fmt.Println("Proses Reset Pabrik & Seeder Selesai 100%!")
 }
