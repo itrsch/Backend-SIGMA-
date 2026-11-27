@@ -56,12 +56,6 @@ const (
 	RoleGuest       = "Guest"
 )
 
-// Status catatan akses pintu
-const (
-	AccessStatusBerhasil = "Berhasil"
-	AccessStatusGagal    = "Gagal"
-)
-
 // Tipe pegawai pengguna sistem
 const (
 	EmployeeTypeInternal  = "Internal"

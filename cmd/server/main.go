@@ -34,12 +34,10 @@ func main() {
 		&model.SensorConfiguration{},
 		&model.SensorTelemetry{},
 		&model.Alarm{},
-		&model.Notification{},
 		&model.HelpdeskTicket{},
 		&model.HelpdeskTicketHistory{},
 		&model.AuditLog{},
 		&model.SessionPresence{},
-		&model.AccessLog{},
 		&model.ServerAccess{},
 		&model.RestoreHistory{},
 	); err != nil {
@@ -62,10 +60,6 @@ func main() {
 	sensorRepo := repository.NewSensorRepository(database.DB)
 	sensorService := service.NewSensorService(sensorRepo)
 	sensorHandler := handler.NewSensorHandler(sensorService)
-
-	accessLogRepo := repository.NewAccessLogRepository(database.DB)
-	accessLogService := service.NewAccessLogService(accessLogRepo)
-	accessLogHandler := handler.NewAccessLogHandler(accessLogService)
 
 	helpdeskRepo := repository.NewHelpdeskRepository(database.DB)
 	helpdeskService := service.NewHelpdeskService(helpdeskRepo, userRepo)
@@ -157,7 +151,7 @@ func main() {
 	}()
 
 	// 5. Setup router dan HTTP server
-	r := router.SetupRouter(authHandler, sensorHandler, accessLogHandler, userHandler, helpdeskHandler, auditLogHandler, auditLogService, reportHandler, serverAccessHandler, restoreHandler)
+	r := router.SetupRouter(authHandler, sensorHandler, userHandler, helpdeskHandler, auditLogHandler, auditLogService, reportHandler, serverAccessHandler, restoreHandler)
 
 	port := config.AppConfig.AppPort
 	srv := &http.Server{

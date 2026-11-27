@@ -42,10 +42,15 @@ func InitDB() {
 		log.Fatalf("Gagal terhubung ke database: %v", err)
 	}
 
-	// Bersihkan kolom legacy yang sudah tidak digunakan di tabel audit_logs
+	// Bersihkan kolom dan tabel legacy yang sudah tidak digunakan
 	DB.Exec("ALTER TABLE IF EXISTS audit_logs DROP COLUMN IF EXISTS activity")
 	DB.Exec("ALTER TABLE IF EXISTS audit_logs DROP COLUMN IF EXISTS module")
 	DB.Exec("ALTER TABLE IF EXISTS audit_logs DROP COLUMN IF EXISTS description")
+	DB.Exec("ALTER TABLE IF EXISTS helpdesk_tickets DROP COLUMN IF EXISTS image_before")
+	DB.Exec("ALTER TABLE IF EXISTS helpdesk_tickets DROP COLUMN IF EXISTS image_after")
+	DB.Exec("ALTER TABLE IF EXISTS helpdesk_tickets DROP COLUMN IF EXISTS witness")
+	DB.Exec("DROP TABLE IF EXISTS notifications CASCADE")
+	DB.Exec("DROP TABLE IF EXISTS access_logs CASCADE")
 
 	// Pastikan index performa pada tabel alarms dan audit/session terpasang
 	DB.Exec("CREATE INDEX IF NOT EXISTS idx_alarms_sensor_telemetry_id ON alarms (sensor_telemetry_id);")
@@ -62,7 +67,7 @@ func ResetTransactionalTables() {
 		return
 	}
 	if DB.Dialector != nil && DB.Dialector.Name() == "postgres" {
-		err := DB.Exec("TRUNCATE TABLE helpdesk_ticket_histories, helpdesk_tickets, notifications, alarms, sensor_telemetries CASCADE;").Error
+		err := DB.Exec("TRUNCATE TABLE helpdesk_ticket_histories, helpdesk_tickets, alarms, sensor_telemetries CASCADE;").Error
 		if err != nil {
 			log.Printf("[DB] Gagal TRUNCATE CASCADE: %v", err)
 		}
@@ -71,7 +76,6 @@ func ResetTransactionalTables() {
 		tables := []string{
 			"helpdesk_ticket_histories",
 			"helpdesk_tickets",
-			"notifications",
 			"alarms",
 			"sensor_telemetries",
 		}

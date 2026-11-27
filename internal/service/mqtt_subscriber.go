@@ -443,6 +443,8 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 		if currentStatus == model.SeverityKritis && !createdNewTicket && ticketNumber != "" {
 			log.Printf("[ANOMALI BERULANG] Sensor '%s' masih memiliki tiket terbuka #%s, tidak membuat tiket baru (nilai: %.2f)",
 				sensor.SensorName, ticketNumber, val)
+			// Tetap kirim notifikasi kondisi sensor (dilindungi AlertCooldown), tanpa membuat/mendaftarkan tiket baru
+			go telegram.SendSensorAlert(sensor.SensorName, val, s.getSensorUnit(sensor), alarm.AlarmLevel, minThresh, maxThresh, "")
 		} else {
 			log.Printf("[ANOMALI BARU] Sensor '%s': status berubah '%s' -> '%s' (nilai: %.2f)",
 				sensor.SensorName, prevStatus, currentStatus, val)
@@ -485,6 +487,9 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 
 			log.Printf("[ANOMALI BERLANJUT] Sensor '%s' masih '%s' setelah 15 menit (nilai: %.2f)",
 				sensor.SensorName, currentStatus, val)
+
+			// Kirim notifikasi Telegram kondisi sensor terbaru seiring pencatatan berkala 15 menit
+			go telegram.SendContinuousSensorAlert(sensor.SensorName, val, s.getSensorUnit(sensor), currentStatus, minThresh, maxThresh)
 		}
 		return
 	}

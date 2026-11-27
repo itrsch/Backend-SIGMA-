@@ -434,7 +434,7 @@ type OpenTicketReminderData struct {
 	Value        float64   `gorm:"column:value"`
 }
 
-// Ambil tiket Terbuka dengan level Kritis
+// Ambil tiket Aktif (Open) yang belum ditugaskan dengan level Kritis
 func (r *SensorRepository) GetOpenHighSeverityTickets() ([]OpenTicketReminderData, error) {
 	var results []OpenTicketReminderData
 	err := r.db.Table("helpdesk_tickets").
@@ -453,17 +453,85 @@ func (r *SensorRepository) GetOpenHighSeverityTickets() ([]OpenTicketReminderDat
 		Joins("JOIN alarms ON alarms.id = helpdesk_tickets.alarm_id").
 		Joins("JOIN sensors ON sensors.id = alarms.sensor_id").
 		Joins("LEFT JOIN sensor_telemetries ON sensor_telemetries.id = alarms.sensor_telemetry_id").
-		Where("helpdesk_tickets.status = ? AND alarms.alarm_level = ?", model.TicketStatusTerbuka, model.SeverityKritis).
+		Where("helpdesk_tickets.status IN ? AND helpdesk_tickets.assigned_to IS NULL AND alarms.alarm_level = ?",
+			[]string{model.TicketStatusAktif, "Terbuka"}, model.SeverityKritis).
 		Order("helpdesk_tickets.created_at asc").
 		Scan(&results).Error
 	return results, err
 }
 
-// Cek apakah tiket masih berstatus Terbuka
+// Cek apakah tiket masih berstatus Aktif (Open) dan belum ditugaskan
 func (r *SensorRepository) IsTicketStillOpen(ticketNumber string) (bool, error) {
 	var count int64
 	err := r.db.Model(&model.HelpdeskTicket{}).
-		Where("ticket_number = ? AND status = ?", ticketNumber, model.TicketStatusTerbuka).
+		Where("ticket_number = ? AND status IN ? AND assigned_to IS NULL",
+			ticketNumber, []string{model.TicketStatusAktif, "Terbuka"}).
+		Count(&count).Error
+	return count > 0, err
+}
+
+// Data tiket Tahap 2 yang sudah ditugaskan ke PIC namun belum dikerjakan
+type AssignedTicketReminderData struct {
+	TicketNumber      string     `gorm:"column:ticket_number"`
+	Status            string     `gorm:"column:status"`
+	CreatedAt         time.Time  `gorm:"column:created_at"`
+	AssignedAt        *time.Time `gorm:"column:assigned_at"`
+	ResolutionNotes   string     `gorm:"column:resolution_notes"`
+	AlarmLevel        string     `gorm:"column:alarm_level"`
+	TriggeredAt       time.Time  `gorm:"column:triggered_at"`
+	SensorName        string     `gorm:"column:sensor_name"`
+	SensorType        string     `gorm:"column:sensor_type"`
+	Unit              string     `gorm:"column:unit"`
+	Value             float64    `gorm:"column:value"`
+	PICID             uuid.UUID  `gorm:"column:pic_id"`
+	PICName           string     `gorm:"column:pic_name"`
+	PICTelegramID     string     `gorm:"column:pic_telegram_id"`
+	PICTelegramActive bool       `gorm:"column:pic_telegram_active"`
+	PICIsActive       bool       `gorm:"column:pic_is_active"`
+	AssignedByName    string     `gorm:"column:assigned_by_name"`
+}
+
+// Ambil daftar tiket Aktif yang sudah ditugaskan ke PIC namun belum ditekan tombol Kerjakan
+func (r *SensorRepository) GetAssignedPendingTickets() ([]AssignedTicketReminderData, error) {
+	var results []AssignedTicketReminderData
+	err := r.db.Table("helpdesk_tickets").
+		Select(`
+			helpdesk_tickets.ticket_number,
+			helpdesk_tickets.status,
+			helpdesk_tickets.created_at,
+			helpdesk_tickets.assigned_at,
+			helpdesk_tickets.resolution_notes,
+			COALESCE(alarms.alarm_level, helpdesk_tickets.severity) as alarm_level,
+			COALESCE(alarms.triggered_at, helpdesk_tickets.created_at) as triggered_at,
+			COALESCE(sensors.sensor_name, '') as sensor_name,
+			COALESCE(sensors.sensor_type, '') as sensor_type,
+			COALESCE(sensors.unit, '') as unit,
+			COALESCE(sensor_telemetries.sensor_value, 0) as value,
+			pic.id as pic_id,
+			COALESCE(pic.nama, '') as pic_name,
+			COALESCE(pic.id_telegram, '') as pic_telegram_id,
+			COALESCE(pic.is_telegram_enabled, false) as pic_telegram_active,
+			COALESCE(pic.is_active, false) as pic_is_active,
+			COALESCE(assigner.nama, 'IT Support') as assigned_by_name
+		`).
+		Joins("JOIN users pic ON pic.id = helpdesk_tickets.assigned_to").
+		Joins("LEFT JOIN users assigner ON assigner.id = helpdesk_tickets.assigned_by").
+		Joins("LEFT JOIN alarms ON alarms.id = helpdesk_tickets.alarm_id").
+		Joins("LEFT JOIN sensors ON sensors.id = alarms.sensor_id").
+		Joins("LEFT JOIN sensor_telemetries ON sensor_telemetries.id = alarms.sensor_telemetry_id").
+		Where("helpdesk_tickets.status IN ? AND helpdesk_tickets.assigned_to IS NOT NULL",
+			[]string{model.TicketStatusAktif, "Terbuka"}).
+		Order("helpdesk_tickets.assigned_at asc, helpdesk_tickets.created_at asc").
+		Scan(&results).Error
+	return results, err
+}
+
+// Cek apakah tiket yang sudah ditugaskan ke PIC masih menunggu tombol Kerjakan
+func (r *SensorRepository) IsAssignedTicketStillPending(ticketNumber string) (bool, error) {
+	var count int64
+	err := r.db.Model(&model.HelpdeskTicket{}).
+		Where("ticket_number = ? AND status IN ? AND assigned_to IS NOT NULL",
+			ticketNumber, []string{model.TicketStatusAktif, "Terbuka"}).
 		Count(&count).Error
 	return count > 0, err
 }

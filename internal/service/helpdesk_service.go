@@ -11,6 +11,7 @@ import (
 	"server-room-auth/internal/model"
 	"server-room-auth/internal/repository"
 	"server-room-auth/pkg/response"
+	"server-room-auth/pkg/telegram"
 
 	"github.com/google/uuid"
 	"github.com/jung-kurt/gofpdf"
@@ -94,9 +95,6 @@ type UpdateTicketInput struct {
 	Status          string     `json:"status"`
 	AssignedTo      *uuid.UUID `json:"assigned_to"`
 	ResolutionNotes string     `json:"resolution_notes"`
-	Witness         string     `json:"witness"`
-	ImageBefore     string     `json:"image_before"`
-	ImageAfter      string     `json:"image_after"`
 }
 
 type TicketFeedbackRequest struct {
@@ -473,9 +471,14 @@ func (s *HelpdeskService) StartWorkingTicket(idStr string, actorID uuid.UUID) (*
 		return nil, errors.New("format ID tiket tidak valid")
 	}
 
-	_, _, err = s.repo.StartWorkingTicket(ticketID, actorID)
+	updatedTicket, _, err := s.repo.StartWorkingTicket(ticketID, actorID)
 	if err != nil {
 		return nil, err
+	}
+
+	// Hentikan pengingat Telegram Tahap 2 karena PIC sudah mulai mengerjakan tiket
+	if GlobalReminderService != nil && updatedTicket != nil {
+		GlobalReminderService.ClearTicketReminder(updatedTicket.TicketNumber)
 	}
 
 	return s.GetTicketDetail(idStr)
@@ -492,12 +495,92 @@ func (s *HelpdeskService) AssignTicket(idStr string, req AssignTicketRequest, ac
 		return nil, errors.New("pilih PIC yang akan ditugaskan")
 	}
 
-	_, _, err = s.repo.AssignTicket(ticketID, req.AssignedTo, actorID, req.Notes)
+	updatedTicket, history, err := s.repo.AssignTicket(ticketID, req.AssignedTo, actorID, req.Notes)
 	if err != nil {
 		return nil, err
 	}
 
+	// Pindahkan tracking reminder dari Tahap 1 (Admin) ke Tahap 2 (PIC) dan kirim notifikasi penugasan ke PIC
+	if updatedTicket != nil {
+		assignedAt := time.Now()
+		if updatedTicket.AssignedAt != nil && !updatedTicket.AssignedAt.IsZero() {
+			assignedAt = *updatedTicket.AssignedAt
+		}
+		if GlobalReminderService != nil {
+			GlobalReminderService.RegisterAssignedTicket(updatedTicket.TicketNumber, assignedAt)
+		}
+
+		s.notifyAssignedPIC(updatedTicket, history, req.AssignedTo, req.Notes, assignedAt)
+	}
+
 	return s.GetTicketDetail(idStr)
+}
+
+// Kirim notifikasi Telegram penugasan secara asynchronous ke PIC yang ditugaskan
+func (s *HelpdeskService) notifyAssignedPIC(ticket *model.HelpdeskTicket, history *model.HelpdeskTicketHistory, picID uuid.UUID, notes string, assignedAt time.Time) {
+	if s.userRepo == nil || ticket == nil {
+		return
+	}
+
+	picUser, err := s.userRepo.FindByID(picID.String())
+	if err != nil || picUser == nil {
+		return
+	}
+	if !picUser.IsActive || !picUser.IsTelegramEnabled || strings.TrimSpace(picUser.IDTelegram) == "" {
+		return
+	}
+
+	sensorName := ""
+	sensorType := ""
+	unit := ""
+	value := 0.0
+	severity := ticket.Severity
+	if ticket.Alarm != nil {
+		if ticket.Alarm.AlarmLevel != "" {
+			severity = ticket.Alarm.AlarmLevel
+		}
+		if ticket.Alarm.Sensor != nil {
+			sensorName = ticket.Alarm.Sensor.SensorName
+			sensorType = ticket.Alarm.Sensor.SensorType
+			unit = ticket.Alarm.Sensor.Unit
+		}
+		if ticket.Alarm.SensorTelemetry != nil {
+			value = ticket.Alarm.SensorTelemetry.SensorValue
+		}
+	}
+	if sensorName == "" {
+		sensorName = ResolveSensorNameFromFilter(ticket.Description)
+	}
+	if sensorName == "" {
+		sensorName = ResolveSensorNameFromFilter(ticket.Title)
+	}
+	inferredUnit, minVal, maxVal := inferSensorReminderDisplay(sensorType, severity, value)
+	if inferredUnit != "" {
+		unit = inferredUnit
+	}
+
+	assignedBy := "IT Support"
+	if history != nil && strings.TrimSpace(history.ActorName) != "" {
+		assignedBy = history.ActorName
+	}
+
+	payload := telegram.TicketAssignmentAlertPayload{
+		TicketNumber: ticket.TicketNumber,
+		SensorName:   sensorName,
+		Value:        value,
+		Unit:         unit,
+		Severity:     severity,
+		MinVal:       minVal,
+		MaxVal:       maxVal,
+		AssignedBy:   assignedBy,
+		Notes:        strings.TrimSpace(notes),
+		EventTime:    assignedAt,
+	}
+
+	chatID := strings.TrimSpace(picUser.IDTelegram)
+	go func() {
+		_ = telegram.SendTicketAssignmentAlert(chatID, payload)
+	}()
 }
 
 // SubmitTicketFeedback memproses pengiriman umpan balik dari PIC dan memperbarui linimasa riwayat
@@ -527,9 +610,13 @@ func (s *HelpdeskService) ResolveTicket(idStr string, actorID uuid.UUID) (*Helpd
 		return nil, errors.New("format ID tiket tidak valid")
 	}
 
-	_, _, err = s.repo.ResolveTicket(ticketID, actorID)
+	updatedTicket, _, err := s.repo.ResolveTicket(ticketID, actorID)
 	if err != nil {
 		return nil, err
+	}
+
+	if GlobalReminderService != nil && updatedTicket != nil {
+		GlobalReminderService.ClearTicketReminder(updatedTicket.TicketNumber)
 	}
 
 	return s.GetTicketDetail(idStr)
@@ -644,15 +731,6 @@ func (s *HelpdeskService) UpdateTicket(idStr string, input UpdateTicketInput, ac
 	}
 	if input.ResolutionNotes != "" {
 		ticket.ResolutionNotes = input.ResolutionNotes
-	}
-	if input.Witness != "" {
-		ticket.Witness = input.Witness
-	}
-	if input.ImageBefore != "" {
-		ticket.ImageBefore = input.ImageBefore
-	}
-	if input.ImageAfter != "" {
-		ticket.ImageAfter = input.ImageAfter
 	}
 
 	if err := s.repo.UpdateTicket(ticket); err != nil {

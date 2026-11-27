@@ -22,7 +22,6 @@ import (
 func SetupRouter(
 	authHandler *handler.AuthHandler,
 	sensorHandler *handler.SensorHandler,
-	accessLogHandler *handler.AccessLogHandler,
 	userHandler *handler.UserHandler,
 	extraHandlers ...any,
 ) *gin.Engine {
@@ -354,7 +353,7 @@ func SetupRouter(
 			helpdeskManage.GET("/export", helpdeskHandler.ExportTickets)
 		}
 
-		// 6. Audit Log & Access Log (Super Admin & IT Support - Murni Read-Only Tanpa Export/Import)
+		// 6. Audit Log (Super Admin & IT Support - Murni Read-Only Tanpa Export/Import)
 		auditLogRoles := []string{
 			model.RoleSuperAdmin, model.RoleITSupport,
 		}
@@ -362,7 +361,6 @@ func SetupRouter(
 		auditGroup.Use(middleware.RoleMiddleware(auditLogRoles...))
 		{
 			auditGroup.GET("/logs", auditLogHandler.GetAuditLogs)
-			auditGroup.GET("/access-logs", accessLogHandler.GetAccessLogs)
 		}
 
 		// 7. Server Access - Input Tujuan (Semua Role kecuali Guest)

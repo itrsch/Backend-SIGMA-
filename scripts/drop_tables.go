@@ -39,12 +39,10 @@ func main() {
 		&model.SensorConfiguration{},
 		&model.SensorTelemetry{},
 		&model.Alarm{},
-		&model.Notification{},
 		&model.HelpdeskTicket{},
 		&model.HelpdeskTicketHistory{},
 		&model.AuditLog{},
 		&model.SessionPresence{},
-		&model.AccessLog{},
 		&model.ServerAccess{},
 		&model.RestoreHistory{},
 	)

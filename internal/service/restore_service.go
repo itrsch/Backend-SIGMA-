@@ -35,7 +35,7 @@ var (
 	ErrRestoreDBUnavailable = errors.New("koneksi database belum diinisialisasi")
 )
 
-// Urutan kanonis 12 tabel operasional SIGMA (parent -> child) demi integritas foreign key.
+// Urutan kanonis 10 tabel operasional SIGMA (parent -> child) demi integritas foreign key.
 // Tabel restore_histories sengaja dikecualikan agar jejak audit export/import tetap utuh.
 var restoreOperationalTables = []string{
 	"users",
@@ -43,12 +43,10 @@ var restoreOperationalTables = []string{
 	"sensor_configurations",
 	"sensor_telemetries",
 	"alarms",
-	"notifications",
 	"helpdesk_tickets",
 	"helpdesk_ticket_histories",
 	"audit_logs",
 	"session_presences",
-	"access_logs",
 	"server_accesses",
 }
 
@@ -150,7 +148,7 @@ func (s *RestoreService) GetRestoreHistory(page, limit int) (*RestoreHistoryPagi
 	}, nil
 }
 
-// ExportDatabaseSQL melakukan full backup 12 tabel operasional ke berkas .sql standar PostgreSQL
+// ExportDatabaseSQL melakukan full backup 10 tabel operasional ke berkas .sql standar PostgreSQL
 func (s *RestoreService) ExportDatabaseSQL(userID uuid.UUID) ([]byte, string, error) {
 	if s.repo == nil || s.repo.GetDB() == nil {
 		return nil, "", ErrRestoreDBUnavailable

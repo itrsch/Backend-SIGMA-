@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"html"
 	"log"
 	"math"
 	"net/http"
@@ -169,7 +170,7 @@ func formatSensorValueOrCondition(sensorName string, value float64, unit string)
 // Ambil pesan tindakan singkat di bagian bawah notifikasi
 func buildAlertActionFooter(sensorName, severity string, isReminder bool) string {
 	if isReminder {
-		return "Tiket masih berstatus Aktif. Mohon segera ditindaklanjuti di Helpdesk."
+		return "Tiket masih berstatus Aktif dan belum ditugaskan ke PIC. Mohon segera lakukan penugasan di Helpdesk."
 	}
 
 	if severity == model.SeverityPeringatan {
@@ -220,7 +221,7 @@ func BuildAlertMessage(sensorName string, value float64, unit string, severity s
 
 	if isReminder {
 		if ticketNumber != "" {
-			sb.WriteString(fmt.Sprintf("🔔 <b>PENGINGAT — Tiket #%s Belum Ditangani</b>\n", ticketNumber))
+			sb.WriteString(fmt.Sprintf("🔔 <b>PENGINGAT — Tiket #%s Belum Ditugaskan</b>\n", ticketNumber))
 		} else {
 			sb.WriteString(fmt.Sprintf("🔔 <b>PENGINGAT — %s</b>\n", sensorName))
 		}
@@ -271,20 +272,22 @@ func BuildAlertMessage(sensorName string, value float64, unit string, severity s
 	return sb.String()
 }
 
-// Ambil seluruh daftar Chat ID dari user aktif yang mengaktifkan notifikasi Telegram
-func getActiveRecipientChatIDs() []string {
-	if database.DB == nil {
-		return nil
-	}
-
-	var users []model.User
-	if err := database.DB.Where("is_active = ? AND is_telegram_enabled = ? AND id_telegram != ''", true, true).Find(&users).Error; err != nil {
-		return nil
+// Saring dan ambil daftar Chat ID unik berdasarkan status aktif, toggle Telegram, dan filter role opsional
+func filterRecipientChatIDs(users []model.User, allowedRoles ...string) []string {
+	roleSet := make(map[string]bool, len(allowedRoles))
+	for _, r := range allowedRoles {
+		roleSet[strings.ToLower(strings.TrimSpace(r))] = true
 	}
 
 	seen := make(map[string]bool)
 	var chatIDs []string
 	for _, u := range users {
+		if !u.IsActive || !u.IsTelegramEnabled {
+			continue
+		}
+		if len(roleSet) > 0 && !roleSet[strings.ToLower(strings.TrimSpace(u.Role))] {
+			continue
+		}
 		target := strings.TrimSpace(u.IDTelegram)
 		if target != "" && target != "-" && !strings.HasPrefix(target, "@") && !seen[target] {
 			seen[target] = true
@@ -294,7 +297,26 @@ func getActiveRecipientChatIDs() []string {
 	return chatIDs
 }
 
-// Kirim notifikasi alert sensor
+// Ambil daftar Chat ID user aktif yang mengaktifkan Telegram (opsional filter role)
+func getActiveRecipientChatIDs(allowedRoles ...string) []string {
+	if database.DB == nil {
+		return nil
+	}
+
+	query := database.DB.Where("is_active = ? AND is_telegram_enabled = ? AND id_telegram != ''", true, true)
+	if len(allowedRoles) > 0 {
+		query = query.Where("role IN ?", allowedRoles)
+	}
+
+	var users []model.User
+	if err := query.Find(&users).Error; err != nil {
+		return nil
+	}
+
+	return filterRecipientChatIDs(users, allowedRoles...)
+}
+
+// Kirim notifikasi alert sensor awal (dilindungi cooldown untuk mencegah spam flapping)
 func SendSensorAlert(sensorName string, value float64, unit string, severity string, minVal, maxVal float64, ticketNumber string, customTitle ...string) {
 	if severity == "Normal" || severity == "" {
 		return
@@ -328,9 +350,38 @@ func SendSensorAlert(sensorName string, value float64, unit string, severity str
 	}
 }
 
-// Kirim pengingat tiket helpdesk OPEN
-func SendReminderAlert(sensorName string, value float64, unit string, severity string, minVal, maxVal float64, ticketNumber string, triggeredAt time.Time, customTitle ...string) error {
+// Kirim notifikasi kondisi sensor berlanjut tiap interval 15 menit seiring pencatatan database
+func SendContinuousSensorAlert(sensorName string, value float64, unit string, severity string, minVal, maxVal float64) {
+	if severity == "Normal" || severity == "" {
+		return
+	}
+
+	now := time.Now()
+	cooldownKey := fmt.Sprintf("%s:%s", sensorName, severity)
+	cooldownMu.Lock()
+	lastSentMap[cooldownKey] = now
+	cooldownMu.Unlock()
+
 	chatIDs := getActiveRecipientChatIDs()
+	if len(chatIDs) == 0 {
+		return
+	}
+	msg := BuildAlertMessage(sensorName, value, unit, severity, minVal, maxVal, "", now, false)
+
+	for _, targetChatID := range chatIDs {
+		cid := targetChatID
+		go func() {
+			err := SendRawMessage(cid, msg)
+			if err != nil {
+				log.Printf("[TELEGRAM] Gagal kirim alert berlanjut (chat_id=%s): %v", cid, err)
+			}
+		}()
+	}
+}
+
+// Kirim pengingat tiket helpdesk OPEN khusus ke Super Admin dan IT Support
+func SendReminderAlert(sensorName string, value float64, unit string, severity string, minVal, maxVal float64, ticketNumber string, triggeredAt time.Time, customTitle ...string) error {
+	chatIDs := getActiveRecipientChatIDs(model.RoleSuperAdmin, model.RoleITSupport)
 	if len(chatIDs) == 0 {
 		return nil
 	}
@@ -342,4 +393,111 @@ func SendReminderAlert(sensorName string, value float64, unit string, severity s
 		}
 	}
 	return lastErr
+}
+
+// Payload notifikasi penugasan dan pengingat tiket khusus PIC terpilih
+type TicketAssignmentAlertPayload struct {
+	TicketNumber string
+	SensorName   string
+	Value        float64
+	Unit         string
+	Severity     string
+	MinVal       float64
+	MaxVal       float64
+	AssignedBy   string
+	Notes        string
+	EventTime    time.Time
+}
+
+// Validasi format Chat ID Telegram agar aman sebelum dikirim
+func isValidTelegramChatID(chatID string) bool {
+	target := strings.TrimSpace(chatID)
+	return target != "" && target != "-" && !strings.HasPrefix(target, "@")
+}
+
+// Format pesan penugasan tiket dan pengingat 15 menit khusus PIC terpilih (HTML)
+func BuildTicketAssignmentMessage(payload TicketAssignmentAlertPayload, isReminder bool) string {
+	loc, _ := time.LoadLocation("Asia/Jakarta")
+	if loc == nil {
+		loc = time.FixedZone("WIB", 7*3600)
+	}
+	eventTime := payload.EventTime
+	if eventTime.IsZero() {
+		eventTime = time.Now()
+	}
+	monthNames := []string{"", "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agt", "Sep", "Okt", "Nov", "Des"}
+	tLocal := eventTime.In(loc)
+	timeStr := fmt.Sprintf("%02d %s %d, %s WIB", tLocal.Day(), monthNames[int(tLocal.Month())], tLocal.Year(), tLocal.Format("15:04"))
+
+	divider := "━━━━━━━━━━━━━━━━━━━━━━"
+	sensorName := strings.TrimSpace(payload.SensorName)
+	if sensorName == "" {
+		sensorName = "Sensor Ruang Server"
+	}
+	severity := strings.TrimSpace(payload.Severity)
+	if severity == "" {
+		severity = model.SeverityKritis
+	}
+	assignedBy := strings.TrimSpace(payload.AssignedBy)
+	if assignedBy == "" {
+		assignedBy = "IT Support"
+	}
+	notes := strings.TrimSpace(payload.Notes)
+
+	statusLabel := formatAlertSeverityLabel(sensorName, severity, payload.Value, payload.MinVal, payload.MaxVal)
+	fieldLabel, fieldValue := formatSensorValueOrCondition(sensorName, payload.Value, payload.Unit)
+
+	var sb strings.Builder
+	if isReminder {
+		sb.WriteString(fmt.Sprintf("🔔 <b>PENGINGAT TUGAS — Tiket #%s Belum Dikerjakan</b>\n", html.EscapeString(payload.TicketNumber)))
+	} else {
+		sb.WriteString(fmt.Sprintf("📋 <b>PENUGASAN HELPDESK — Tiket #%s</b>\n", html.EscapeString(payload.TicketNumber)))
+	}
+
+	sb.WriteString(divider + "\n")
+	sb.WriteString(fmt.Sprintf("<code>Sensor     :</code> %s\n", html.EscapeString(sensorName)))
+	sb.WriteString(fmt.Sprintf("<code>Status     :</code> <b>%s</b>\n", html.EscapeString(statusLabel)))
+	if fieldLabel == "Kondisi" {
+		sb.WriteString(fmt.Sprintf("<code>Kondisi    :</code> <b>%s</b>\n", html.EscapeString(fieldValue)))
+	} else {
+		sb.WriteString(fmt.Sprintf("<code>Nilai      :</code> <b>%s</b>\n", html.EscapeString(fieldValue)))
+	}
+	sb.WriteString(fmt.Sprintf("<code>Ditugaskan :</code> %s\n", html.EscapeString(assignedBy)))
+	sb.WriteString(fmt.Sprintf("<code>Waktu      :</code> %s\n", timeStr))
+	if notes != "" {
+		sb.WriteString(fmt.Sprintf("<code>Catatan    :</code> %s\n", html.EscapeString(notes)))
+	}
+	sb.WriteString(divider + "\n")
+
+	if isReminder {
+		sb.WriteString("Tiket penugasan Anda masih berstatus Aktif dan belum dikerjakan. Mohon segera buka aplikasi SIGMA dan tekan tombol <b>Kerjakan</b>.")
+	} else {
+		sb.WriteString("Anda ditugaskan menangani insiden ini. Mohon segera buka aplikasi SIGMA dan tekan tombol <b>Kerjakan</b>.")
+	}
+
+	return sb.String()
+}
+
+// Kirim notifikasi penugasan tiket langsung ke Chat ID PIC yang ditugaskan
+func SendTicketAssignmentAlert(chatID string, payload TicketAssignmentAlertPayload) error {
+	target := strings.TrimSpace(chatID)
+	if !isValidTelegramChatID(target) {
+		return nil
+	}
+	msg := BuildTicketAssignmentMessage(payload, false)
+	if err := SendRawMessage(target, msg); err != nil {
+		log.Printf("[TELEGRAM] Gagal kirim notifikasi penugasan ke PIC (tiket=%s, chat_id=%s): %v", payload.TicketNumber, target, err)
+		return err
+	}
+	return nil
+}
+
+// Kirim pengingat 15 menit tiket belum dikerjakan ke Chat ID PIC yang ditugaskan
+func SendTicketAssignmentReminder(chatID string, payload TicketAssignmentAlertPayload) error {
+	target := strings.TrimSpace(chatID)
+	if !isValidTelegramChatID(target) {
+		return nil
+	}
+	msg := BuildTicketAssignmentMessage(payload, true)
+	return SendRawMessage(target, msg)
 }

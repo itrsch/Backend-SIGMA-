@@ -2,6 +2,7 @@ package service
 
 import (
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -11,6 +12,11 @@ import (
 )
 
 var GlobalReminderService *TelegramReminderService
+
+const (
+	reminderPrefixAdmin = "admin:"
+	reminderPrefixPIC   = "pic:"
+)
 
 type ReminderItemDetails struct {
 	SensorName  string
@@ -51,16 +57,17 @@ func NewTelegramReminderService(sensorRepo *repository.SensorRepository, sensorS
 	return s
 }
 
-// Registrasi tiket untuk pengingat berkala
+// Registrasi tiket Tahap 1 (belum ditugaskan) untuk pengingat ke Super Admin & IT Support
 func (s *TelegramReminderService) RegisterActiveTicket(ticketNumber, sensorName string, value float64, unit string, severity string, minVal, maxVal float64, triggeredAt time.Time) {
 	if severity != "Kritis" || ticketNumber == "" {
 		return
 	}
+	key := reminderPrefixAdmin + ticketNumber
 	s.lastSentMu.Lock()
 	defer s.lastSentMu.Unlock()
 
-	s.lastSentMap[ticketNumber] = time.Now()
-	s.cachedDetails[ticketNumber] = ReminderItemDetails{
+	s.lastSentMap[key] = time.Now()
+	s.cachedDetails[key] = ReminderItemDetails{
 		SensorName:  sensorName,
 		Value:       value,
 		Unit:        unit,
@@ -69,8 +76,53 @@ func (s *TelegramReminderService) RegisterActiveTicket(ticketNumber, sensorName 
 		MaxVal:      maxVal,
 		TriggeredAt: triggeredAt,
 	}
-	log.Printf("[TELEGRAM] Reminder terdaftar (tiket=%s, sensor=%q, interval=%v)",
+	log.Printf("[TELEGRAM] Reminder Tahap 1 (Admin) terdaftar (tiket=%s, sensor=%q, interval=%v)",
 		ticketNumber, sensorName, s.interval)
+}
+
+// Pindahkan tracking tiket ke Tahap 2 (PIC) setelah Super Admin/IT Support menugaskan PIC
+func (s *TelegramReminderService) RegisterAssignedTicket(ticketNumber string, assignedAt time.Time) {
+	if ticketNumber == "" {
+		return
+	}
+	if assignedAt.IsZero() {
+		assignedAt = time.Now()
+	}
+	adminKey := reminderPrefixAdmin + ticketNumber
+	picKey := reminderPrefixPIC + ticketNumber
+
+	s.lastSentMu.Lock()
+	defer s.lastSentMu.Unlock()
+
+	delete(s.lastSentMap, adminKey)
+	delete(s.cachedDetails, adminKey)
+	s.lastSentMap[picKey] = assignedAt
+
+	log.Printf("[TELEGRAM] Reminder berpindah ke Tahap 2 (PIC) (tiket=%s, interval=%v)",
+		ticketNumber, s.interval)
+}
+
+// Hentikan seluruh tracking reminder tiket saat PIC mulai mengerjakan atau tiket selesai
+func (s *TelegramReminderService) ClearTicketReminder(ticketNumber string) {
+	if ticketNumber == "" {
+		return
+	}
+	adminKey := reminderPrefixAdmin + ticketNumber
+	picKey := reminderPrefixPIC + ticketNumber
+
+	s.lastSentMu.Lock()
+	defer s.lastSentMu.Unlock()
+
+	_, hadAdmin := s.lastSentMap[adminKey]
+	_, hadPIC := s.lastSentMap[picKey]
+	delete(s.lastSentMap, adminKey)
+	delete(s.cachedDetails, adminKey)
+	delete(s.lastSentMap, picKey)
+	delete(s.cachedDetails, picKey)
+
+	if hadAdmin || hadPIC {
+		log.Printf("[TELEGRAM] Reminder tiket dihentikan (tiket=%s mulai dikerjakan/selesai)", ticketNumber)
+	}
 }
 
 // Menjalankan worker pengingat
@@ -98,32 +150,41 @@ func (s *TelegramReminderService) Stop() {
 }
 
 func (s *TelegramReminderService) checkAndSendReminders() {
+	if s.sensorRepo == nil {
+		return
+	}
+	now := time.Now()
+	s.checkUnassignedAdminReminders(now)
+	s.checkAssignedPICReminders(now)
+}
+
+// Tahap 1: Pengingat tiket belum ditugaskan khusus ke Super Admin & IT Support
+func (s *TelegramReminderService) checkUnassignedAdminReminders(now time.Time) {
 	openTickets, err := s.sensorRepo.GetOpenHighSeverityTickets()
 	if err != nil {
-		log.Printf("[TELEGRAM] Gagal memuat tiket aktif: %v", err)
+		log.Printf("[TELEGRAM] Gagal memuat tiket Tahap 1 (Admin): %v", err)
 		return
 	}
 
 	openSet := make(map[string]bool)
-	now := time.Now()
 
 	for _, t := range openTickets {
-		openSet[t.TicketNumber] = true
+		key := reminderPrefixAdmin + t.TicketNumber
+		openSet[key] = true
 
 		s.lastSentMu.Lock()
-		lastSent, exists := s.lastSentMap[t.TicketNumber]
+		lastSent, exists := s.lastSentMap[key]
 		if !exists {
 			lastSent = t.CreatedAt
-			s.lastSentMap[t.TicketNumber] = lastSent
+			s.lastSentMap[key] = lastSent
 		}
 
-		timeSinceLast := now.Sub(lastSent)
-		if timeSinceLast < s.interval {
+		if now.Sub(lastSent) < s.interval {
 			s.lastSentMu.Unlock()
 			continue
 		}
 
-		details, hasCached := s.cachedDetails[t.TicketNumber]
+		details, hasCached := s.cachedDetails[key]
 		s.lastSentMu.Unlock()
 
 		sensorName := t.SensorName
@@ -143,61 +204,144 @@ func (s *TelegramReminderService) checkAndSendReminders() {
 			maxVal = details.MaxVal
 			triggeredAt = details.TriggeredAt
 		} else {
-			switch t.SensorType {
-			case "Suhu":
-				unit = "°C"
-				if severity == "Kritis" {
-					minVal = 30.0
-					maxVal = 100.0
-				} else {
-					minVal = 27.0
-					maxVal = 29.0
-				}
-			case "Kelembapan":
-				unit = "%"
-				if value <= 29.0 {
-					minVal = 0.0
-					maxVal = 29.0
-				} else {
-					minVal = 71.0
-					maxVal = 100.0
-				}
-			default:
-				unit = ""
-				minVal = 0.0
-				maxVal = 0.0
-			}
+			unit, minVal, maxVal = inferSensorReminderDisplay(t.SensorType, severity, value)
 		}
 
-		// Pastikan tiket masih OPEN
+		// Pastikan tiket masih OPEN dan belum ditugaskan
 		stillOpen, err := s.sensorRepo.IsTicketStillOpen(t.TicketNumber)
 		if err != nil || !stillOpen {
 			s.lastSentMu.Lock()
-			delete(s.lastSentMap, t.TicketNumber)
-			delete(s.cachedDetails, t.TicketNumber)
+			delete(s.lastSentMap, key)
+			delete(s.cachedDetails, key)
 			s.lastSentMu.Unlock()
 			continue
 		}
 
 		err = telegram.SendReminderAlert(sensorName, value, unit, severity, minVal, maxVal, t.TicketNumber, triggeredAt)
 		if err != nil {
-			log.Printf("[TELEGRAM] Gagal kirim reminder (tiket=%s): %v", t.TicketNumber, err)
+			log.Printf("[TELEGRAM] Gagal kirim reminder tiket Tahap 1 (tiket=%s): %v", t.TicketNumber, err)
 		} else {
 			s.lastSentMu.Lock()
-			s.lastSentMap[t.TicketNumber] = time.Now()
+			s.lastSentMap[key] = time.Now()
 			s.lastSentMu.Unlock()
-			log.Printf("[TELEGRAM] Reminder terkirim (tiket=%s, sensor=%q, severity=%s)", t.TicketNumber, sensorName, severity)
+			log.Printf("[TELEGRAM] Reminder tiket terkirim ke Super Admin/IT Support (tiket=%s, sensor=%q, severity=%s)", t.TicketNumber, sensorName, severity)
 		}
 	}
 
-	// Hapus tiket yang sudah tidak OPEN dari tracking
+	// Bersihkan tracking Tahap 1 untuk tiket yang sudah ditugaskan atau selesai
 	s.lastSentMu.Lock()
-	for ticketNum := range s.lastSentMap {
-		if !openSet[ticketNum] {
-			delete(s.lastSentMap, ticketNum)
-			delete(s.cachedDetails, ticketNum)
-			log.Printf("[TELEGRAM] Reminder dihentikan (tiket=%s selesai)", ticketNum)
+	for key := range s.lastSentMap {
+		if strings.HasPrefix(key, reminderPrefixAdmin) && !openSet[key] {
+			delete(s.lastSentMap, key)
+			delete(s.cachedDetails, key)
+			ticketNum := strings.TrimPrefix(key, reminderPrefixAdmin)
+			log.Printf("[TELEGRAM] Reminder Tahap 1 dihentikan (tiket=%s sudah ditugaskan/selesai)", ticketNum)
 		}
 	}
 	s.lastSentMu.Unlock()
+}
+
+// Tahap 2: Pengingat tiket sudah ditugaskan namun PIC belum menekan tombol Kerjakan
+func (s *TelegramReminderService) checkAssignedPICReminders(now time.Time) {
+	assignedTickets, err := s.sensorRepo.GetAssignedPendingTickets()
+	if err != nil {
+		log.Printf("[TELEGRAM] Gagal memuat tiket Tahap 2 (PIC): %v", err)
+		return
+	}
+
+	activePICSet := make(map[string]bool)
+
+	for _, t := range assignedTickets {
+		key := reminderPrefixPIC + t.TicketNumber
+		activePICSet[key] = true
+
+		baseline := t.CreatedAt
+		if t.AssignedAt != nil && !t.AssignedAt.IsZero() {
+			baseline = *t.AssignedAt
+		}
+
+		s.lastSentMu.Lock()
+		lastSent, exists := s.lastSentMap[key]
+		if !exists {
+			lastSent = baseline
+			s.lastSentMap[key] = lastSent
+		}
+
+		if now.Sub(lastSent) < s.interval {
+			s.lastSentMu.Unlock()
+			continue
+		}
+		s.lastSentMu.Unlock()
+
+		// Pastikan tiket masih menunggu PIC menekan tombol Kerjakan
+		stillPending, err := s.sensorRepo.IsAssignedTicketStillPending(t.TicketNumber)
+		if err != nil || !stillPending {
+			s.lastSentMu.Lock()
+			delete(s.lastSentMap, key)
+			s.lastSentMu.Unlock()
+			continue
+		}
+
+		// Lewati pengiriman dengan aman jika PIC tidak aktif atau tidak mengaktifkan Telegram
+		chatID := strings.TrimSpace(t.PICTelegramID)
+		if !t.PICIsActive || !t.PICTelegramActive || chatID == "" || chatID == "-" || strings.HasPrefix(chatID, "@") {
+			s.lastSentMu.Lock()
+			s.lastSentMap[key] = now
+			s.lastSentMu.Unlock()
+			continue
+		}
+
+		unit, minVal, maxVal := inferSensorReminderDisplay(t.SensorType, t.AlarmLevel, t.Value)
+		payload := telegram.TicketAssignmentAlertPayload{
+			TicketNumber: t.TicketNumber,
+			SensorName:   t.SensorName,
+			Value:        t.Value,
+			Unit:         unit,
+			Severity:     t.AlarmLevel,
+			MinVal:       minVal,
+			MaxVal:       maxVal,
+			AssignedBy:   t.AssignedByName,
+			Notes:        t.ResolutionNotes,
+			EventTime:    baseline,
+		}
+
+		if err := telegram.SendTicketAssignmentReminder(chatID, payload); err != nil {
+			log.Printf("[TELEGRAM] Gagal kirim reminder tiket Tahap 2 ke PIC (tiket=%s, pic=%q): %v", t.TicketNumber, t.PICName, err)
+		} else {
+			s.lastSentMu.Lock()
+			s.lastSentMap[key] = time.Now()
+			s.lastSentMu.Unlock()
+			log.Printf("[TELEGRAM] Reminder tiket terkirim ke PIC %q (tiket=%s, sensor=%q)", t.PICName, t.TicketNumber, t.SensorName)
+		}
+	}
+
+	// Bersihkan tracking Tahap 2 untuk tiket yang sudah mulai dikerjakan atau selesai
+	s.lastSentMu.Lock()
+	for key := range s.lastSentMap {
+		if strings.HasPrefix(key, reminderPrefixPIC) && !activePICSet[key] {
+			delete(s.lastSentMap, key)
+			delete(s.cachedDetails, key)
+			ticketNum := strings.TrimPrefix(key, reminderPrefixPIC)
+			log.Printf("[TELEGRAM] Reminder Tahap 2 (PIC) dihentikan (tiket=%s sedang dikerjakan/selesai)", ticketNum)
+		}
+	}
+	s.lastSentMu.Unlock()
+}
+
+// Helper penentuan satuan dan rentang default jika detail belum ada di cache memori
+func inferSensorReminderDisplay(sensorType, severity string, value float64) (string, float64, float64) {
+	switch sensorType {
+	case "Suhu":
+		if severity == "Kritis" {
+			return "°C", 30.0, 100.0
+		}
+		return "°C", 27.0, 29.0
+	case "Kelembapan":
+		if value <= 29.0 {
+			return "%", 0.0, 29.0
+		}
+		return "%", 71.0, 100.0
+	default:
+		return "", 0.0, 0.0
+	}
 }
