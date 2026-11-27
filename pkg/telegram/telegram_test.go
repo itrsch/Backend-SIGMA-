@@ -35,8 +35,8 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         29,
 			ticketNumber:   "",
 			isReminder:     false,
-			mustContain:    []string{"PERINGATAN — Suhu Ruang Server", "28.2 °C", "25 Nov 2026, 11:20 WIB"},
-			mustNotContain: []string{"Batas:", "Ambang Batas", "Tiket", "Judul"},
+			mustContain:    []string{"⚠️ <b>PERINGATAN</b>", "<code>Sensor  :</code> Suhu Ruang Server", "<code>Status  :</code> <b>Peringatan</b>", "<code>Kondisi :</code> <b>Suhu pada ruang server mencapai 28.2 °C</b>", "25 Nov 2026, 11:20 WIB"},
+			mustNotContain: []string{"Batas:", "Ambang Batas", "Tiket", "Judul", "Nilai"},
 		},
 		{
 			name:           "Suhu Rak Server Kritis",
@@ -48,8 +48,8 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         100,
 			ticketNumber:   "TKT-01",
 			isReminder:     false,
-			mustContain:    []string{"ALARM KRITIS — Suhu Rak Server", "32.5 °C", "#TKT-01"},
-			mustNotContain: []string{"Batas:", "Ambang Batas", "Judul"},
+			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Suhu Rak Server", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Suhu pada rak server mencapai 32.5 °C</b>", "#TKT-01"},
+			mustNotContain: []string{"Batas:", "Ambang Batas", "Judul", "Nilai"},
 		},
 		{
 			name:           "Kelembapan Ruang Server Peringatan Kering",
@@ -61,8 +61,8 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         39,
 			ticketNumber:   "",
 			isReminder:     false,
-			mustContain:    []string{"PERINGATAN — Kelembapan Ruang Server", "Peringatan (Cenderung Kering)", "35%"},
-			mustNotContain: []string{"Batas:", "Tiket"},
+			mustContain:    []string{"⚠️ <b>PERINGATAN</b>", "<code>Sensor  :</code> Kelembapan Ruang Server", "<code>Status  :</code> <b>Peringatan</b>", "<code>Kondisi :</code> <b>Kelembapan pada ruang server mencapai 35 %</b>"},
+			mustNotContain: []string{"Batas:", "Tiket", "Cenderung Kering", "Nilai"},
 		},
 		{
 			name:           "Kelembapan Rak Server Kritis Lembap",
@@ -74,8 +74,8 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         100,
 			ticketNumber:   "TKT-02",
 			isReminder:     false,
-			mustContain:    []string{"ALARM KRITIS — Kelembapan Rak Server", "Kritis (Terlalu Lembap)", "75%", "#TKT-02"},
-			mustNotContain: []string{"Batas:", "%RH"},
+			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Kelembapan Rak Server", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Kelembapan pada rak server mencapai 75 %</b>", "#TKT-02"},
+			mustNotContain: []string{"Batas:", "%RH", "Terlalu Lembap", "Nilai"},
 		},
 		{
 			name:           "Pintu Ruang Server Peringatan",
@@ -87,8 +87,8 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         100,
 			ticketNumber:   "",
 			isReminder:     false,
-			mustContain:    []string{"PERINGATAN — Pintu Ruang Server", "Pintu ruang server terbuka terlalu lama"},
-			mustNotContain: []string{"1.00", "Batas:", "Tiket"},
+			mustContain:    []string{"⚠️ <b>PERINGATAN</b>", "<code>Sensor  :</code> Pintu Ruang Server", "<code>Status  :</code> <b>Peringatan</b>", "<code>Kondisi :</code> <b>Pintu pada ruang server kebuka</b>"},
+			mustNotContain: []string{"1.00", "Batas:", "Tiket", "terlalu lama"},
 		},
 		{
 			name:           "Deteksi Gerakan Kritis",
@@ -100,8 +100,8 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         1,
 			ticketNumber:   "TKT-03",
 			isReminder:     false,
-			mustContain:    []string{"ALARM KRITIS — Deteksi Gerakan", "Terdeteksi pergerakan di ruang server", "#TKT-03"},
-			mustNotContain: []string{"1.00", "Batas:"},
+			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Deteksi Gerakan", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Terdeteksi gerakan pada ruang server</b>", "#TKT-03"},
+			mustNotContain: []string{"1.00", "Batas:", "pergerakan di"},
 		},
 		{
 			name:           "Deteksi Getaran Kritis",
@@ -113,7 +113,7 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         100,
 			ticketNumber:   "TKT-04",
 			isReminder:     false,
-			mustContain:    []string{"ALARM KRITIS — Deteksi Getaran", "Terdeteksi getaran di ruang server", "#TKT-04"},
+			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Deteksi Getaran", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Terdeteksi getaran pada ruang server</b>", "#TKT-04"},
 			mustNotContain: []string{"1.00", "Batas:"},
 		},
 		{
@@ -126,7 +126,7 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         1,
 			ticketNumber:   "TKT-05",
 			isReminder:     false,
-			mustContain:    []string{"ALARM KRITIS — Deteksi Asap", "Terdeteksi asap di ruang server", "DARURAT!", "#TKT-05"},
+			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Deteksi Asap", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Terdeteksi asap pada ruang server</b>", "DARURAT!", "#TKT-05"},
 			mustNotContain: []string{"1.00", "Batas:"},
 		},
 		{
@@ -139,7 +139,7 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         1,
 			ticketNumber:   "TKT-06",
 			isReminder:     false,
-			mustContain:    []string{"ALARM KRITIS — Deteksi Kebocoran Air", "Terdeteksi kebocoran air di ruang server", "DARURAT!", "#TKT-06"},
+			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Deteksi Kebocoran Air", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Terdeteksi kebocoran air pada ruang server</b>", "DARURAT!", "#TKT-06"},
 			mustNotContain: []string{"1.00", "Batas:"},
 		},
 		{
@@ -152,8 +152,8 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         100,
 			ticketNumber:   "",
 			isReminder:     false,
-			mustContain:    []string{"ALARM KRITIS — Suhu Ruang Server", "32 °C", "25 Nov 2026, 11:20 WIB"},
-			mustNotContain: []string{"Batas:", "Tiket", "PENGINGAT"},
+			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Suhu Ruang Server", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Suhu pada ruang server mencapai 32 °C</b>", "25 Nov 2026, 11:20 WIB"},
+			mustNotContain: []string{"Batas:", "Tiket", "PENGINGAT", "Nilai"},
 		},
 		{
 			name:           "Pengingat 15 Menit Tiket Kritis Belum Ditugaskan",
@@ -165,8 +165,60 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         100,
 			ticketNumber:   "TKT-01",
 			isReminder:     true,
-			mustContain:    []string{"PENGINGAT — Tiket #TKT-01 Belum Ditugaskan", "Suhu Ruang Server", "32.5 °C", "belum ditugaskan ke PIC"},
-			mustNotContain: []string{"Batas:", "Ambang Batas", "[🔔Pengingat!]"},
+			mustContain:    []string{"PENGINGAT — Tiket #TKT-01 Belum Ditugaskan", "<code>Sensor  :</code> Suhu Ruang Server", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Suhu pada ruang server mencapai 32.5 °C</b>", "belum ditugaskan ke PIC"},
+			mustNotContain: []string{"Batas:", "Ambang Batas", "[🔔Pengingat!]", "Nilai"},
+		},
+		{
+			name:           "Pemulihan Normal Suhu Ruang Server Minimalis",
+			sensorName:     "Suhu Ruang Server",
+			value:          23.5,
+			unit:           "°C",
+			severity:       model.SeverityNormal,
+			minVal:         0,
+			maxVal:         26,
+			ticketNumber:   "",
+			isReminder:     false,
+			mustContain:    []string{"✅ <b>KONDISI PULIH NORMAL</b>", "<code>Sensor  :</code> Suhu Ruang Server", "<code>Status  :</code> <b>Normal</b>", "<code>Kondisi :</code> <b>Suhu pada ruang server normal (23.5 °C)</b>", "25 Nov 2026, 11:20 WIB"},
+			mustNotContain: []string{"Tiket", "Kondisi fisik", "verifikasi", "Helpdesk", "ALARM", "PERINGATAN", "Nilai"},
+		},
+		{
+			name:           "Pemulihan Normal Kelembapan Ruang Server Minimalis",
+			sensorName:     "Kelembapan Ruang Server",
+			value:          50,
+			unit:           "%",
+			severity:       model.SeverityNormal,
+			minVal:         0,
+			maxVal:         0,
+			ticketNumber:   "",
+			isReminder:     false,
+			mustContain:    []string{"✅ <b>KONDISI PULIH NORMAL</b>", "<code>Sensor  :</code> Kelembapan Ruang Server", "<code>Status  :</code> <b>Normal</b>", "<code>Kondisi :</code> <b>Kelembapan pada ruang server normal (50 %)</b>", "25 Nov 2026, 11:20 WIB"},
+			mustNotContain: []string{"Tiket", "Helpdesk", "Nilai"},
+		},
+		{
+			name:           "Pemulihan Normal Pintu Ruang Server Minimalis",
+			sensorName:     "Pintu Ruang Server",
+			value:          0,
+			unit:           "Boolean",
+			severity:       model.SeverityNormal,
+			minVal:         0,
+			maxVal:         4,
+			ticketNumber:   "",
+			isReminder:     false,
+			mustContain:    []string{"✅ <b>KONDISI PULIH NORMAL</b>", "<code>Sensor  :</code> Pintu Ruang Server", "<code>Status  :</code> <b>Normal</b>", "<code>Kondisi :</code> <b>Pintu pada ruang server tertutup</b>", "25 Nov 2026, 11:20 WIB"},
+			mustNotContain: []string{"Tiket", "0.00", "Kondisi fisik", "Helpdesk", "rapat"},
+		},
+		{
+			name:           "Pemulihan Normal Deteksi Asap Minimalis",
+			sensorName:     "Deteksi Asap",
+			value:          0,
+			unit:           "Boolean",
+			severity:       model.SeverityNormal,
+			minVal:         0,
+			maxVal:         0,
+			ticketNumber:   "",
+			isReminder:     false,
+			mustContain:    []string{"✅ <b>KONDISI PULIH NORMAL</b>", "<code>Sensor  :</code> Deteksi Asap", "<code>Status  :</code> <b>Normal</b>", "<code>Kondisi :</code> <b>Tidak terdeteksi asap pada ruang server</b>"},
+			mustNotContain: []string{"Tiket", "0.00", "Helpdesk"},
 		},
 	}
 
@@ -234,17 +286,22 @@ func TestBuildTicketAssignmentMessage(t *testing.T) {
 
 	for _, want := range []string{
 		"PENUGASAN HELPDESK — Tiket #TKT-01",
-		"Suhu Ruang Server",
-		"31 °C",
+		"<code>Sensor     :</code> Suhu Ruang Server",
+		"<code>Status     :</code> <b>Kritis</b>",
+		"<code>Kondisi    :</code> <b>Suhu pada ruang server mencapai 31 °C</b>",
 		"Agung Sunaryo, S.Kom",
 		"27 Nov 2026, 09:02 WIB",
 		"Catatan",
 		"Cek AC karena suhu &gt; 30 &amp; &lt; 35",
+		"website SIGMA",
 		"tekan tombol <b>Kerjakan</b>",
 	} {
 		if !strings.Contains(msgWithNotes, want) {
 			t.Errorf("pesan penugasan diharapkan memuat %q, hasilnya:\n%s", want, msgWithNotes)
 		}
+	}
+	if strings.Contains(msgWithNotes, "aplikasi SIGMA") {
+		t.Errorf("pesan penugasan tidak boleh menyebut aplikasi SIGMA, hasilnya:\n%s", msgWithNotes)
 	}
 
 	// 2. Notifikasi penugasan sensor biner tanpa catatan opsional
@@ -261,8 +318,9 @@ func TestBuildTicketAssignmentMessage(t *testing.T) {
 
 	for _, want := range []string{
 		"PENUGASAN HELPDESK — Tiket #TKT-02",
-		"Kondisi",
-		"Terdeteksi pergerakan di ruang server",
+		"<code>Sensor     :</code> Deteksi Gerakan",
+		"<code>Status     :</code> <b>Kritis</b>",
+		"<code>Kondisi    :</code> <b>Terdeteksi gerakan pada ruang server</b>",
 		"Nabil",
 	} {
 		if !strings.Contains(msgBinaryNoNotes, want) {

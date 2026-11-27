@@ -15,6 +15,7 @@ import (
 	"server-room-auth/internal/config"
 	"server-room-auth/internal/model"
 	"server-room-auth/pkg/database"
+	"server-room-auth/pkg/utils"
 )
 
 var (
@@ -114,57 +115,24 @@ func formatCleanFloat(val float64) string {
 	return s
 }
 
-// Ambil label status dengan arah penyimpangan khusus sensor Kelembapan
-func formatAlertSeverityLabel(sensorName, severity string, value, minVal, maxVal float64) string {
-	if sensorName == "Kelembapan Ruang Server" || sensorName == "Kelembapan Rak Server" {
-		isLow := (maxVal > 0 && maxVal <= 45) || (minVal == 0 && maxVal > 0 && maxVal < 40) || value < 40
-		isHigh := minVal >= 55 || value > 60
-		if severity == model.SeverityKritis {
-			if isLow {
-				return "Kritis (Terlalu Kering)"
+// Ambil kalimat kondisi sensor dari sumber tunggal (telemetry_message.go)
+func formatSensorCondition(sensorName, severity string, value float64, unit string) string {
+	if severity == model.SeverityNormal {
+		baseMsg := utils.GetNormalTelemetryMessage(sensorName, true)
+		switch sensorName {
+		case "Suhu Ruang Server", "Suhu Rak Server":
+			u := strings.TrimSpace(unit)
+			if u == "" {
+				u = "°C"
 			}
-			if isHigh {
-				return "Kritis (Terlalu Lembap)"
-			}
-		} else if severity == model.SeverityPeringatan {
-			if isLow {
-				return "Peringatan (Cenderung Kering)"
-			}
-			if isHigh {
-				return "Peringatan (Cenderung Lembap)"
-			}
+			return fmt.Sprintf("%s (%s %s)", baseMsg, formatCleanFloat(value), u)
+		case "Kelembapan Ruang Server", "Kelembapan Rak Server":
+			return fmt.Sprintf("%s (%s %%)", baseMsg, formatCleanFloat(value))
+		default:
+			return baseMsg
 		}
 	}
-	return severity
-}
-
-// Format tampilan nilai angka atau teks kondisi sensor
-func formatSensorValueOrCondition(sensorName string, value float64, unit string) (string, string) {
-	switch sensorName {
-	case "Suhu Ruang Server", "Suhu Rak Server":
-		u := strings.TrimSpace(unit)
-		if u == "" {
-			u = "°C"
-		}
-		return "Nilai", fmt.Sprintf("%s %s", formatCleanFloat(value), u)
-	case "Kelembapan Ruang Server", "Kelembapan Rak Server":
-		return "Nilai", fmt.Sprintf("%s%%", formatCleanFloat(value))
-	case "Pintu Ruang Server":
-		return "Kondisi", "Pintu ruang server terbuka terlalu lama"
-	case "Deteksi Gerakan":
-		return "Kondisi", "Terdeteksi pergerakan di ruang server"
-	case "Deteksi Getaran":
-		return "Kondisi", "Terdeteksi getaran di ruang server"
-	case "Deteksi Asap":
-		return "Kondisi", "Terdeteksi asap di ruang server"
-	case "Deteksi Kebocoran Air":
-		return "Kondisi", "Terdeteksi kebocoran air di ruang server"
-	default:
-		if unit == "" || strings.EqualFold(unit, "boolean") {
-			return "Kondisi", "Terdeteksi aktif"
-		}
-		return "Nilai", fmt.Sprintf("%s %s", formatCleanFloat(value), unit)
-	}
+	return utils.GenerateTelemetryMessage(sensorName, "", value, 0)
 }
 
 // Ambil pesan tindakan singkat di bagian bawah notifikasi
@@ -213,30 +181,22 @@ func BuildAlertMessage(sensorName string, value float64, unit string, severity s
 	timeStr := fmt.Sprintf("%02d %s %d, %s WIB", tLocal.Day(), monthNames[int(tLocal.Month())], tLocal.Year(), tLocal.Format("15:04"))
 
 	divider := "━━━━━━━━━━━━━━━━━━━━━━"
-	statusLabel := formatAlertSeverityLabel(sensorName, severity, value, minVal, maxVal)
-	fieldLabel, fieldValue := formatSensorValueOrCondition(sensorName, value, unit)
+	conditionText := formatSensorCondition(sensorName, severity, value, unit)
 	footer := buildAlertActionFooter(sensorName, severity, isReminder)
 
 	var sb strings.Builder
 
 	if isReminder {
 		if ticketNumber != "" {
-			sb.WriteString(fmt.Sprintf("🔔 <b>PENGINGAT — Tiket #%s Belum Ditugaskan</b>\n", ticketNumber))
+			sb.WriteString(fmt.Sprintf("🔔 <b>PENGINGAT — Tiket #%s Belum Ditugaskan</b>\n", html.EscapeString(ticketNumber)))
 		} else {
-			sb.WriteString(fmt.Sprintf("🔔 <b>PENGINGAT — %s</b>\n", sensorName))
+			sb.WriteString("🔔 <b>PENGINGAT</b>\n")
 		}
 		sb.WriteString(divider + "\n")
-		if fieldLabel == "Kondisi" {
-			sb.WriteString(fmt.Sprintf("<code>Sensor  :</code> %s\n", sensorName))
-			sb.WriteString(fmt.Sprintf("<code>Status  :</code> <b>%s</b>\n", statusLabel))
-			sb.WriteString(fmt.Sprintf("<code>Kondisi :</code> <b>%s</b>\n", fieldValue))
-			sb.WriteString(fmt.Sprintf("<code>Waktu   :</code> %s\n", timeStr))
-		} else {
-			sb.WriteString(fmt.Sprintf("<code>Sensor :</code> %s\n", sensorName))
-			sb.WriteString(fmt.Sprintf("<code>Status :</code> <b>%s</b>\n", statusLabel))
-			sb.WriteString(fmt.Sprintf("<code>Nilai  :</code> <b>%s</b>\n", fieldValue))
-			sb.WriteString(fmt.Sprintf("<code>Waktu  :</code> %s\n", timeStr))
-		}
+		sb.WriteString(fmt.Sprintf("<code>Sensor  :</code> %s\n", html.EscapeString(sensorName)))
+		sb.WriteString(fmt.Sprintf("<code>Status  :</code> <b>%s</b>\n", html.EscapeString(severity)))
+		sb.WriteString(fmt.Sprintf("<code>Kondisi :</code> <b>%s</b>\n", html.EscapeString(conditionText)))
+		sb.WriteString(fmt.Sprintf("<code>Waktu   :</code> %s\n", timeStr))
 		sb.WriteString(divider + "\n")
 		sb.WriteString(footer)
 		return sb.String()
@@ -244,31 +204,27 @@ func BuildAlertMessage(sensorName string, value float64, unit string, severity s
 
 	switch severity {
 	case model.SeverityKritis:
-		sb.WriteString(fmt.Sprintf("🚨 <b>ALARM KRITIS — %s</b>\n", sensorName))
+		sb.WriteString("🚨 <b>ALARM KRITIS</b>\n")
 	case model.SeverityPeringatan:
-		sb.WriteString(fmt.Sprintf("⚠️ <b>PERINGATAN — %s</b>\n", sensorName))
+		sb.WriteString("⚠️ <b>PERINGATAN</b>\n")
+	case model.SeverityNormal:
+		sb.WriteString("✅ <b>KONDISI PULIH NORMAL</b>\n")
 	default:
-		sb.WriteString(fmt.Sprintf("📢 <b>NOTIFIKASI — %s</b>\n", sensorName))
+		sb.WriteString("📢 <b>NOTIFIKASI</b>\n")
 	}
 
 	sb.WriteString(divider + "\n")
-	if fieldLabel == "Kondisi" {
-		sb.WriteString(fmt.Sprintf("<code>Status  :</code> <b>%s</b>\n", statusLabel))
-		sb.WriteString(fmt.Sprintf("<code>Kondisi :</code> <b>%s</b>\n", fieldValue))
-		sb.WriteString(fmt.Sprintf("<code>Waktu   :</code> %s\n", timeStr))
-		if ticketNumber != "" {
-			sb.WriteString(fmt.Sprintf("<code>Tiket   :</code> <code>#%s</code> (Aktif)\n", ticketNumber))
-		}
-	} else {
-		sb.WriteString(fmt.Sprintf("<code>Status :</code> <b>%s</b>\n", statusLabel))
-		sb.WriteString(fmt.Sprintf("<code>Nilai  :</code> <b>%s</b>\n", fieldValue))
-		sb.WriteString(fmt.Sprintf("<code>Waktu  :</code> %s\n", timeStr))
-		if ticketNumber != "" {
-			sb.WriteString(fmt.Sprintf("<code>Tiket  :</code> <code>#%s</code> (Aktif)\n", ticketNumber))
-		}
+	sb.WriteString(fmt.Sprintf("<code>Sensor  :</code> %s\n", html.EscapeString(sensorName)))
+	sb.WriteString(fmt.Sprintf("<code>Status  :</code> <b>%s</b>\n", html.EscapeString(severity)))
+	sb.WriteString(fmt.Sprintf("<code>Kondisi :</code> <b>%s</b>\n", html.EscapeString(conditionText)))
+	sb.WriteString(fmt.Sprintf("<code>Waktu   :</code> %s\n", timeStr))
+	if ticketNumber != "" && severity != model.SeverityNormal {
+		sb.WriteString(fmt.Sprintf("<code>Tiket   :</code> <code>#%s</code> (Aktif)\n", html.EscapeString(ticketNumber)))
 	}
 	sb.WriteString(divider + "\n")
-	sb.WriteString(footer)
+	if severity != model.SeverityNormal && footer != "" {
+		sb.WriteString(footer)
+	}
 	return sb.String()
 }
 
@@ -379,6 +335,33 @@ func SendContinuousSensorAlert(sensorName string, value float64, unit string, se
 	}
 }
 
+// Kirim notifikasi pemulihan normal sensor murni (format minimalis 3 baris diapit divider)
+func SendSensorRecoveryAlert(sensorName string, value float64, unit string) {
+	now := time.Now()
+
+	// Reset cooldown bahaya sebelumnya agar anomali baru di masa depan langsung terkirim seketika
+	cooldownMu.Lock()
+	delete(lastSentMap, fmt.Sprintf("%s:%s", sensorName, model.SeverityKritis))
+	delete(lastSentMap, fmt.Sprintf("%s:%s", sensorName, model.SeverityPeringatan))
+	cooldownMu.Unlock()
+
+	chatIDs := getActiveRecipientChatIDs()
+	if len(chatIDs) == 0 {
+		return
+	}
+	msg := BuildAlertMessage(sensorName, value, unit, model.SeverityNormal, 0, 0, "", now, false)
+
+	for _, targetChatID := range chatIDs {
+		cid := targetChatID
+		go func() {
+			err := SendRawMessage(cid, msg)
+			if err != nil {
+				log.Printf("[TELEGRAM] Gagal kirim recovery alert (chat_id=%s): %v", cid, err)
+			}
+		}()
+	}
+}
+
 // Kirim pengingat tiket helpdesk OPEN khusus ke Super Admin dan IT Support
 func SendReminderAlert(sensorName string, value float64, unit string, severity string, minVal, maxVal float64, ticketNumber string, triggeredAt time.Time, customTitle ...string) error {
 	chatIDs := getActiveRecipientChatIDs(model.RoleSuperAdmin, model.RoleITSupport)
@@ -444,8 +427,7 @@ func BuildTicketAssignmentMessage(payload TicketAssignmentAlertPayload, isRemind
 	}
 	notes := strings.TrimSpace(payload.Notes)
 
-	statusLabel := formatAlertSeverityLabel(sensorName, severity, payload.Value, payload.MinVal, payload.MaxVal)
-	fieldLabel, fieldValue := formatSensorValueOrCondition(sensorName, payload.Value, payload.Unit)
+	conditionText := formatSensorCondition(sensorName, severity, payload.Value, payload.Unit)
 
 	var sb strings.Builder
 	if isReminder {
@@ -456,12 +438,8 @@ func BuildTicketAssignmentMessage(payload TicketAssignmentAlertPayload, isRemind
 
 	sb.WriteString(divider + "\n")
 	sb.WriteString(fmt.Sprintf("<code>Sensor     :</code> %s\n", html.EscapeString(sensorName)))
-	sb.WriteString(fmt.Sprintf("<code>Status     :</code> <b>%s</b>\n", html.EscapeString(statusLabel)))
-	if fieldLabel == "Kondisi" {
-		sb.WriteString(fmt.Sprintf("<code>Kondisi    :</code> <b>%s</b>\n", html.EscapeString(fieldValue)))
-	} else {
-		sb.WriteString(fmt.Sprintf("<code>Nilai      :</code> <b>%s</b>\n", html.EscapeString(fieldValue)))
-	}
+	sb.WriteString(fmt.Sprintf("<code>Status     :</code> <b>%s</b>\n", html.EscapeString(severity)))
+	sb.WriteString(fmt.Sprintf("<code>Kondisi    :</code> <b>%s</b>\n", html.EscapeString(conditionText)))
 	sb.WriteString(fmt.Sprintf("<code>Ditugaskan :</code> %s\n", html.EscapeString(assignedBy)))
 	sb.WriteString(fmt.Sprintf("<code>Waktu      :</code> %s\n", timeStr))
 	if notes != "" {
@@ -470,9 +448,9 @@ func BuildTicketAssignmentMessage(payload TicketAssignmentAlertPayload, isRemind
 	sb.WriteString(divider + "\n")
 
 	if isReminder {
-		sb.WriteString("Tiket penugasan Anda masih berstatus Aktif dan belum dikerjakan. Mohon segera buka aplikasi SIGMA dan tekan tombol <b>Kerjakan</b>.")
+		sb.WriteString("Tiket penugasan Anda masih berstatus Aktif dan belum dikerjakan. Mohon segera buka website SIGMA dan tekan tombol <b>Kerjakan</b>.")
 	} else {
-		sb.WriteString("Anda ditugaskan menangani insiden ini. Mohon segera buka aplikasi SIGMA dan tekan tombol <b>Kerjakan</b>.")
+		sb.WriteString("Anda ditugaskan menangani insiden ini. Mohon segera buka website SIGMA dan tekan tombol <b>Kerjakan</b>.")
 	}
 
 	return sb.String()

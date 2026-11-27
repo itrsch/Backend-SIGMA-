@@ -526,6 +526,9 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 
 		log.Printf("[PEMULIHAN NORMAL] Sensor '%s' pulih ke Normal dari '%s' (nilai: %.2f)",
 			sensor.SensorName, prevStatus, val)
+
+		// Kirim notifikasi pemulihan normal instan ke Telegram (format minimalis murni tanpa footer)
+		go telegram.SendSensorRecoveryAlert(sensor.SensorName, val, s.getSensorUnit(sensor))
 		return
 	}
 

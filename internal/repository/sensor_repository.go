@@ -3,6 +3,7 @@ package repository
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -414,10 +415,13 @@ func (r *SensorRepository) UpdateAlarm(alarm *model.Alarm) error {
 	return r.db.Save(alarm).Error
 }
 
-// Ambil tiket helpdesk dengan status Terbuka
+// Ambil tiket helpdesk yang belum selesai (Aktif atau Proses)
 func (r *SensorRepository) GetOpenHelpdeskTickets() ([]model.HelpdeskTicket, error) {
 	var tickets []model.HelpdeskTicket
-	err := r.db.Preload("Alarm").Where("status = ?", model.TicketStatusTerbuka).Order("created_at desc").Find(&tickets).Error
+	err := r.db.Preload("Alarm").
+		Where("status IN ?", []string{model.TicketStatusAktif, model.TicketStatusProses}).
+		Order("created_at desc").
+		Find(&tickets).Error
 	return tickets, err
 }
 
@@ -571,4 +575,24 @@ func (r *SensorRepository) HasActiveServerAccess() bool {
 		return false
 	}
 	return count > 0
+}
+
+// Ambil data pengguna aktif berdasarkan Chat ID Telegram untuk autentikasi & RBAC bot
+func (r *SensorRepository) GetActiveUserByTelegramID(chatID string) (*model.User, error) {
+	if r == nil || r.db == nil {
+		return nil, nil
+	}
+	trimmed := strings.TrimSpace(chatID)
+	if trimmed == "" || trimmed == "-" || strings.HasPrefix(trimmed, "@") {
+		return nil, nil
+	}
+	var user model.User
+	err := r.db.Where("id_telegram = ? AND is_active = ?", trimmed, true).First(&user).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &user, nil
 }
