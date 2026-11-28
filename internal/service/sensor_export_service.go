@@ -162,7 +162,7 @@ func (s *SensorService) GetExportTelemetryRows(sensorQuery string, startDate, en
 }
 
 // ExportSensorHistory mengekspor data riwayat sensor ke format PDF (.pdf) resmi rumah sakit
-func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateStr, format string) ([]byte, string, string, error) {
+func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateStr, format string, actorID ...uuid.UUID) ([]byte, string, string, error) {
 	// 0. Validasi format ekspor ketat di awal (fail-fast: hanya pdf)
 	format = strings.ToLower(strings.TrimSpace(format))
 	if format == "" {
@@ -238,6 +238,9 @@ func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateSt
 	pdfBytes, err := s.generateExportPDF(allRows, selectedSensors, startDate, endDate, now)
 	if err != nil {
 		return nil, "", "", fmt.Errorf("gagal generate PDF: %w", err)
+	}
+	if s.notificationService != nil {
+		s.notificationService.NotifyExportSuccess(firstActorID(actorID...), model.NotificationEventSensorExported, "Riwayat Sensor")
 	}
 	return pdfBytes, fileName, "application/pdf", nil
 }

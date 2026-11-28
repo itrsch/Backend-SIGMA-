@@ -249,7 +249,8 @@ func (h *ServerAccessHandler) ExportAccessHistory(c *gin.Context) {
 	startDate := strings.TrimSpace(c.Query("start_date"))
 	endDate := strings.TrimSpace(c.Query("end_date"))
 
-	fileBytes, filename, err := h.service.ExportAccessHistory(startDate, endDate, search, format)
+	actorID, _ := uuid.Parse(strings.TrimSpace(c.GetString("user_id")))
+	fileBytes, filename, err := h.service.ExportAccessHistory(startDate, endDate, search, format, actorID)
 	if err != nil {
 		if errors.Is(err, service.ErrServerAccessExportXlsxOnly) {
 			response.Error(c, http.StatusBadRequest, err.Error(), "ERR_UNSUPPORTED_EXPORT_FORMAT", "")

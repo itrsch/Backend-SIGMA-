@@ -40,13 +40,19 @@ func main() {
 		&model.SessionPresence{},
 		&model.ServerAccess{},
 		&model.RestoreHistory{},
+		&model.Notification{},
+		&model.NotificationRead{},
 	); err != nil {
 		log.Fatalf("Gagal migrasi skema database: %v", err)
 	}
 
+	// Pasang index performa setelah tabel dan kolom selesai dimigrasi
+	database.EnsureIndexes()
+
 	// Jalankan seeder awal
 	database.SeedUsers()
 	database.SeedSensors()
+	database.SeedDemoOperationalData()
 
 	// 3. Inisialisasi dependency injection
 	userRepo := repository.NewUserRepository()
@@ -80,6 +86,16 @@ func main() {
 	restoreService := service.NewRestoreService(restoreRepo, userRepo)
 	restoreHandler := handler.NewRestoreHandler(restoreService)
 
+	notificationRepo := repository.NewNotificationRepository(database.DB)
+	notificationService := service.NewNotificationService(notificationRepo)
+	notificationHandler := handler.NewNotificationHandler(notificationService)
+	helpdeskService.SetNotificationService(notificationService)
+	userService.SetNotificationService(notificationService)
+	sensorService.SetNotificationService(notificationService)
+	reportService.SetNotificationService(notificationService)
+	serverAccessService.SetNotificationService(notificationService)
+	restoreService.SetNotificationService(notificationService)
+
 	// Mulai worker pemantau mesin akses pintu Hikvision DS-K1T804
 	hikvisionWorker := service.NewHikvisionWorker(serverAccessService)
 	hikvisionWorker.Start()
@@ -90,6 +106,7 @@ func main() {
 
 	// Mulai MQTT subscriber untuk menangkap telemetri sensor
 	mqttSubscriber := service.NewMQTTSubscriber(sensorRepo, sensorService)
+	mqttSubscriber.SetNotificationService(notificationService)
 	mqttSubscriber.Start()
 
 	// Mulai listener bot Telegram
@@ -107,6 +124,11 @@ func main() {
 			log.Printf("[SERVER ACCESS] Auto-timeout menutup sesi akses menggantung > 8 jam saat boot (closed=%d)", closedAccess)
 		}
 	}
+	if notificationService != nil {
+		if purged, err := notificationService.PurgeExpiredNotifications(); err == nil && purged > 0 {
+			log.Printf("[NOTIFICATION] Pembersihan notifikasi > 28 hari saat boot (purged=%d)", purged)
+		}
+	}
 
 	stopReaper := make(chan struct{})
 	go func() {
@@ -118,6 +140,11 @@ func main() {
 				if auditLogService != nil {
 					if reapedCount, err := auditLogService.ReconcileHistoricalSessions(); err == nil && reapedCount > 0 {
 						log.Printf("[SESSION] Rekonsiliasi berkala sesi menggantung (reconciled=%d)", reapedCount)
+					}
+				}
+				if notificationService != nil {
+					if purged, err := notificationService.PurgeExpiredNotifications(); err == nil && purged > 0 {
+						log.Printf("[NOTIFICATION] Pembersihan berkala notifikasi > 28 hari (purged=%d)", purged)
 					}
 				}
 			case <-stopReaper:
@@ -151,7 +178,7 @@ func main() {
 	}()
 
 	// 5. Setup router dan HTTP server
-	r := router.SetupRouter(authHandler, sensorHandler, userHandler, helpdeskHandler, auditLogHandler, auditLogService, reportHandler, serverAccessHandler, restoreHandler)
+	r := router.SetupRouter(authHandler, sensorHandler, userHandler, helpdeskHandler, auditLogHandler, auditLogService, reportHandler, serverAccessHandler, restoreHandler, notificationHandler)
 
 	port := config.AppConfig.AppPort
 	srv := &http.Server{

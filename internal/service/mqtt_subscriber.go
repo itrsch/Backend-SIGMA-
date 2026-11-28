@@ -21,15 +21,21 @@ import (
 )
 
 type MQTTSubscriber struct {
-	sensorRepo      *repository.SensorRepository
-	sensorService   *SensorService
-	client          mqtt.Client
-	stateMu         sync.Mutex
-	lastSavedTime   map[uuid.UUID]time.Time
-	sensorStatus    map[uuid.UUID]string
-	saveInterval    time.Duration
-	anomalyInterval time.Duration
-	lastMotionState string
+	sensorRepo          *repository.SensorRepository
+	sensorService       *SensorService
+	notificationService *NotificationService
+	client              mqtt.Client
+	stateMu             sync.Mutex
+	lastSavedTime       map[uuid.UUID]time.Time
+	sensorStatus        map[uuid.UUID]string
+	saveInterval        time.Duration
+	anomalyInterval     time.Duration
+	lastMotionState     string
+}
+
+// Pasang layanan notifikasi web pada MQTT subscriber
+func (s *MQTTSubscriber) SetNotificationService(svc *NotificationService) {
+	s.notificationService = svc
 }
 
 func NewMQTTSubscriber(sensorRepo *repository.SensorRepository, sensorService *SensorService) *MQTTSubscriber {
@@ -445,13 +451,25 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 				sensor.SensorName, ticketNumber, val)
 			// Tetap kirim notifikasi kondisi sensor (dilindungi AlertCooldown), tanpa membuat/mendaftarkan tiket baru
 			go telegram.SendSensorAlert(sensor.SensorName, val, s.getSensorUnit(sensor), alarm.AlarmLevel, minThresh, maxThresh, "")
+			if s.notificationService != nil {
+				s.notificationService.NotifySensorStatus(sensor, alarm.AlarmLevel, alarm.Message, now)
+			}
 		} else {
 			log.Printf("[ANOMALI BARU] Sensor '%s': status berubah '%s' -> '%s' (nilai: %.2f)",
 				sensor.SensorName, prevStatus, currentStatus, val)
 
-			// Hindari spam notifikasi Telegram saat kondisi membaik (Kritis -> Peringatan)
+			// Hindari spam notifikasi Telegram & Web saat kondisi membaik (Kritis -> Peringatan)
 			if !(prevStatus == model.SeverityKritis && currentStatus == model.SeverityPeringatan) {
 				s.dispatchAlarmNotification(sensor, &alarm, val, s.getSensorUnit(sensor), minThresh, maxThresh, ticketNumber)
+				if s.notificationService != nil {
+					s.notificationService.NotifySensorStatus(sensor, alarm.AlarmLevel, alarm.Message, now)
+				}
+			}
+
+			// Buat notifikasi tiket baru khusus Super Admin & IT Support jika tiket baru terbentuk
+			if s.notificationService != nil && createdNewTicket && ticketNumber != "" {
+				ticketID := s.sensorRepo.GetTicketIDByNumber(ticketNumber)
+				s.notificationService.NotifyTicketEvent(ticketID, ticketNumber, "Dibuat", model.TicketStatusAktif, sensor.SensorName, alarm.Message, now)
 			}
 		}
 
@@ -488,8 +506,12 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 			log.Printf("[ANOMALI BERLANJUT] Sensor '%s' masih '%s' setelah 15 menit (nilai: %.2f)",
 				sensor.SensorName, currentStatus, val)
 
-			// Kirim notifikasi Telegram kondisi sensor terbaru seiring pencatatan berkala 15 menit
+			// Kirim notifikasi Telegram & Web kondisi sensor terbaru seiring pencatatan berkala 15 menit
 			go telegram.SendContinuousSensorAlert(sensor.SensorName, val, s.getSensorUnit(sensor), currentStatus, minThresh, maxThresh)
+			if s.notificationService != nil {
+				repeatMsg := utils.GenerateTelemetryMessage(sensor.SensorName, sensor.SensorType, val, 0)
+				s.notificationService.NotifySensorStatus(sensor, currentStatus, repeatMsg, now)
+			}
 		}
 		return
 	}
@@ -527,8 +549,11 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 		log.Printf("[PEMULIHAN NORMAL] Sensor '%s' pulih ke Normal dari '%s' (nilai: %.2f)",
 			sensor.SensorName, prevStatus, val)
 
-		// Kirim notifikasi pemulihan normal instan ke Telegram (format minimalis murni tanpa footer)
+		// Kirim notifikasi pemulihan normal instan ke Telegram & Web (selaras tanpa spam normal 4 jam)
 		go telegram.SendSensorRecoveryAlert(sensor.SensorName, val, s.getSensorUnit(sensor))
+		if s.notificationService != nil {
+			s.notificationService.NotifySensorStatus(sensor, model.SeverityNormal, recMsg, now)
+		}
 		return
 	}
 

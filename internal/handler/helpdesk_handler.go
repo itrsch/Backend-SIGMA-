@@ -398,7 +398,8 @@ func (h *HelpdeskHandler) ExportTickets(c *gin.Context) {
 	startDate := c.Query("start_date")
 	endDate := c.Query("end_date")
 
-	fileBytes, filename, err := h.helpdeskService.ExportHelpdeskTickets(status, sensor, search, startDate, endDate, format)
+	actorID, _ := uuid.Parse(strings.TrimSpace(c.GetString("user_id")))
+	fileBytes, filename, err := h.helpdeskService.ExportHelpdeskTickets(status, sensor, search, startDate, endDate, format, actorID)
 	if err != nil {
 		if errors.Is(err, service.ErrHelpdeskExportPDFOnly) {
 			response.Error(c, http.StatusBadRequest, err.Error(), "ERR_UNSUPPORTED_EXPORT_FORMAT", "")

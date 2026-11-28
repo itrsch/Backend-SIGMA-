@@ -9,6 +9,7 @@ import (
 	"server-room-auth/pkg/response"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 type ReportHandler struct {
@@ -51,7 +52,8 @@ func (h *ReportHandler) ExportReport(c *gin.Context) {
 	startDate := c.Query("start_date")
 	endDate := c.Query("end_date")
 
-	fileBytes, filename, err := h.reportService.ExportReport(format, sensorFilter, startDate, endDate)
+	actorID, _ := uuid.Parse(strings.TrimSpace(c.GetString("user_id")))
+	fileBytes, filename, err := h.reportService.ExportReport(format, sensorFilter, startDate, endDate, actorID)
 	if err != nil {
 		if errors.Is(err, service.ErrUnsupportedExportFormat) {
 			response.Error(c, http.StatusBadRequest, err.Error(), "ERR_UNSUPPORTED_EXPORT_FORMAT", "")

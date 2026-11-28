@@ -69,11 +69,17 @@ type HikvisionEventPayload struct {
 }
 
 type ServerAccessService struct {
-	repo *repository.ServerAccessRepository
+	repo                *repository.ServerAccessRepository
+	notificationService *NotificationService
 }
 
 func NewServerAccessService(repo *repository.ServerAccessRepository) *ServerAccessService {
 	return &ServerAccessService{repo: repo}
+}
+
+// Pasang layanan notifikasi web pada ServerAccessService
+func (s *ServerAccessService) SetNotificationService(svc *NotificationService) {
+	s.notificationService = svc
 }
 
 // ReapExpiredAccessSessions menutup otomatis sesi akses ruang server yang belum fingerprint keluar lebih dari 8 jam
@@ -411,7 +417,7 @@ func extractHikvisionFromTextOrXML(raw string) HikvisionEventPayload {
 }
 
 // ExportAccessHistory mengekspor laporan riwayat akses ruang server ke dalam berkas Excel (.xlsx) resmi RS Citra Husada
-func (s *ServerAccessService) ExportAccessHistory(startDateStr, endDateStr, search, format string) ([]byte, string, error) {
+func (s *ServerAccessService) ExportAccessHistory(startDateStr, endDateStr, search, format string, actorID ...uuid.UUID) ([]byte, string, error) {
 	cleanFormat := strings.ToLower(strings.TrimSpace(format))
 	if cleanFormat == "" {
 		cleanFormat = "xlsx"
@@ -466,6 +472,9 @@ func (s *ServerAccessService) ExportAccessHistory(startDateStr, endDateStr, sear
 	excelBytes, err := s.generateServerAccessExcel(records, startPtr, endPtr, time.Now().In(loc))
 	if err != nil {
 		return nil, "", err
+	}
+	if s.notificationService != nil {
+		s.notificationService.NotifyExportSuccess(firstActorID(actorID...), model.NotificationEventServerAccessExport, "Server Access")
 	}
 
 	return excelBytes, filename, nil

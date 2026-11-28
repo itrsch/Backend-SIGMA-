@@ -49,15 +49,22 @@ func InitDB() {
 	DB.Exec("ALTER TABLE IF EXISTS helpdesk_tickets DROP COLUMN IF EXISTS image_before")
 	DB.Exec("ALTER TABLE IF EXISTS helpdesk_tickets DROP COLUMN IF EXISTS image_after")
 	DB.Exec("ALTER TABLE IF EXISTS helpdesk_tickets DROP COLUMN IF EXISTS witness")
-	DB.Exec("DROP TABLE IF EXISTS notifications CASCADE")
 	DB.Exec("DROP TABLE IF EXISTS access_logs CASCADE")
 
-	// Pastikan index performa pada tabel alarms dan audit/session terpasang
+	log.Println("[DB] Terhubung ke PostgreSQL")
+}
+
+// EnsureIndexes memasang index performa setelah seluruh tabel dan kolom selesai dimigrasi.
+func EnsureIndexes() {
+	if DB == nil {
+		return
+	}
 	DB.Exec("CREATE INDEX IF NOT EXISTS idx_alarms_sensor_telemetry_id ON alarms (sensor_telemetry_id);")
 	DB.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_logs_session_jti ON audit_logs (session_jti) WHERE session_jti IS NOT NULL;")
 	DB.Exec("CREATE INDEX IF NOT EXISTS idx_presence_last_seen ON session_presences (last_seen_at);")
-
-	log.Println("[DB] Terhubung ke PostgreSQL")
+	DB.Exec("CREATE INDEX IF NOT EXISTS idx_notif_created_at ON notifications (created_at DESC);")
+	DB.Exec("CREATE INDEX IF NOT EXISTS idx_notif_cat_scope_created ON notifications (category, target_scope, created_at DESC);")
+	DB.Exec("CREATE INDEX IF NOT EXISTS idx_notif_reads_user_id ON notification_reads (user_id);")
 }
 
 // ResetTransactionalTables membersihkan seluruh tabel transaksional dengan mematuhi
@@ -67,13 +74,15 @@ func ResetTransactionalTables() {
 		return
 	}
 	if DB.Dialector != nil && DB.Dialector.Name() == "postgres" {
-		err := DB.Exec("TRUNCATE TABLE helpdesk_ticket_histories, helpdesk_tickets, alarms, sensor_telemetries CASCADE;").Error
+		err := DB.Exec("TRUNCATE TABLE notification_reads, notifications, helpdesk_ticket_histories, helpdesk_tickets, alarms, sensor_telemetries CASCADE;").Error
 		if err != nil {
 			log.Printf("[DB] Gagal TRUNCATE CASCADE: %v", err)
 		}
 	} else {
 		// Fallback untuk SQLite / testing mock
 		tables := []string{
+			"notification_reads",
+			"notifications",
 			"helpdesk_ticket_histories",
 			"helpdesk_tickets",
 			"alarms",
@@ -175,197 +184,6 @@ func SeedSensors() {
 		}
 		log.Println("[SEEDER] Konfigurasi ambang batas sensor diinisialisasi")
 	}
-
-	if !strings.EqualFold(os.Getenv("SEED_DEMO_DATA"), "true") {
-		return
-	}
-	var telemetryCount int64
-	if err := DB.Model(&model.SensorTelemetry{}).Count(&telemetryCount).Error; err != nil {
-		log.Printf("Seeder: gagal memeriksa telemetri demo: %v", err)
-		return
-	}
-	if telemetryCount > 0 {
-		return
-	}
-
-	sensorMap := make(map[string]model.Sensor)
-	for _, s := range sensors {
-		sensorMap[s.SensorName] = s
-	}
-
-	loc := time.FixedZone("WIB", 7*3600)
-	date17 := time.Date(2026, 11, 17, 0, 0, 0, 0, loc)
-
-	type DummyTelemetryItem struct {
-		SensorName string
-		Hour       int
-		Minute     int
-		Second     int
-		Value      float64
-		AlarmLevel string // "", "Normal", "Peringatan", "Kritis", "Offline"
-		AlarmMsg   string
-	}
-
-	// SIMULASI PENUH 4 ATURAN EMAS PENYIMPANAN TELEMETRI (17 November 2026):
-	// 1. Kondisi Normal Berkelanjutan: Dicatat setiap 4 jam sekali (00:01:00, 04:01:00, 08:01:00 WIB)
-	// 2. Anomali Baru (Peringatan/Kritis): Dicatat detik itu juga saat terdeteksi
-	// 3. Anomali Berkelanjutan: Dicatat baris baru setiap 15 menit jika kondisi bertahan pada tingkat yang sama
-	// 4. Pemulihan Normal: Dicatat detik itu juga saat kondisi pulih ke normal
-	// 5. Offline Jam 11:20:00 WIB: Seluruh 9 sensor dicatat offline
-	telemetryPlan := []DummyTelemetryItem{
-		// ==========================================
-		// === 1-9. JAM 00:01:00 WIB (START NORMAL HARIAN 9 SENSOR) ===
-		// ==========================================
-		{"Suhu Ruang Server", 0, 1, 0, 22.0, "Normal", "Suhu pada ruang server online"},
-		{"Suhu Rak Server", 0, 1, 0, 23.5, "Normal", "Suhu pada rak server online"},
-		{"Kelembapan Ruang Server", 0, 1, 0, 52.0, "Normal", "Kelembapan pada ruang server online"},
-		{"Kelembapan Rak Server", 0, 1, 0, 50.0, "Normal", "Kelembapan pada rak server online"},
-		{"Pintu Ruang Server", 0, 1, 0, 0.0, "Normal", "Pintu pada ruang server online"},
-		{"Deteksi Gerakan", 0, 1, 0, 0.0, "Normal", "Deteksi gerakan pada ruang server online"},
-		{"Deteksi Getaran", 0, 1, 0, 0.0, "Normal", "Deteksi getaran pada ruang server online"},
-		{"Deteksi Asap", 0, 1, 0, 0.0, "Normal", "Deteksi asap pada ruang server online"},
-		{"Deteksi Kebocoran Air", 0, 1, 0, 0.0, "Normal", "Deteksi kebocoran air pada ruang server online"},
-
-		// ==========================================
-		// === 10-18. JAM 04:01:00 WIB (RUTIN 4 JAM NORMAL 9 SENSOR) ===
-		// ==========================================
-		{"Suhu Ruang Server", 4, 1, 0, 21.8, "Normal", "Suhu pada ruang server normal"},
-		{"Suhu Rak Server", 4, 1, 0, 23.4, "Normal", "Suhu pada rak server normal"},
-		{"Kelembapan Ruang Server", 4, 1, 0, 51.5, "Normal", "Kelembapan pada ruang server normal"},
-		{"Kelembapan Rak Server", 4, 1, 0, 49.8, "Normal", "Kelembapan pada rak server normal"},
-		{"Pintu Ruang Server", 4, 1, 0, 0.0, "Normal", "Pintu pada ruang server tertutup"},
-		{"Deteksi Gerakan", 4, 1, 0, 0.0, "Normal", "Tidak terdeteksi gerakan pada ruang server"},
-		{"Deteksi Getaran", 4, 1, 0, 0.0, "Normal", "Tidak terdeteksi getaran pada ruang server"},
-		{"Deteksi Asap", 4, 1, 0, 0.0, "Normal", "Tidak terdeteksi asap pada ruang server"},
-		{"Deteksi Kebocoran Air", 4, 1, 0, 0.0, "Normal", "Tidak terdeteksi kebocoran air pada ruang server"},
-
-		// ==========================================
-		// === 19-21. JAM 07:15:00 - 07:33:20 WIB (SHU-01 PERINGATAN BERKELANJUTAN +15 MENIT -> NORMAL) ===
-		// ==========================================
-		{"Suhu Ruang Server", 7, 15, 0, 27.8, "Peringatan", "Suhu pada ruang server mencapai 27.8 °C"},
-		{"Suhu Ruang Server", 7, 30, 0, 27.9, "Peringatan", "Suhu pada ruang server mencapai 27.9 °C"},
-		{"Suhu Ruang Server", 7, 33, 20, 22.5, "Normal", "Suhu pada ruang server normal"},
-
-		// ==========================================
-		// === 22-30. JAM 08:01:00 WIB (RUTIN 4 JAM NORMAL 9 SENSOR) ===
-		// ==========================================
-		{"Suhu Ruang Server", 8, 1, 0, 22.1, "Normal", "Suhu pada ruang server normal"},
-		{"Suhu Rak Server", 8, 1, 0, 23.3, "Normal", "Suhu pada rak server normal"},
-		{"Kelembapan Ruang Server", 8, 1, 0, 52.3, "Normal", "Kelembapan pada ruang server normal"},
-		{"Kelembapan Rak Server", 8, 1, 0, 50.2, "Normal", "Kelembapan pada rak server normal"},
-		{"Pintu Ruang Server", 8, 1, 0, 0.0, "Normal", "Pintu pada ruang server tertutup"},
-		{"Deteksi Gerakan", 8, 1, 0, 0.0, "Normal", "Tidak terdeteksi gerakan pada ruang server"},
-		{"Deteksi Getaran", 8, 1, 0, 0.0, "Normal", "Tidak terdeteksi getaran pada ruang server"},
-		{"Deteksi Asap", 8, 1, 0, 0.0, "Normal", "Tidak terdeteksi asap pada ruang server"},
-		{"Deteksi Kebocoran Air", 8, 1, 0, 0.0, "Normal", "Tidak terdeteksi kebocoran air pada ruang server"},
-
-		// ==========================================
-		// === 31-33. JAM 09:05:00 - 09:23:30 WIB (LEAK-01 KRITIS BERKELANJUTAN +15 MENIT -> NORMAL -> TKT-01) ===
-		// ==========================================
-		{"Deteksi Kebocoran Air", 9, 5, 0, 1.0, "Kritis", "Terdeteksi kebocoran air pada ruang server"},
-		{"Deteksi Kebocoran Air", 9, 20, 0, 1.0, "Kritis", "Terdeteksi kebocoran air pada ruang server"},
-		{"Deteksi Kebocoran Air", 9, 23, 30, 0.0, "Normal", "Tidak terdeteksi kebocoran air pada ruang server"},
-
-		// ==========================================
-		// === 34-35. JAM 09:40:00 - 09:44:15 WIB (DOOR-01 PERINGATAN SINGKAT < 15 MENIT -> NORMAL) ===
-		// ==========================================
-		{"Pintu Ruang Server", 9, 40, 0, 1.0, "Peringatan", "Pintu pada ruang server kebuka"},
-		{"Pintu Ruang Server", 9, 44, 15, 0.0, "Normal", "Pintu pada ruang server tertutup"},
-
-		// ==========================================
-		// === 36-38. JAM 10:00:00 - 10:18:45 WIB (SMK-01 KRITIS BERKELANJUTAN +15 MENIT -> NORMAL -> TKT-02) ===
-		// ==========================================
-		{"Deteksi Asap", 10, 0, 0, 1.0, "Kritis", "Terdeteksi asap pada ruang server"},
-		{"Deteksi Asap", 10, 15, 0, 1.0, "Kritis", "Terdeteksi asap pada ruang server"},
-		{"Deteksi Asap", 10, 18, 45, 0.0, "Normal", "Tidak terdeteksi asap pada ruang server"},
-
-		// ==========================================
-		// === 39-42. JAM 10:25:00 - 10:45:15 WIB (SHU-01 KRITIS +15 MENIT -> PERINGATAN -> NORMAL -> TKT-03) ===
-		// ==========================================
-		{"Suhu Ruang Server", 10, 25, 0, 30.5, "Kritis", "Suhu pada ruang server mencapai 30.5 °C"},
-		{"Suhu Ruang Server", 10, 40, 0, 31.0, "Kritis", "Suhu pada ruang server mencapai 31 °C"},
-		{"Suhu Ruang Server", 10, 42, 0, 28.0, "Peringatan", "Suhu pada ruang server mencapai 28 °C"},
-		{"Suhu Ruang Server", 10, 45, 15, 22.3, "Normal", "Suhu pada ruang server normal"},
-
-		// ==========================================
-		// === 43-44. JAM 10:50:00 - 10:53:40 WIB (HUM-01 PERINGATAN SINGKAT < 15 MENIT -> NORMAL) ===
-		// ==========================================
-		{"Kelembapan Ruang Server", 10, 50, 0, 65.5, "Peringatan", "Kelembapan pada ruang server mencapai 65.5 %"},
-		{"Kelembapan Ruang Server", 10, 53, 40, 53.0, "Normal", "Kelembapan pada ruang server normal"},
-
-		// ==========================================
-		// === 45-47. JAM 10:58:00 - 11:15:10 WIB (MOV-01 KRITIS BERKELANJUTAN +15 MENIT -> NORMAL -> TKT-04) ===
-		// ==========================================
-		{"Deteksi Gerakan", 10, 58, 0, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"},
-		{"Deteksi Gerakan", 11, 13, 0, 1.0, "Kritis", "Terdeteksi gerakan pada ruang server"},
-		{"Deteksi Gerakan", 11, 15, 10, 0.0, "Normal", "Tidak terdeteksi gerakan pada ruang server"},
-
-		// ==========================================
-		// === 48-56. JAM 11:20:00 WIB (SELURUH 9 SENSOR OFFLINE) ===
-		// ==========================================
-		{"Suhu Ruang Server", 11, 20, 0, 0.0, "Offline", "Suhu pada ruang server offline"},
-		{"Suhu Rak Server", 11, 20, 0, 0.0, "Offline", "Suhu pada rak server offline"},
-		{"Kelembapan Ruang Server", 11, 20, 0, 0.0, "Offline", "Kelembapan pada ruang server offline"},
-		{"Kelembapan Rak Server", 11, 20, 0, 0.0, "Offline", "Kelembapan pada rak server offline"},
-		{"Pintu Ruang Server", 11, 20, 0, 0.0, "Offline", "Pintu pada ruang server offline"},
-		{"Deteksi Gerakan", 11, 20, 0, 0.0, "Offline", "Deteksi gerakan pada ruang server offline"},
-		{"Deteksi Getaran", 11, 20, 0, 0.0, "Offline", "Deteksi getaran pada ruang server offline"},
-		{"Deteksi Asap", 11, 20, 0, 0.0, "Offline", "Deteksi asap pada ruang server offline"},
-		{"Deteksi Kebocoran Air", 11, 20, 0, 0.0, "Offline", "Deteksi kebocoran air pada ruang server offline"},
-	}
-
-	totalTelemetries := 0
-	totalAlarms := 0
-
-	for _, item := range telemetryPlan {
-		sensor, exists := sensorMap[item.SensorName]
-		if !exists {
-			continue
-		}
-
-		t := date17.Add(time.Duration(item.Hour)*time.Hour + time.Duration(item.Minute)*time.Minute + time.Duration(item.Second)*time.Second)
-		telID := uuid.New()
-
-		tel := model.SensorTelemetry{
-			ID:          telID,
-			SensorID:    sensor.ID,
-			SensorValue: item.Value,
-			RecordedAt:  t,
-		}
-		DB.Create(&tel)
-		totalTelemetries++
-
-		if item.AlarmLevel != "" {
-			var resolvedTime *time.Time
-			status := "Selesai"
-			if item.AlarmLevel == "Offline" {
-				status = "Aktif"
-				resolvedTime = nil
-			} else if item.AlarmLevel == "Kritis" && (item.SensorName == "Suhu Ruang Server" || item.SensorName == "Deteksi Gerakan") {
-				// Tiket TKT-03 dan TKT-04 masih proses / aktif
-				status = "Aktif"
-				resolvedTime = nil
-			} else {
-				rt := t.Add(15 * time.Minute)
-				resolvedTime = &rt
-			}
-
-			alarm := model.Alarm{
-				ID:                uuid.New(),
-				SensorID:          sensor.ID,
-				SensorTelemetryID: telID,
-				AlarmLevel:        item.AlarmLevel,
-				Message:           item.AlarmMsg,
-				Status:            status,
-				TriggeredAt:       t,
-				ResolvedAt:        resolvedTime,
-			}
-			DB.Create(&alarm)
-			totalAlarms++
-		}
-	}
-
-	log.Printf("Seeder: Menambahkan %d baris telemetri dan %d alarm demo pada 17 November 2026.\n", totalTelemetries, totalAlarms)
 }
 
 // FormatSignatureURL menghasilkan path berkas tanda tangan personal berbasis NIK

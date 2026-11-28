@@ -596,3 +596,16 @@ func (r *SensorRepository) GetActiveUserByTelegramID(chatID string) (*model.User
 	}
 	return &user, nil
 }
+
+// Ambil UUID tiket helpdesk berdasarkan nomor tiket (misal TKT-05)
+func (r *SensorRepository) GetTicketIDByNumber(ticketNumber string) *uuid.UUID {
+	if r == nil || r.db == nil || strings.TrimSpace(ticketNumber) == "" {
+		return nil
+	}
+	var ticket model.HelpdeskTicket
+	if err := r.db.Select("id").Where("ticket_number = ?", strings.TrimSpace(ticketNumber)).First(&ticket).Error; err != nil {
+		return nil
+	}
+	id := ticket.ID
+	return &id
+}

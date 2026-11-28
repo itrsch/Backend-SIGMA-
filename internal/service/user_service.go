@@ -18,11 +18,17 @@ import (
 )
 
 type UserService struct {
-	userRepo *repository.UserRepository
+	userRepo            *repository.UserRepository
+	notificationService *NotificationService
 }
 
 func NewUserService(repo *repository.UserRepository) *UserService {
 	return &UserService{userRepo: repo}
+}
+
+// Pasang layanan notifikasi web pada UserService
+func (s *UserService) SetNotificationService(svc *NotificationService) {
+	s.notificationService = svc
 }
 
 // Data pengguna untuk response API
@@ -206,7 +212,7 @@ func (s *UserService) GetAllUsers(search, role, status string, page, limit int) 
 }
 
 // Buat data pengguna baru
-func (s *UserService) CreateUser(req CreateUserRequest) (*UserResponseItem, error) {
+func (s *UserService) CreateUser(req CreateUserRequest, actorID ...uuid.UUID) (*UserResponseItem, error) {
 	// Validasi seluruh field wajib
 	rawName := req.Name
 	if rawName == "" {
@@ -341,6 +347,10 @@ func (s *UserService) CreateUser(req CreateUserRequest) (*UserResponseItem, erro
 		return nil, fmt.Errorf("gagal menyimpan pengguna ke database: %w", err)
 	}
 
+	if s.notificationService != nil {
+		s.notificationService.NotifyUserCreated(firstActorID(actorID...), newUser.ID, newUser.Nama)
+	}
+
 	item := toUserResponseItem(newUser)
 	return &item, nil
 }
@@ -357,7 +367,7 @@ func (s *UserService) GetUserByID(id string) (*UserResponseItem, error) {
 }
 
 // Perbarui data pengguna
-func (s *UserService) UpdateUser(id string, req UpdateUserRequest) (*UserResponseItem, error) {
+func (s *UserService) UpdateUser(id string, req UpdateUserRequest, actorID ...uuid.UUID) (*UserResponseItem, error) {
 	user, err := s.userRepo.FindByID(strings.TrimSpace(id))
 	if err != nil || user == nil {
 		return nil, errors.New("Pengguna tidak ditemukan")
@@ -467,6 +477,10 @@ func (s *UserService) UpdateUser(id string, req UpdateUserRequest) (*UserRespons
 		return nil, fmt.Errorf("gagal memperbarui pengguna di database: %w", err)
 	}
 
+	if s.notificationService != nil {
+		s.notificationService.NotifyUserUpdated(firstActorID(actorID...), user.ID, user.Nama)
+	}
+
 	item := toUserResponseItem(*user)
 	return &item, nil
 }
@@ -531,7 +545,7 @@ func (s *UserService) UploadUserSignature(id string, fileHeader *multipart.FileH
 }
 
 // Hapus data pengguna
-func (s *UserService) DeleteUser(id string, currentAdminNIK string) error {
+func (s *UserService) DeleteUser(id string, currentAdminNIK string, actorID ...uuid.UUID) error {
 	user, err := s.userRepo.FindByID(strings.TrimSpace(id))
 	if err != nil || user == nil {
 		return errors.New("Pengguna tidak ditemukan")
@@ -542,5 +556,14 @@ func (s *UserService) DeleteUser(id string, currentAdminNIK string) error {
 		return errors.New("Anda tidak diperbolehkan menghapus akun anda sendiri")
 	}
 
-	return s.userRepo.DeleteUser(strings.TrimSpace(id))
+	deletedID := user.ID
+	deletedName := user.Nama
+	if err := s.userRepo.DeleteUser(strings.TrimSpace(id)); err != nil {
+		return err
+	}
+
+	if s.notificationService != nil {
+		s.notificationService.NotifyUserDeleted(firstActorID(actorID...), deletedID, deletedName)
+	}
+	return nil
 }

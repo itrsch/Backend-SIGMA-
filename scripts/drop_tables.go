@@ -18,7 +18,8 @@ func main() {
 	// Menghapus tabel agar auto-migrate berjalan bersih dari awal
 	tables := []string{
 		"session_presences",
-		"helpdesk_ticket_histories", "helpdesk_tickets", "notifications", "alarms",
+		"notification_reads", "notifications",
+		"helpdesk_ticket_histories", "helpdesk_tickets", "alarms",
 		"sensor_telemetries", "sensor_configurations", "sensors",
 		"audit_logs", "access_logs", "server_accesses", "restore_histories", "users",
 	}
@@ -33,7 +34,7 @@ func main() {
 	fmt.Println("Tabel-tabel lama berhasil dibersihkan.")
 
 	// Jalankan AutoMigrate
-	database.DB.AutoMigrate(
+	if err := database.DB.AutoMigrate(
 		&model.User{},
 		&model.Sensor{},
 		&model.SensorConfiguration{},
@@ -45,11 +46,17 @@ func main() {
 		&model.SessionPresence{},
 		&model.ServerAccess{},
 		&model.RestoreHistory{},
-	)
-	fmt.Println("AutoMigrate untuk semua model berhasil dijalankan.")
+		&model.Notification{},
+		&model.NotificationRead{},
+	); err != nil {
+		log.Fatalf("Gagal AutoMigrate: %v", err)
+	}
+	database.EnsureIndexes()
+	fmt.Println("AutoMigrate dan index untuk semua model berhasil dijalankan.")
 
 	database.SeedUsers()
 	database.SeedSensors()
+	database.SeedDemoOperationalData()
 
 	fmt.Println("Proses Reset Pabrik & Seeder Selesai 100%!")
 }

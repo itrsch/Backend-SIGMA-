@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/xuri/excelize/v2"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/gobold"
@@ -43,8 +44,14 @@ type ReportStatisticsResponse struct {
 }
 
 type ReportService struct {
-	repo          *repository.ReportRepository
-	sensorService *SensorService
+	repo                *repository.ReportRepository
+	sensorService       *SensorService
+	notificationService *NotificationService
+}
+
+// Pasang layanan notifikasi web pada ReportService
+func (s *ReportService) SetNotificationService(svc *NotificationService) {
+	s.notificationService = svc
 }
 
 func NewReportService(repo *repository.ReportRepository, sensorService ...*SensorService) *ReportService {
@@ -126,7 +133,7 @@ func (s *ReportService) GetReportStatistics(sensorFilter, startDateStr, endDateS
 }
 
 // ExportReport mengekspor data laporan tiket insiden dan kondisi sensor ke berkas gambar (.png) atau lembar kerja Excel (.xlsx) resmi
-func (s *ReportService) ExportReport(format, sensorFilter, startDateStr, endDateStr string) ([]byte, string, error) {
+func (s *ReportService) ExportReport(format, sensorFilter, startDateStr, endDateStr string, actorID ...uuid.UUID) ([]byte, string, error) {
 	fmtClean := strings.ToLower(strings.TrimSpace(format))
 	if fmtClean == "" {
 		fmtClean = "png" // Format default resmi untuk Report adalah PNG
@@ -186,6 +193,9 @@ func (s *ReportService) ExportReport(format, sensorFilter, startDateStr, endDate
 		if err != nil {
 			return nil, "", err
 		}
+		if s.notificationService != nil {
+			s.notificationService.NotifyExportSuccess(firstActorID(actorID...), model.NotificationEventReportExported, "Report")
+		}
 		return xlsxBytes, filename, nil
 	}
 
@@ -193,6 +203,9 @@ func (s *ReportService) ExportReport(format, sensorFilter, startDateStr, endDate
 	pngBytes, err := s.generateReportPNG(stats, sensorFilter, periodeStr, now)
 	if err != nil {
 		return nil, "", err
+	}
+	if s.notificationService != nil {
+		s.notificationService.NotifyExportSuccess(firstActorID(actorID...), model.NotificationEventReportExported, "Report")
 	}
 
 	return pngBytes, filename, nil

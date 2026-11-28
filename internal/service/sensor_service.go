@@ -44,6 +44,7 @@ type LiveSensorReading struct {
 
 type SensorService struct {
 	sensorRepo          *repository.SensorRepository
+	notificationService *NotificationService
 	liveMu              sync.RWMutex
 	liveData            map[string]LiveSensorReading
 	lastDeviceHeartbeat time.Time
@@ -55,6 +56,11 @@ func NewSensorService(repo *repository.SensorRepository) *SensorService {
 		sensorRepo: repo,
 		liveData:   make(map[string]LiveSensorReading),
 	}
+}
+
+// Pasang layanan notifikasi web pada SensorService
+func (s *SensorService) SetNotificationService(svc *NotificationService) {
+	s.notificationService = svc
 }
 
 // IsMaintenanceTargetSensor mengecek apakah sensor termasuk sensor yang otomatis masuk mode Maintenance saat ada petugas di ruang server (hanya Getaran & Gerakan)
@@ -1590,6 +1596,10 @@ func (s *SensorService) UpdateSensorThresholds(req UpdateSensorThresholdRequest,
 
 	if err := s.sensorRepo.UpdateSensorConfigurations(targetSensor.ID, newConfigs); err != nil {
 		return nil, err
+	}
+
+	if s.notificationService != nil {
+		s.notificationService.NotifyThresholdUpdated(updatedBy, targetSensor.ID, targetSensor.SensorName)
 	}
 
 	return s.GetSensorThreshold(targetSensor.ID.String())

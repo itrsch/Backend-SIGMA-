@@ -220,4 +220,33 @@ const (
 	RestoreActionImport = "Import"
 )
 
+// Kategori, cakupan penerima, jenis event, dan retensi notifikasi web
+const (
+	NotificationCategoryAll     = "all"
+	NotificationCategoryTicket  = "ticket"
+	NotificationCategoryGeneral = "general"
+
+	NotificationScopeAll   = "all"
+	NotificationScopeAdmin = "admin"
+	NotificationScopeUser  = "user"
+
+	NotificationEventSensorStatus       = "sensor_status"
+	NotificationEventTicketCreated      = "ticket_created"
+	NotificationEventTicketAssigned     = "ticket_assigned"
+	NotificationEventTicketInProgress   = "ticket_in_progress"
+	NotificationEventTicketResolved     = "ticket_resolved"
+	NotificationEventUserCreated        = "user_created"
+	NotificationEventUserUpdated        = "user_updated"
+	NotificationEventUserDeleted        = "user_deleted"
+	NotificationEventThresholdUpdated   = "threshold_updated"
+	NotificationEventSensorExported     = "sensor_exported"
+	NotificationEventReportExported     = "report_exported"
+	NotificationEventHelpdeskExported   = "helpdesk_exported"
+	NotificationEventServerAccessExport = "server_access_exported"
+	NotificationEventRestoreExported    = "restore_exported"
+	NotificationEventRestoreImported    = "restore_imported"
+
+	NotificationRetentionDays = 28
+)
+
 

@@ -196,7 +196,8 @@ func (h *SensorHandler) ExportSensorHistory(c *gin.Context) {
 	startDate := c.Query("start_date")
 	endDate := c.Query("end_date")
 
-	fileBytes, fileName, contentType, err := h.sensorService.ExportSensorHistory(sensorQuery, startDate, endDate, format)
+	actorID, _ := uuid.Parse(strings.TrimSpace(c.GetString("user_id")))
+	fileBytes, fileName, contentType, err := h.sensorService.ExportSensorHistory(sensorQuery, startDate, endDate, format, actorID)
 	if err != nil {
 		response.Error(c, http.StatusInternalServerError, "Gagal mengekspor riwayat sensor", "ERR_EXPORT_SENSOR", err.Error())
 		return

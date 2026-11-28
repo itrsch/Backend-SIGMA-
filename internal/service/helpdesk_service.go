@@ -20,8 +20,56 @@ import (
 var ErrHelpdeskExportPDFOnly = errors.New("format ekspor tidak didukung (helpdesk hanya mendukung format pdf)")
 
 type HelpdeskService struct {
-	repo     *repository.HelpdeskRepository
-	userRepo *repository.UserRepository
+	repo                *repository.HelpdeskRepository
+	userRepo            *repository.UserRepository
+	notificationService *NotificationService
+}
+
+// Pasang layanan notifikasi web pada HelpdeskService
+func (s *HelpdeskService) SetNotificationService(svc *NotificationService) {
+	s.notificationService = svc
+}
+
+// Ambil nama sensor dan keterangan bersih tiket untuk notifikasi web
+func resolveTicketNotificationMeta(ticket *model.HelpdeskTicket) (string, string) {
+	if ticket == nil {
+		return "", ""
+	}
+	sensorName := ""
+	description := ""
+	if ticket.Alarm != nil {
+		if ticket.Alarm.Sensor != nil {
+			sensorName = ticket.Alarm.Sensor.SensorName
+		}
+		if strings.TrimSpace(ticket.Alarm.Message) != "" {
+			description = strings.TrimSpace(ticket.Alarm.Message)
+		}
+	}
+	if description == "" {
+		description = strings.TrimSpace(ticket.Description)
+	}
+	if description == "" {
+		description = strings.TrimSpace(ticket.Title)
+	}
+
+	// Bersihkan imbuhan instruksional tiket agar murni kalimat telemetri sensor
+	cleanDesc := cleanTelemetryDescription(description)
+
+	if sensorName == "" {
+		sensorName = ResolveSensorNameFromFilter(cleanDesc)
+	}
+	if sensorName == "" {
+		sensorName = ResolveSensorNameFromFilter(ticket.Title)
+	}
+	return sensorName, cleanDesc
+}
+
+func cleanTelemetryDescription(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimSuffix(s, ". Harap segera ditindaklanjuti.")
+	s = strings.TrimSuffix(s, " Harap segera ditindaklanjuti.")
+	s = strings.TrimSuffix(s, "Harap segera ditindaklanjuti.")
+	return strings.TrimSpace(s)
 }
 
 func NewHelpdeskService(repo *repository.HelpdeskRepository, userRepo ...*repository.UserRepository) *HelpdeskService {
@@ -481,6 +529,13 @@ func (s *HelpdeskService) StartWorkingTicket(idStr string, actorID uuid.UUID) (*
 		GlobalReminderService.ClearTicketReminder(updatedTicket.TicketNumber)
 	}
 
+	// Catat notifikasi web tiket Diproses untuk Super Admin & IT Support
+	if s.notificationService != nil && updatedTicket != nil {
+		sensorName, desc := resolveTicketNotificationMeta(updatedTicket)
+		tID := updatedTicket.ID
+		s.notificationService.NotifyTicketEvent(&tID, updatedTicket.TicketNumber, "Diproses", "Diproses", sensorName, desc, time.Now())
+	}
+
 	return s.GetTicketDetail(idStr)
 }
 
@@ -511,6 +566,13 @@ func (s *HelpdeskService) AssignTicket(idStr string, req AssignTicketRequest, ac
 		}
 
 		s.notifyAssignedPIC(updatedTicket, history, req.AssignedTo, req.Notes, assignedAt)
+
+		// Catat notifikasi web penugasan tiket khusus untuk Petugas PIC terkait
+		if s.notificationService != nil {
+			sensorName, desc := resolveTicketNotificationMeta(updatedTicket)
+			tID := updatedTicket.ID
+			s.notificationService.NotifyTicketAssignmentToPIC(&tID, updatedTicket.TicketNumber, req.AssignedTo, sensorName, desc, assignedAt)
+		}
 	}
 
 	return s.GetTicketDetail(idStr)
@@ -619,6 +681,13 @@ func (s *HelpdeskService) ResolveTicket(idStr string, actorID uuid.UUID) (*Helpd
 		GlobalReminderService.ClearTicketReminder(updatedTicket.TicketNumber)
 	}
 
+	// Catat notifikasi web tiket Selesai untuk Super Admin & IT Support
+	if s.notificationService != nil && updatedTicket != nil {
+		sensorName, desc := resolveTicketNotificationMeta(updatedTicket)
+		tID := updatedTicket.ID
+		s.notificationService.NotifyTicketEvent(&tID, updatedTicket.TicketNumber, "Selesai", model.TicketStatusSelesai, sensorName, desc, time.Now())
+	}
+
 	return s.GetTicketDetail(idStr)
 }
 
@@ -686,6 +755,18 @@ func (s *HelpdeskService) CreateTicket(input CreateTicketInput, creatorUserID *u
 
 	if err := s.repo.CreateTicket(ticket); err != nil {
 		return nil, fmt.Errorf("gagal membuat tiket di database: %w", err)
+	}
+
+	// Catat notifikasi web tiket Dibuat untuk Super Admin & IT Support
+	if s.notificationService != nil {
+		sensorName, desc := resolveTicketNotificationMeta(ticket)
+		tID := ticket.ID
+		s.notificationService.NotifyTicketEvent(&tID, ticket.TicketNumber, "Dibuat", model.TicketStatusAktif, sensorName, desc, now)
+
+		// Apabila tiket langsung ditugaskan ke PIC saat pembuatan, catat notifikasi untuk PIC
+		if ticket.AssignedTo != nil && *ticket.AssignedTo != uuid.Nil {
+			s.notificationService.NotifyTicketAssignmentToPIC(&tID, ticket.TicketNumber, *ticket.AssignedTo, sensorName, desc, now)
+		}
 	}
 
 	return ticket, nil
@@ -757,7 +838,7 @@ func (s *HelpdeskService) UpdateTicketStatus(idStr, status, notes string) error 
 }
 
 // ExportHelpdeskTickets mengekspor daftar tiket helpdesk ke berkas PDF resmi rumah sakit
-func (s *HelpdeskService) ExportHelpdeskTickets(status, sensorFilter, search, startDateStr, endDateStr, format string) ([]byte, string, error) {
+func (s *HelpdeskService) ExportHelpdeskTickets(status, sensorFilter, search, startDateStr, endDateStr, format string, actorID ...uuid.UUID) ([]byte, string, error) {
 	cleanFormat := strings.ToLower(strings.TrimSpace(format))
 	if cleanFormat == "" {
 		cleanFormat = "pdf"
@@ -831,6 +912,9 @@ func (s *HelpdeskService) ExportHelpdeskTickets(status, sensorFilter, search, st
 	pdfBytes, err := s.generateHelpdeskPDF(tickets, userMap, status, periodeDisplay, now, loc)
 	if err != nil {
 		return nil, "", err
+	}
+	if s.notificationService != nil {
+		s.notificationService.NotifyExportSuccess(firstActorID(actorID...), model.NotificationEventHelpdeskExported, "Helpdesk")
 	}
 
 	return pdfBytes, filename, nil

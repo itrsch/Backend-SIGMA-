@@ -3,12 +3,14 @@ package handler
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"server-room-auth/internal/model"
 	"server-room-auth/internal/service"
 	"server-room-auth/pkg/response"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 type UserHandler struct {
@@ -86,7 +88,8 @@ func (h *UserHandler) CreateUser(c *gin.Context) {
 		return
 	}
 
-	createdUser, err := h.userService.CreateUser(req)
+	actorID, _ := uuid.Parse(strings.TrimSpace(c.GetString("user_id")))
+	createdUser, err := h.userService.CreateUser(req, actorID)
 	if err != nil {
 		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_CREATE_USER", "")
 		return
@@ -126,7 +129,8 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 		return
 	}
 
-	updatedUser, err := h.userService.UpdateUser(id, req)
+	actorID, _ := uuid.Parse(strings.TrimSpace(c.GetString("user_id")))
+	updatedUser, err := h.userService.UpdateUser(id, req, actorID)
 	if err != nil {
 		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_UPDATE_USER", "")
 		return
@@ -144,8 +148,9 @@ func (h *UserHandler) DeleteUser(c *gin.Context) {
 
 	id := c.Param("id")
 	currentAdminNIK := c.GetString("nik")
+	actorID, _ := uuid.Parse(strings.TrimSpace(c.GetString("user_id")))
 
-	if err := h.userService.DeleteUser(id, currentAdminNIK); err != nil {
+	if err := h.userService.DeleteUser(id, currentAdminNIK, actorID); err != nil {
 		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_DELETE_USER", "")
 		return
 	}

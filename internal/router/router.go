@@ -30,6 +30,7 @@ func SetupRouter(
 	var reportHandler *handler.ReportHandler
 	var serverAccessHandler *handler.ServerAccessHandler
 	var restoreHandler *handler.RestoreHandler
+	var notificationHandler *handler.NotificationHandler
 	var auditLogService *service.AuditLogService
 	var customSessionChecker middleware.SessionChecker
 
@@ -45,6 +46,8 @@ func SetupRouter(
 			serverAccessHandler = v
 		case *handler.RestoreHandler:
 			restoreHandler = v
+		case *handler.NotificationHandler:
+			notificationHandler = v
 		case *service.AuditLogService:
 			auditLogService = v
 		case middleware.SessionChecker:
@@ -65,6 +68,9 @@ func SetupRouter(
 	}
 	if restoreHandler == nil {
 		restoreHandler = &handler.RestoreHandler{}
+	}
+	if notificationHandler == nil {
+		notificationHandler = &handler.NotificationHandler{}
 	}
 
 	r := gin.New()
@@ -394,6 +400,15 @@ func SetupRouter(
 			restoreAdminGroup.GET("/history", restoreHandler.GetRestoreHistory)
 			restoreAdminGroup.GET("/export", restoreHandler.ExportDatabase)
 			restoreAdminGroup.POST("/import", restoreHandler.ImportDatabase)
+		}
+
+		// 9. Notifikasi Web (Semua 6 role terautentikasi; visibilitas ticket vs general difilter otomatis sesuai role)
+		notifGroup := secure.Group("/notifications")
+		{
+			notifGroup.GET("", notificationHandler.GetNotifications)
+			notifGroup.GET("/unread-count", notificationHandler.GetUnreadCount)
+			notifGroup.PATCH("/read-all", notificationHandler.MarkAllAsRead)
+			notifGroup.PATCH("/:id/read", notificationHandler.MarkAsRead)
 		}
 	}
 

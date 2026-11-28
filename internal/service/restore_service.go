@@ -35,7 +35,7 @@ var (
 	ErrRestoreDBUnavailable = errors.New("koneksi database belum diinisialisasi")
 )
 
-// Urutan kanonis 10 tabel operasional SIGMA (parent -> child) demi integritas foreign key.
+// Urutan kanonis 12 tabel operasional SIGMA (parent -> child) demi integritas foreign key.
 // Tabel restore_histories sengaja dikecualikan agar jejak audit export/import tetap utuh.
 var restoreOperationalTables = []string{
 	"users",
@@ -48,6 +48,8 @@ var restoreOperationalTables = []string{
 	"audit_logs",
 	"session_presences",
 	"server_accesses",
+	"notifications",
+	"notification_reads",
 }
 
 type RestoreHistoryItemDTO struct {
@@ -65,9 +67,15 @@ type RestoreHistoryPaginatedResponse struct {
 }
 
 type RestoreService struct {
-	repo     *repository.RestoreRepository
-	userRepo *repository.UserRepository
-	importMu sync.Mutex
+	repo                *repository.RestoreRepository
+	userRepo            *repository.UserRepository
+	notificationService *NotificationService
+	importMu            sync.Mutex
+}
+
+// Pasang layanan notifikasi web pada RestoreService
+func (s *RestoreService) SetNotificationService(svc *NotificationService) {
+	s.notificationService = svc
 }
 
 func NewRestoreService(repo *repository.RestoreRepository, userRepo ...*repository.UserRepository) *RestoreService {
@@ -211,6 +219,10 @@ func (s *RestoreService) ExportDatabaseSQL(userID uuid.UUID) ([]byte, string, er
 		return nil, "", fmt.Errorf("gagal menyimpan riwayat export database: %w", err)
 	}
 
+	if s.notificationService != nil {
+		s.notificationService.NotifyExportSuccess(userID, model.NotificationEventRestoreExported, "restore")
+	}
+
 	return sqlBytes, filename, nil
 }
 
@@ -297,6 +309,10 @@ func (s *RestoreService) ImportDatabaseSQL(userID uuid.UUID, fileName string, sq
 	}
 	if err := s.repo.Create(history); err != nil {
 		return nil, fmt.Errorf("database berhasil direstore, namun gagal mencatat riwayat import: %w", err)
+	}
+
+	if s.notificationService != nil {
+		s.notificationService.NotifyImportSuccess(userID, model.NotificationEventRestoreImported, "Restore")
 	}
 
 	return &RestoreHistoryItemDTO{
