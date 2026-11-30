@@ -51,7 +51,26 @@ func InitDB() {
 	DB.Exec("ALTER TABLE IF EXISTS helpdesk_tickets DROP COLUMN IF EXISTS witness")
 	DB.Exec("DROP TABLE IF EXISTS access_logs CASCADE")
 
+	if err := allowWebNotificationInserts(DB); err != nil {
+		log.Fatalf("Gagal menyiapkan skema notifikasi: %v", err)
+	}
+
 	log.Println("[DB] Terhubung ke PostgreSQL")
+}
+
+// Versi lama mewajibkan alarm dan pesan pada tabel yang sekarang dipakai notifikasi web.
+func allowWebNotificationInserts(db *gorm.DB) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		if tx.Migrator().HasColumn("notifications", "alarm_id") {
+			if err := tx.Exec("ALTER TABLE notifications ALTER COLUMN alarm_id DROP NOT NULL").Error; err != nil {
+				return err
+			}
+		}
+		if tx.Migrator().HasColumn("notifications", "message") {
+			return tx.Exec("ALTER TABLE notifications ALTER COLUMN message DROP NOT NULL").Error
+		}
+		return nil
+	})
 }
 
 // EnsureIndexes memasang index performa setelah seluruh tabel dan kolom selesai dimigrasi.

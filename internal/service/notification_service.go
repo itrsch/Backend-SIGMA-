@@ -346,6 +346,35 @@ func (s *NotificationService) NotifyTicketAssignmentToPIC(
 	}
 }
 
+func buildTicketFeedbackNotification(ticket *model.HelpdeskTicket, history *model.HelpdeskTicketHistory) *model.Notification {
+	if ticket == nil || ticket.AssignedBy == nil || history == nil {
+		return nil
+	}
+	title := fmt.Sprintf("Umpan Balik Tiket Helpdesk %s", ticket.TicketNumber)
+	notif := BuildPersonalActivityNotification(*ticket.AssignedBy, model.NotificationEventTicketFeedback,
+		title, history.Description, nil, &ticket.ID, history.CreatedAt)
+	if notif == nil {
+		return nil
+	}
+	notif.Category = model.NotificationCategoryTicket
+	notif.Status = "Diproses"
+	notif.TicketNumber = &ticket.TicketNumber
+	return notif
+}
+
+func (s *NotificationService) NotifyTicketFeedback(ticket *model.HelpdeskTicket, history *model.HelpdeskTicketHistory) {
+	if s == nil || s.repo == nil {
+		return
+	}
+	notif := buildTicketFeedbackNotification(ticket, history)
+	if notif == nil {
+		return
+	}
+	if err := s.repo.Create(notif); err != nil {
+		log.Printf("[NOTIFICATION] Gagal menyimpan notifikasi umpan balik tiket %s: %v", ticket.TicketNumber, err)
+	}
+}
+
 // Catat notifikasi personal saat pengguna baru ditambahkan
 func (s *NotificationService) NotifyUserCreated(actorID, targetUserID uuid.UUID, userName string) {
 	if s == nil || s.repo == nil || actorID == uuid.Nil {
@@ -412,7 +441,7 @@ func (s *NotificationService) NotifyExportSuccess(actorID uuid.UUID, eventType, 
 	if s == nil || s.repo == nil || actorID == uuid.Nil {
 		return
 	}
-	desc := fmt.Sprintf("Data %s berhasil diexport.", strings.TrimSpace(moduleLabel))
+	desc := fmt.Sprintf("Data %s berhasil diekspor.", strings.TrimSpace(moduleLabel))
 	notif := BuildPersonalActivityNotification(actorID, eventType, "Export Berhasil", desc, nil, nil, time.Now())
 	if notif != nil {
 		if err := s.repo.Create(notif); err != nil {
@@ -426,7 +455,7 @@ func (s *NotificationService) NotifyImportSuccess(actorID uuid.UUID, eventType, 
 	if s == nil || s.repo == nil || actorID == uuid.Nil {
 		return
 	}
-	desc := fmt.Sprintf("Data %s berhasil diimport.", strings.TrimSpace(moduleLabel))
+	desc := fmt.Sprintf("Data %s berhasil diimpor.", strings.TrimSpace(moduleLabel))
 	notif := BuildPersonalActivityNotification(actorID, eventType, "Import Berhasil", desc, nil, nil, time.Now())
 	if notif != nil {
 		if err := s.repo.Create(notif); err != nil {

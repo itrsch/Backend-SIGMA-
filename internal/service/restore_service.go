@@ -220,7 +220,7 @@ func (s *RestoreService) ExportDatabaseSQL(userID uuid.UUID) ([]byte, string, er
 	}
 
 	if s.notificationService != nil {
-		s.notificationService.NotifyExportSuccess(userID, model.NotificationEventRestoreExported, "restore")
+		s.notificationService.NotifyExportSuccess(userID, model.NotificationEventRestoreExported, "Restore")
 	}
 
 	return sqlBytes, filename, nil

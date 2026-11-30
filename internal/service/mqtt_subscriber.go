@@ -421,20 +421,12 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 			RecordedAt:  now,
 		}
 
-		durInt := 0
-		switch sensor.SensorType {
-		case "Pintu":
-			durInt = int(dur / 60)
-		case "Getaran", "Gerakan":
-			durInt = int(dur)
-		}
-
 		alarm := model.Alarm{
 			ID:                uuid.New(),
 			SensorID:          sensor.ID,
 			SensorTelemetryID: telemetry.ID,
 			AlarmLevel:        currentStatus,
-			Message:           utils.GenerateTelemetryMessage(sensor.SensorName, sensor.SensorType, val, durInt),
+			Message:           utils.GenerateTelemetryMessage(sensor.SensorName, sensor.SensorType, val, int(dur)),
 			Status:            model.AlarmStatusAktif,
 			TriggeredAt:       now,
 		}
@@ -509,7 +501,7 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 			// Kirim notifikasi Telegram & Web kondisi sensor terbaru seiring pencatatan berkala 15 menit
 			go telegram.SendContinuousSensorAlert(sensor.SensorName, val, s.getSensorUnit(sensor), currentStatus, minThresh, maxThresh)
 			if s.notificationService != nil {
-				repeatMsg := utils.GenerateTelemetryMessage(sensor.SensorName, sensor.SensorType, val, 0)
+				repeatMsg := utils.GenerateTelemetryMessage(sensor.SensorName, sensor.SensorType, val, int(dur))
 				s.notificationService.NotifySensorStatus(sensor, currentStatus, repeatMsg, now)
 			}
 		}

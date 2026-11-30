@@ -9,6 +9,33 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestBuildTicketFeedbackNotification(t *testing.T) {
+	assignerID, picID, ticketID := uuid.New(), uuid.New(), uuid.New()
+	feedbackTime := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	ticket := &model.HelpdeskTicket{
+		ID: ticketID, TicketNumber: "TKT-05", AssignedBy: &assignerID, AssignedTo: &picID,
+	}
+	history := &model.HelpdeskTicketHistory{Description: "Sensor sudah diperiksa.", CreatedAt: feedbackTime}
+
+	notif := buildTicketFeedbackNotification(ticket, history)
+	if notif == nil || notif.TargetScope != model.NotificationScopeUser ||
+		notif.TargetUserID == nil || *notif.TargetUserID != assignerID {
+		t.Fatalf("notifikasi harus ditujukan khusus ke pemberi tugas: %+v", notif)
+	}
+	if notif.Category != model.NotificationCategoryTicket || notif.EventType != model.NotificationEventTicketFeedback ||
+		notif.ReferenceID == nil || *notif.ReferenceID != ticketID ||
+		notif.TicketNumber == nil || *notif.TicketNumber != ticket.TicketNumber ||
+		notif.Title != "Umpan Balik Tiket Helpdesk TKT-05" ||
+		notif.Status != "Diproses" || notif.Description != history.Description || !notif.CreatedAt.Equal(feedbackTime) {
+		t.Fatalf("isi notifikasi umpan balik tidak sesuai: %+v", notif)
+	}
+
+	ticket.AssignedBy = nil
+	if got := buildTicketFeedbackNotification(ticket, history); got != nil {
+		t.Fatalf("tiket tanpa pemberi tugas tidak boleh memicu notifikasi: %+v", got)
+	}
+}
+
 func TestNotification_RBACAndCategoryValidation(t *testing.T) {
 	// Hanya Super Admin dan IT Support yang masuk kategori admin notifikasi tiket global
 	for _, role := range []string{model.RoleSuperAdmin, model.RoleITSupport} {

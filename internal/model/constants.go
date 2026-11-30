@@ -235,6 +235,7 @@ const (
 	NotificationEventTicketAssigned     = "ticket_assigned"
 	NotificationEventTicketInProgress   = "ticket_in_progress"
 	NotificationEventTicketResolved     = "ticket_resolved"
+	NotificationEventTicketFeedback     = "ticket_feedback_submitted"
 	NotificationEventUserCreated        = "user_created"
 	NotificationEventUserUpdated        = "user_updated"
 	NotificationEventUserDeleted        = "user_deleted"

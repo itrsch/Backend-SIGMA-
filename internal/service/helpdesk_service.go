@@ -69,7 +69,31 @@ func cleanTelemetryDescription(raw string) string {
 	s = strings.TrimSuffix(s, ". Harap segera ditindaklanjuti.")
 	s = strings.TrimSuffix(s, " Harap segera ditindaklanjuti.")
 	s = strings.TrimSuffix(s, "Harap segera ditindaklanjuti.")
-	return strings.TrimSpace(s)
+	s = strings.TrimSpace(s)
+	if s == "Pintu pada ruang server kebuka" {
+		return "Pintu ruang server terbuka"
+	}
+	return s
+}
+
+func ticketNotificationStatus(status string) string {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "proses", "diproses":
+		return "Diproses"
+	case "selesai", "ditutup":
+		return model.TicketStatusSelesai
+	default:
+		return ""
+	}
+}
+
+func (s *HelpdeskService) notifyTicketStatusChange(ticket *model.HelpdeskTicket, previousStatus string) {
+	status := ticketNotificationStatus(ticket.Status)
+	if s.notificationService == nil || status == "" || status == ticketNotificationStatus(previousStatus) {
+		return
+	}
+	sensorName, desc := resolveTicketNotificationMeta(ticket)
+	s.notificationService.NotifyTicketEvent(&ticket.ID, ticket.TicketNumber, status, status, sensorName, desc, time.Now())
 }
 
 func NewHelpdeskService(repo *repository.HelpdeskRepository, userRepo ...*repository.UserRepository) *HelpdeskService {
@@ -657,9 +681,13 @@ func (s *HelpdeskService) SubmitTicketFeedback(idStr string, req TicketFeedbackR
 		return nil, errors.New("umpan balik wajib diisi")
 	}
 
-	_, _, err = s.repo.AddTicketFeedback(ticketID, actorID, trimmedFeedback)
+	ticket, history, err := s.repo.AddTicketFeedback(ticketID, actorID, trimmedFeedback)
 	if err != nil {
 		return nil, err
+	}
+
+	if s.notificationService != nil {
+		s.notificationService.NotifyTicketFeedback(ticket, history)
 	}
 
 	return s.GetTicketDetail(idStr)
@@ -784,6 +812,7 @@ func (s *HelpdeskService) UpdateTicket(idStr string, input UpdateTicketInput, ac
 		return nil, errors.New("gunakan aksi penugasan atau penanganan untuk mengubah tiket alarm kritis")
 	}
 
+	previousStatus := ticket.Status
 	if input.Title != "" {
 		ticket.Title = input.Title
 	}
@@ -818,6 +847,7 @@ func (s *HelpdeskService) UpdateTicket(idStr string, input UpdateTicketInput, ac
 		return nil, fmt.Errorf("gagal memperbarui tiket: %w", err)
 	}
 
+	s.notifyTicketStatusChange(ticket, previousStatus)
 	return ticket, nil
 }
 
@@ -834,7 +864,13 @@ func (s *HelpdeskService) UpdateTicketStatus(idStr, status, notes string) error 
 	if ticket.Alarm != nil && ticket.Alarm.AlarmLevel == model.SeverityKritis && ticket.Status != status {
 		return errors.New("gunakan aksi penanganan untuk mengubah status tiket alarm kritis")
 	}
-	return s.repo.UpdateTicketStatus(id, status, notes)
+	if err := s.repo.UpdateTicketStatus(id, status, notes); err != nil {
+		return err
+	}
+	previousStatus := ticket.Status
+	ticket.Status = status
+	s.notifyTicketStatusChange(ticket, previousStatus)
+	return nil
 }
 
 // ExportHelpdeskTickets mengekspor daftar tiket helpdesk ke berkas PDF resmi rumah sakit
