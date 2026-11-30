@@ -60,6 +60,30 @@ func (h *SensorHandler) GetDashboardSensors(c *gin.Context) {
 	response.Success(c, http.StatusOK, "Berhasil mengambil data dashboard", data)
 }
 
+// Ambil data grafik tren lingkungan multi-periode (1d, 1w, 1m, 3m, 1y)
+func (h *SensorHandler) GetDashboardTrends(c *gin.Context) {
+	rawRange := c.DefaultQuery("range", model.TrendRange1Day)
+	if h.sensorService == nil {
+		response.Success(c, http.StatusOK, "Data tren lingkungan berhasil dimuat", gin.H{
+			"range":  rawRange,
+			"series": []any{},
+		})
+		return
+	}
+
+	data, err := h.sensorService.GetDashboardTrends(rawRange)
+	if err != nil {
+		if errors.Is(err, service.ErrInvalidTrendRange) {
+			response.Error(c, http.StatusBadRequest, err.Error(), "ERR_INVALID_TREND_RANGE", "")
+			return
+		}
+		response.Error(c, http.StatusInternalServerError, "Gagal memuat data tren lingkungan", "ERR_FETCH_DASHBOARD_TRENDS", err.Error())
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Data tren lingkungan berhasil dimuat", data)
+}
+
 // Ambil riwayat telemetri sensor
 func (h *SensorHandler) GetSensorHistory(c *gin.Context) {
 	if h.sensorService == nil {

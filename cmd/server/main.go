@@ -33,6 +33,7 @@ func main() {
 		&model.Sensor{},
 		&model.SensorConfiguration{},
 		&model.SensorTelemetry{},
+		&model.SensorTrendSummary{},
 		&model.Alarm{},
 		&model.HelpdeskTicket{},
 		&model.HelpdeskTicketHistory{},

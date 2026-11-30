@@ -243,8 +243,8 @@ func TestNotification_CleanTelemetryDescription(t *testing.T) {
 			want:  "Suhu pada ruang server mencapai 30 °C",
 		},
 		{
-			input: "  Pintu ruang server terbuka selama 5 menit. Harap segera ditindaklanjuti.  ",
-			want:  "Pintu ruang server terbuka selama 5 menit",
+			input: "  Pintu pada ruang server kebuka. Harap segera ditindaklanjuti.  ",
+			want:  "Pintu pada ruang server kebuka",
 		},
 	}
 
@@ -263,11 +263,11 @@ func TestNotification_PersonalActivityPayloads(t *testing.T) {
 	shuCode := "SHU-01"
 
 	// 1. actorID kosong (uuid.Nil) wajib mengembalikan nil (anti orphan personal notification)
-	if nNil := BuildPersonalActivityNotification(uuid.Nil, model.NotificationEventRestoreExported, "Export Berhasil", "Data Restore berhasil diexport.", nil, nil, now); nNil != nil {
+	if nNil := BuildPersonalActivityNotification(uuid.Nil, model.NotificationEventRestoreExported, "Export Berhasil", "Data Restore berhasil diekspor.", nil, nil, now); nNil != nil {
 		t.Fatalf("actorID uuid.Nil harus mengembalikan nil, didapat %+v", nNil)
 	}
 
-	// 2. Verifikasi seluruh pola pesan aktivitas personal sesuai mockup
+	// 2. Verifikasi seluruh pola pesan aktivitas personal sesuai standar baku
 	cases := []struct {
 		eventType string
 		title     string
@@ -279,12 +279,12 @@ func TestNotification_PersonalActivityPayloads(t *testing.T) {
 		{model.NotificationEventUserUpdated, "Pengguna Berhasil Diubah", "Akun “Angga Prahanian Syah” berhasil diubah.", nil, &refID},
 		{model.NotificationEventUserDeleted, "Pengguna Berhasil Dihapus", "Akun “Angga Prahanian Syah” berhasil dihapus dari sistem.", nil, &refID},
 		{model.NotificationEventThresholdUpdated, "Threshold Berhasil Diubah", "Threshold sensor suhu ruang server berhasil diubah.", &shuCode, &refID},
-		{model.NotificationEventSensorExported, "Export Berhasil", "Data Riwayat Sensor berhasil diexport.", nil, nil},
-		{model.NotificationEventReportExported, "Export Berhasil", "Data Report berhasil diexport.", nil, nil},
-		{model.NotificationEventHelpdeskExported, "Export Berhasil", "Data Helpdesk berhasil diexport.", nil, nil},
-		{model.NotificationEventServerAccessExport, "Export Berhasil", "Data Server Access berhasil diexport.", nil, nil},
-		{model.NotificationEventRestoreExported, "Export Berhasil", "Data Restore berhasil diexport.", nil, nil},
-		{model.NotificationEventRestoreImported, "Import Berhasil", "Data Restore berhasil diimport.", nil, nil},
+		{model.NotificationEventSensorExported, "Export Berhasil", "Data Riwayat Sensor berhasil diekspor.", nil, nil},
+		{model.NotificationEventReportExported, "Export Berhasil", "Data Report berhasil diekspor.", nil, nil},
+		{model.NotificationEventHelpdeskExported, "Export Berhasil", "Data Helpdesk berhasil diekspor.", nil, nil},
+		{model.NotificationEventServerAccessExport, "Export Berhasil", "Data Server Access berhasil diekspor.", nil, nil},
+		{model.NotificationEventRestoreExported, "Export Berhasil", "Data Restore berhasil diekspor.", nil, nil},
+		{model.NotificationEventRestoreImported, "Import Berhasil", "Data Restore berhasil diimpor.", nil, nil},
 	}
 
 	for _, tc := range cases {

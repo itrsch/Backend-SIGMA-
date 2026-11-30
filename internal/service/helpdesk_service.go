@@ -69,31 +69,7 @@ func cleanTelemetryDescription(raw string) string {
 	s = strings.TrimSuffix(s, ". Harap segera ditindaklanjuti.")
 	s = strings.TrimSuffix(s, " Harap segera ditindaklanjuti.")
 	s = strings.TrimSuffix(s, "Harap segera ditindaklanjuti.")
-	s = strings.TrimSpace(s)
-	if s == "Pintu pada ruang server kebuka" {
-		return "Pintu ruang server terbuka"
-	}
-	return s
-}
-
-func ticketNotificationStatus(status string) string {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "proses", "diproses":
-		return "Diproses"
-	case "selesai", "ditutup":
-		return model.TicketStatusSelesai
-	default:
-		return ""
-	}
-}
-
-func (s *HelpdeskService) notifyTicketStatusChange(ticket *model.HelpdeskTicket, previousStatus string) {
-	status := ticketNotificationStatus(ticket.Status)
-	if s.notificationService == nil || status == "" || status == ticketNotificationStatus(previousStatus) {
-		return
-	}
-	sensorName, desc := resolveTicketNotificationMeta(ticket)
-	s.notificationService.NotifyTicketEvent(&ticket.ID, ticket.TicketNumber, status, status, sensorName, desc, time.Now())
+	return strings.TrimSpace(s)
 }
 
 func NewHelpdeskService(repo *repository.HelpdeskRepository, userRepo ...*repository.UserRepository) *HelpdeskService {
@@ -159,14 +135,6 @@ type CreateTicketInput struct {
 	Severity    string     `json:"severity"`
 	AlarmID     *uuid.UUID `json:"alarm_id"`
 	AssignedTo  *uuid.UUID `json:"assigned_to"`
-}
-
-type UpdateTicketInput struct {
-	Title           string     `json:"title"`
-	Description     string     `json:"description"`
-	Status          string     `json:"status"`
-	AssignedTo      *uuid.UUID `json:"assigned_to"`
-	ResolutionNotes string     `json:"resolution_notes"`
 }
 
 type TicketFeedbackRequest struct {
@@ -798,79 +766,6 @@ func (s *HelpdeskService) CreateTicket(input CreateTicketInput, creatorUserID *u
 	}
 
 	return ticket, nil
-}
-
-// Perbarui data tiket helpdesk
-func (s *HelpdeskService) UpdateTicket(idStr string, input UpdateTicketInput, actorUserID *uuid.UUID) (*model.HelpdeskTicket, error) {
-	ticket, err := s.GetTicketByID(idStr)
-	if err != nil {
-		return nil, err
-	}
-
-	if ticket.Alarm != nil && ticket.Alarm.AlarmLevel == model.SeverityKritis &&
-		(input.AssignedTo != nil || (input.Status != "" && input.Status != ticket.Status)) {
-		return nil, errors.New("gunakan aksi penugasan atau penanganan untuk mengubah tiket alarm kritis")
-	}
-
-	previousStatus := ticket.Status
-	if input.Title != "" {
-		ticket.Title = input.Title
-	}
-	if input.Description != "" {
-		ticket.Description = input.Description
-	}
-	if input.Status != "" {
-		ticket.Status = input.Status
-		if (input.Status == model.TicketStatusProses || input.Status == "Diproses") && ticket.HandledAt == nil {
-			now := time.Now()
-			ticket.HandledAt = &now
-		} else if input.Status == model.TicketStatusSelesai || input.Status == "Ditutup" {
-			if ticket.ClosedAt == nil {
-				now := time.Now()
-				ticket.ClosedAt = &now
-			}
-			if actorUserID != nil && ticket.ClosedBy == nil {
-				ticket.ClosedBy = actorUserID
-			}
-		}
-	}
-	if input.AssignedTo != nil {
-		ticket.AssignedTo = input.AssignedTo
-		now := time.Now()
-		ticket.AssignedAt = &now
-	}
-	if input.ResolutionNotes != "" {
-		ticket.ResolutionNotes = input.ResolutionNotes
-	}
-
-	if err := s.repo.UpdateTicket(ticket); err != nil {
-		return nil, fmt.Errorf("gagal memperbarui tiket: %w", err)
-	}
-
-	s.notifyTicketStatusChange(ticket, previousStatus)
-	return ticket, nil
-}
-
-// Perbarui status tiket helpdesk
-func (s *HelpdeskService) UpdateTicketStatus(idStr, status, notes string) error {
-	id, err := uuid.Parse(idStr)
-	if err != nil {
-		return errors.New("format ID tiket tidak valid")
-	}
-	ticket, err := s.repo.GetTicketByID(id)
-	if err != nil {
-		return err
-	}
-	if ticket.Alarm != nil && ticket.Alarm.AlarmLevel == model.SeverityKritis && ticket.Status != status {
-		return errors.New("gunakan aksi penanganan untuk mengubah status tiket alarm kritis")
-	}
-	if err := s.repo.UpdateTicketStatus(id, status, notes); err != nil {
-		return err
-	}
-	previousStatus := ticket.Status
-	ticket.Status = status
-	s.notifyTicketStatusChange(ticket, previousStatus)
-	return nil
 }
 
 // ExportHelpdeskTickets mengekspor daftar tiket helpdesk ke berkas PDF resmi rumah sakit

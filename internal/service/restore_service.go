@@ -35,13 +35,14 @@ var (
 	ErrRestoreDBUnavailable = errors.New("koneksi database belum diinisialisasi")
 )
 
-// Urutan kanonis 12 tabel operasional SIGMA (parent -> child) demi integritas foreign key.
+// Urutan kanonis 13 tabel operasional SIGMA (parent -> child) demi integritas foreign key.
 // Tabel restore_histories sengaja dikecualikan agar jejak audit export/import tetap utuh.
 var restoreOperationalTables = []string{
 	"users",
 	"sensors",
 	"sensor_configurations",
 	"sensor_telemetries",
+	"sensor_trend_summaries",
 	"alarms",
 	"helpdesk_tickets",
 	"helpdesk_ticket_histories",

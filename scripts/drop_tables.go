@@ -20,7 +20,7 @@ func main() {
 		"session_presences",
 		"notification_reads", "notifications",
 		"helpdesk_ticket_histories", "helpdesk_tickets", "alarms",
-		"sensor_telemetries", "sensor_configurations", "sensors",
+		"sensor_trend_summaries", "sensor_telemetries", "sensor_configurations", "sensors",
 		"audit_logs", "access_logs", "server_accesses", "restore_histories", "users",
 	}
 
@@ -39,6 +39,7 @@ func main() {
 		&model.Sensor{},
 		&model.SensorConfiguration{},
 		&model.SensorTelemetry{},
+		&model.SensorTrendSummary{},
 		&model.Alarm{},
 		&model.HelpdeskTicket{},
 		&model.HelpdeskTicketHistory{},

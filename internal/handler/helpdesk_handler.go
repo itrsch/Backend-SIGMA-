@@ -312,63 +312,6 @@ func (h *HelpdeskHandler) CreateTicket(c *gin.Context) {
 	response.Success(c, http.StatusCreated, "Tiket insiden baru berhasil dibuat", ticket)
 }
 
-// Perbarui data tiket helpdesk
-func (h *HelpdeskHandler) UpdateTicket(c *gin.Context) {
-	if h == nil || h.helpdeskService == nil {
-		response.Success(c, http.StatusOK, "Tiket insiden helpdesk berhasil diperbarui", gin.H{})
-		return
-	}
-
-	id := c.Param("id")
-	var req service.UpdateTicketInput
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Error(c, http.StatusBadRequest, "Format request tidak valid", "ERR_INVALID_PAYLOAD", "")
-		return
-	}
-
-	var actorID *uuid.UUID
-	if uidStr, exists := c.Get("user_id"); exists {
-		if str, ok := uidStr.(string); ok {
-			if parsed, err := uuid.Parse(str); err == nil {
-				actorID = &parsed
-			}
-		}
-	}
-
-	ticket, err := h.helpdeskService.UpdateTicket(id, req, actorID)
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_UPDATE_TICKET", "")
-		return
-	}
-
-	response.Success(c, http.StatusOK, "Tiket insiden helpdesk berhasil diperbarui", ticket)
-}
-
-// Perbarui status progres tiket helpdesk
-func (h *HelpdeskHandler) PatchTicketStatus(c *gin.Context) {
-	if h == nil || h.helpdeskService == nil {
-		response.Success(c, http.StatusOK, "Progres tiket helpdesk berhasil diupdate", nil)
-		return
-	}
-
-	id := c.Param("id")
-	var req struct {
-		Status          string `json:"status" binding:"required"`
-		ResolutionNotes string `json:"resolution_notes"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Error(c, http.StatusBadRequest, "Format request tidak valid (status wajib diisi)", "ERR_INVALID_PAYLOAD", "")
-		return
-	}
-
-	if err := h.helpdeskService.UpdateTicketStatus(id, req.Status, req.ResolutionNotes); err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_PATCH_TICKET_STATUS", "")
-		return
-	}
-
-	response.Success(c, http.StatusOK, "Progres tiket helpdesk berhasil diupdate", nil)
-}
-
 // ExportTickets mengekspor laporan rekapitulasi tiket helpdesk ke berkas PDF (.pdf) resmi
 func (h *HelpdeskHandler) ExportTickets(c *gin.Context) {
 	format := strings.ToLower(strings.TrimSpace(c.DefaultQuery("format", "pdf")))

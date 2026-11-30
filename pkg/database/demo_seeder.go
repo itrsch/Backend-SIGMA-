@@ -3,6 +3,7 @@ package database
 import (
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"sort"
 	"strings"
@@ -18,6 +19,7 @@ import (
 // DemoDataset menyimpan seluruh entitas operasional hasil simulasi kronologis yang saling tertaut.
 type DemoDataset struct {
 	Telemetries     []model.SensorTelemetry
+	TrendSummaries  []model.SensorTrendSummary
 	Alarms          []model.Alarm
 	Tickets         []model.HelpdeskTicket
 	TicketHistories []model.HelpdeskTicketHistory
@@ -82,6 +84,11 @@ func SeedDemoOperationalData() {
 				return fmt.Errorf("gagal insert sensor_telemetries: %w", err)
 			}
 		}
+		if len(dataset.TrendSummaries) > 0 {
+			if err := tx.CreateInBatches(&dataset.TrendSummaries, 100).Error; err != nil {
+				return fmt.Errorf("gagal insert sensor_trend_summaries: %w", err)
+			}
+		}
 		if len(dataset.Alarms) > 0 {
 			if err := tx.CreateInBatches(&dataset.Alarms, 100).Error; err != nil {
 				return fmt.Errorf("gagal insert alarms: %w", err)
@@ -114,8 +121,9 @@ func SeedDemoOperationalData() {
 		return
 	}
 
-	log.Printf("[SEEDER] Data demo terpadu berhasil diinisialisasi (telemetries=%d, alarms=%d, tickets=%d, histories=%d, notifications=%d, server_accesses=%d)",
+	log.Printf("[SEEDER] Data demo terpadu 30 hari berhasil diinisialisasi (telemetries=%d, trend_summaries=%d, alarms=%d, tickets=%d, histories=%d, notifications=%d, server_accesses=%d)",
 		len(dataset.Telemetries),
+		len(dataset.TrendSummaries),
 		len(dataset.Alarms),
 		len(dataset.Tickets),
 		len(dataset.TicketHistories),
@@ -159,17 +167,24 @@ func newSimState(sensors []model.Sensor) *simState {
 	}
 }
 
-func sensorNormalBaselineValue(sensorName string, tick int) float64 {
-	offset := float64(tick%3-1) * 0.2
+func sensorNormalBaselineValueAt(sensorName string, at time.Time) float64 {
+	// Variasi harian & jam halus yang tetap ketat di rentang Normal (21.0–23.9 °C & 47.5–56.5 %)
+	hourAngle := float64(at.Hour()-4) * math.Pi / 12.0
+	dayWave := math.Sin(float64(at.YearDay())*0.6) * 0.4
+	diurnal := math.Sin(hourAngle) * 0.5
+	val := func(base float64) float64 {
+		return math.Round((base+diurnal+dayWave)*10) / 10
+	}
+
 	switch sensorName {
 	case "Suhu Ruang Server":
-		return 22.0 + offset
+		return val(22.1)
 	case "Suhu Rak Server":
-		return 23.4 + offset
+		return val(23.3)
 	case "Kelembapan Ruang Server":
-		return 52.0 + offset*2
+		return math.Round((52.2-diurnal*2.2+dayWave*3.0)*10) / 10
 	case "Kelembapan Rak Server":
-		return 50.0 + offset*2
+		return math.Round((50.4-diurnal*2.0+dayWave*2.6)*10) / 10
 	default:
 		return 0.0
 	}
@@ -200,7 +215,7 @@ func (st *simState) recordInitialNormal(sensorName string, at time.Time) {
 	tel := model.SensorTelemetry{
 		ID:          uuid.New(),
 		SensorID:    sensor.ID,
-		SensorValue: sensorNormalBaselineValue(sensorName, 0),
+		SensorValue: sensorNormalBaselineValueAt(sensorName, at),
 		RecordedAt:  at,
 	}
 	st.dataset.Telemetries = append(st.dataset.Telemetries, tel)
@@ -222,7 +237,6 @@ func (st *simState) advanceRoutineNormalUntil(sensorName string, until time.Time
 	if !hasLast {
 		return
 	}
-	tick := 1
 	for {
 		next := last.Add(4 * time.Hour)
 		if next.After(until) {
@@ -231,13 +245,12 @@ func (st *simState) advanceRoutineNormalUntil(sensorName string, until time.Time
 		tel := model.SensorTelemetry{
 			ID:          uuid.New(),
 			SensorID:    sensor.ID,
-			SensorValue: sensorNormalBaselineValue(sensorName, tick),
+			SensorValue: sensorNormalBaselineValueAt(sensorName, next),
 			RecordedAt:  next,
 		}
 		st.dataset.Telemetries = append(st.dataset.Telemetries, tel)
 		st.lastSaved[sensor.ID] = next
 		last = next
-		tick++
 	}
 }
 
@@ -593,6 +606,25 @@ func (st *simState) addTicketFeedback(ticketNumber string, pic model.User, feedb
 		Notes:       feedback,
 		CreatedAt:   at,
 	})
+
+	if t.AssignedBy != nil && *t.AssignedBy != uuid.Nil {
+		assignerID := *t.AssignedBy
+		tID := t.ID
+		tNum := t.TicketNumber
+		st.dataset.Notifications = append(st.dataset.Notifications, model.Notification{
+			ID:           uuid.New(),
+			Category:     model.NotificationCategoryTicket,
+			EventType:    model.NotificationEventTicketFeedback,
+			TargetScope:  model.NotificationScopeUser,
+			TargetUserID: &assignerID,
+			Title:        fmt.Sprintf("Umpan Balik Tiket Helpdesk %s", tNum),
+			Status:       "Diproses",
+			Description:  feedback,
+			TicketNumber: &tNum,
+			ReferenceID:  &tID,
+			CreatedAt:    at,
+		})
+	}
 	return nil
 }
 
@@ -723,10 +755,12 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 
 	st := newSimState(sensors)
 
-	// Hari 1: Kemarin WIB (selalu minimal 6 jam sebelum insiden Hari Ini agar nol bentrok di jam berapapun)
-	yesterday := time.Date(nowWIB.Year(), nowWIB.Month(), nowWIB.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, -1)
+	todayStart := time.Date(nowWIB.Year(), nowWIB.Month(), nowWIB.Day(), 0, 0, 0, 0, loc)
+	dayOffsetAt := func(daysAgo, h, m, s int) time.Time {
+		return todayStart.AddDate(0, 0, -daysAgo).Add(time.Duration(h)*time.Hour + time.Duration(m)*time.Minute + time.Duration(s)*time.Second)
+	}
 	day1At := func(h, m, s int) time.Time {
-		return yesterday.Add(time.Duration(h)*time.Hour + time.Duration(m)*time.Minute + time.Duration(s)*time.Second)
+		return dayOffsetAt(1, h, m, s)
 	}
 
 	canonicalSensors := []string{
@@ -741,16 +775,131 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 		"Deteksi Kebocoran Air",
 	}
 
-	// 1. Titik awal harian 00:01:00 WIB kemarin untuk seluruh 9 sensor (Normal)
+	// 1. Titik awal 30 hari penuh (H-29 00:01:00 WIB) untuk seluruh 9 sensor (Normal)
 	for _, sName := range canonicalSensors {
-		st.recordInitialNormal(sName, day1At(0, 1, 0))
+		st.recordInitialNormal(sName, dayOffsetAt(29, 0, 1, 0))
 	}
 
 	// =========================================================================
-	// HARI 1 (KEMARIN): 4 INSIDEN TERKENDALI + SNAPSHOT RUTIN PER 4 JAM
+	// HISTORIS 30 HARI (H-24 s/d H-3, DALAM RETENSI NOTIFIKASI 28 HARI): 5 INSIDEN
 	// =========================================================================
 
-	// Insiden 1 (Kemarin 07:15 - 07:35): SHU-01 Peringatan berlanjut +15 menit -> Pulih Normal (tanpa tiket)
+	// Insiden H-24 (10:15 - 10:42): SHU-01 Kritis -> TKT-01 Selesai + ServerAccess Ali Ridho Arifi
+	if _, err := st.applyReading(simSensorEvent{
+		SensorName: "Suhu Ruang Server", At: dayOffsetAt(24, 10, 15, 0), Value: 30.4, Level: model.SeverityKritis,
+	}); err != nil {
+		return nil, err
+	}
+	if err := st.assignTicket("TKT-01", userNabil, userAli, "Suhu ruang server mencapai 30.4 °C, mohon cek unit AC cadangan.", dayOffsetAt(24, 10, 18, 0)); err != nil {
+		return nil, err
+	}
+	if err := st.startWorkingTicket("TKT-01", userAli, "Suhu Ruang Server", dayOffsetAt(24, 10, 20, 0)); err != nil {
+		return nil, err
+	}
+	if _, err := st.applyReading(simSensorEvent{
+		SensorName: "Suhu Ruang Server", At: dayOffsetAt(24, 10, 35, 0), Value: 30.1, Level: model.SeverityKritis,
+	}); err != nil {
+		return nil, err
+	}
+	if _, err := st.applyReading(simSensorEvent{
+		SensorName: "Suhu Ruang Server", At: dayOffsetAt(24, 10, 38, 0), Value: 22.3, Level: model.SeverityNormal,
+	}); err != nil {
+		return nil, err
+	}
+	if err := st.addTicketFeedback("TKT-01", userAli, "Unit AC cadangan diaktifkan dan thermostat AC utama dikalibrasi ulang.", dayOffsetAt(24, 10, 40, 0)); err != nil {
+		return nil, err
+	}
+	st.recordServerAccess(userAli, model.PurposeMaintenanceServer, dayOffsetAt(24, 10, 20, 0), dayOffsetAt(24, 10, 41, 0))
+	if err := st.resolveTicket("TKT-01", userNabil, userAli, "Suhu Ruang Server", dayOffsetAt(24, 10, 42, 0)); err != nil {
+		return nil, err
+	}
+
+	// Insiden H-18 (14:10 - 14:32): HUM-01 Peringatan berlanjut +15 menit -> Pulih Normal (tanpa tiket)
+	for _, ev := range []simSensorEvent{
+		{SensorName: "Kelembapan Ruang Server", At: dayOffsetAt(18, 14, 10, 0), Value: 66.0, Level: model.SeverityPeringatan},
+		{SensorName: "Kelembapan Ruang Server", At: dayOffsetAt(18, 14, 25, 0), Value: 67.2, Level: model.SeverityPeringatan},
+		{SensorName: "Kelembapan Ruang Server", At: dayOffsetAt(18, 14, 32, 0), Value: 52.0, Level: model.SeverityNormal},
+	} {
+		if _, err := st.applyReading(ev); err != nil {
+			return nil, err
+		}
+	}
+
+	// Insiden H-12 (09:20 - 09:48): HUM-02 Kritis -> TKT-02 Selesai + ServerAccess M. Imron
+	if _, err := st.applyReading(simSensorEvent{
+		SensorName: "Kelembapan Rak Server", At: dayOffsetAt(12, 9, 20, 0), Value: 73.5, Level: model.SeverityKritis,
+	}); err != nil {
+		return nil, err
+	}
+	if err := st.assignTicket("TKT-02", userRani, userImron, "Kelembapan rak server tinggi (73.5%), mohon periksa dehumidifier rak.", dayOffsetAt(12, 9, 23, 0)); err != nil {
+		return nil, err
+	}
+	if err := st.startWorkingTicket("TKT-02", userImron, "Kelembapan Rak Server", dayOffsetAt(12, 9, 25, 0)); err != nil {
+		return nil, err
+	}
+	if _, err := st.applyReading(simSensorEvent{
+		SensorName: "Kelembapan Rak Server", At: dayOffsetAt(12, 9, 40, 0), Value: 72.8, Level: model.SeverityKritis,
+	}); err != nil {
+		return nil, err
+	}
+	if _, err := st.applyReading(simSensorEvent{
+		SensorName: "Kelembapan Rak Server", At: dayOffsetAt(12, 9, 43, 0), Value: 50.2, Level: model.SeverityNormal,
+	}); err != nil {
+		return nil, err
+	}
+	if err := st.addTicketFeedback("TKT-02", userImron, "Tangki penampung dehumidifier dikosongkan dan ventilasi rak dibuka normal.", dayOffsetAt(12, 9, 45, 0)); err != nil {
+		return nil, err
+	}
+	st.recordServerAccess(userImron, model.PurposeTroubleshooting, dayOffsetAt(12, 9, 25, 0), dayOffsetAt(12, 9, 46, 0))
+	if err := st.resolveTicket("TKT-02", userRani, userImron, "Kelembapan Rak Server", dayOffsetAt(12, 9, 48, 0)); err != nil {
+		return nil, err
+	}
+
+	// Insiden H-6 (13:10 - 13:35): SHU-02 Kritis -> TKT-03 Selesai + ServerAccess Ali Ridho Arifi
+	if _, err := st.applyReading(simSensorEvent{
+		SensorName: "Suhu Rak Server", At: dayOffsetAt(6, 13, 10, 0), Value: 30.8, Level: model.SeverityKritis,
+	}); err != nil {
+		return nil, err
+	}
+	if err := st.assignTicket("TKT-03", userAgung, userAli, "Suhu rak server melonjak ke 30.8 °C, mohon cek kipas exhaust rak.", dayOffsetAt(6, 13, 13, 0)); err != nil {
+		return nil, err
+	}
+	if err := st.startWorkingTicket("TKT-03", userAli, "Suhu Rak Server", dayOffsetAt(6, 13, 15, 0)); err != nil {
+		return nil, err
+	}
+	if _, err := st.applyReading(simSensorEvent{
+		SensorName: "Suhu Rak Server", At: dayOffsetAt(6, 13, 30, 0), Value: 30.3, Level: model.SeverityKritis,
+	}); err != nil {
+		return nil, err
+	}
+	if _, err := st.applyReading(simSensorEvent{
+		SensorName: "Suhu Rak Server", At: dayOffsetAt(6, 13, 32, 0), Value: 23.2, Level: model.SeverityNormal,
+	}); err != nil {
+		return nil, err
+	}
+	if err := st.addTicketFeedback("TKT-03", userAli, "Kipas exhaust rak server atas diganti baru dan aliran udara rak kembali optimal.", dayOffsetAt(6, 13, 33, 0)); err != nil {
+		return nil, err
+	}
+	st.recordServerAccess(userAli, model.PurposeMaintenanceServer, dayOffsetAt(6, 13, 15, 0), dayOffsetAt(6, 13, 34, 0))
+	if err := st.resolveTicket("TKT-03", userAgung, userAli, "Suhu Rak Server", dayOffsetAt(6, 13, 35, 0)); err != nil {
+		return nil, err
+	}
+
+	// Insiden H-3 (16:05 - 16:12): DOOR-01 Peringatan singkat -> Pulih Normal (tanpa tiket)
+	for _, ev := range []simSensorEvent{
+		{SensorName: "Pintu Ruang Server", At: dayOffsetAt(3, 16, 5, 0), Value: 1.0, Level: model.SeverityPeringatan},
+		{SensorName: "Pintu Ruang Server", At: dayOffsetAt(3, 16, 12, 0), Value: 0.0, Level: model.SeverityNormal},
+	} {
+		if _, err := st.applyReading(ev); err != nil {
+			return nil, err
+		}
+	}
+
+	// =========================================================================
+	// HARI KEMARIN (H-1): 4 INSIDEN TERKENDALI + SNAPSHOT RUTIN PER 4 JAM
+	// =========================================================================
+
+	// Insiden Kemarin 1 (07:15 - 07:35): SHU-01 Peringatan berlanjut +15 menit -> Pulih Normal (tanpa tiket)
 	for _, ev := range []simSensorEvent{
 		{SensorName: "Suhu Ruang Server", At: day1At(7, 15, 0), Value: 27.8, Level: model.SeverityPeringatan},
 		{SensorName: "Suhu Ruang Server", At: day1At(7, 30, 0), Value: 27.9, Level: model.SeverityPeringatan},
@@ -761,16 +910,16 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 		}
 	}
 
-	// Insiden 2 (Kemarin 09:05 - 09:28): LEAK-01 Kritis -> TKT-01 Selesai + ServerAccess Ali Ridho Arifi
+	// Insiden Kemarin 2 (09:05 - 09:28): LEAK-01 Kritis -> TKT-04 Selesai + ServerAccess Ali Ridho Arifi
 	if _, err := st.applyReading(simSensorEvent{
 		SensorName: "Deteksi Kebocoran Air", At: day1At(9, 5, 0), Value: 1.0, Level: model.SeverityKritis,
 	}); err != nil {
 		return nil, err
 	}
-	if err := st.assignTicket("TKT-01", userNabil, userAli, "Segera cek area saluran pembuangan AC di ruang server.", day1At(9, 8, 0)); err != nil {
+	if err := st.assignTicket("TKT-04", userNabil, userAli, "Segera cek area saluran pembuangan AC di ruang server.", day1At(9, 8, 0)); err != nil {
 		return nil, err
 	}
-	if err := st.startWorkingTicket("TKT-01", userAli, "Deteksi Kebocoran Air", day1At(9, 10, 0)); err != nil {
+	if err := st.startWorkingTicket("TKT-04", userAli, "Deteksi Kebocoran Air", day1At(9, 10, 0)); err != nil {
 		return nil, err
 	}
 	if _, err := st.applyReading(simSensorEvent{
@@ -783,15 +932,15 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 	}); err != nil {
 		return nil, err
 	}
-	if err := st.addTicketFeedback("TKT-01", userAli, "Kondensasi pipa pembuangan AC sudah dibersihkan dan selang drainase dikencangkan.", day1At(9, 25, 0)); err != nil {
+	if err := st.addTicketFeedback("TKT-04", userAli, "Kondensasi pipa pembuangan AC sudah dibersihkan dan selang drainase dikencangkan.", day1At(9, 25, 0)); err != nil {
 		return nil, err
 	}
 	st.recordServerAccess(userAli, model.PurposeTroubleshooting, day1At(9, 10, 0), day1At(9, 26, 0))
-	if err := st.resolveTicket("TKT-01", userNabil, userAli, "Deteksi Kebocoran Air", day1At(9, 28, 0)); err != nil {
+	if err := st.resolveTicket("TKT-04", userNabil, userAli, "Deteksi Kebocoran Air", day1At(9, 28, 0)); err != nil {
 		return nil, err
 	}
 
-	// Insiden 3 (Kemarin 13:40 - 13:44): DOOR-01 Peringatan singkat < 15 menit -> Pulih Normal (tanpa tiket)
+	// Insiden Kemarin 3 (13:40 - 13:44): DOOR-01 Peringatan singkat < 15 menit -> Pulih Normal (tanpa tiket)
 	for _, ev := range []simSensorEvent{
 		{SensorName: "Pintu Ruang Server", At: day1At(13, 40, 0), Value: 1.0, Level: model.SeverityPeringatan, Duration: 5},
 		{SensorName: "Pintu Ruang Server", At: day1At(13, 44, 15), Value: 0.0, Level: model.SeverityNormal},
@@ -801,16 +950,16 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 		}
 	}
 
-	// Insiden 4 (Kemarin 15:00 - 15:24): SMK-01 Kritis -> TKT-02 Selesai + ServerAccess M. Imron
+	// Insiden Kemarin 4 (15:00 - 15:24): SMK-01 Kritis -> TKT-05 Selesai + ServerAccess M. Imron
 	if _, err := st.applyReading(simSensorEvent{
 		SensorName: "Deteksi Asap", At: day1At(15, 0, 0), Value: 1.0, Level: model.SeverityKritis,
 	}); err != nil {
 		return nil, err
 	}
-	if err := st.assignTicket("TKT-02", userAgung, userImron, "Cek panel listrik dan unit UPS segera, sensor asap aktif.", day1At(15, 3, 0)); err != nil {
+	if err := st.assignTicket("TKT-05", userAgung, userImron, "Cek panel listrik dan unit UPS segera, sensor asap aktif.", day1At(15, 3, 0)); err != nil {
 		return nil, err
 	}
-	if err := st.startWorkingTicket("TKT-02", userImron, "Deteksi Asap", day1At(15, 5, 0)); err != nil {
+	if err := st.startWorkingTicket("TKT-05", userImron, "Deteksi Asap", day1At(15, 5, 0)); err != nil {
 		return nil, err
 	}
 	if _, err := st.applyReading(simSensorEvent{
@@ -823,19 +972,19 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 	}); err != nil {
 		return nil, err
 	}
-	if err := st.addTicketFeedback("TKT-02", userImron, "Debu tebal pada kipas UPS sudah dibersihkan dan sirkulasi ruang server kembali normal.", day1At(15, 20, 0)); err != nil {
+	if err := st.addTicketFeedback("TKT-05", userImron, "Debu tebal pada kipas UPS sudah dibersihkan dan sirkulasi ruang server kembali normal.", day1At(15, 20, 0)); err != nil {
 		return nil, err
 	}
 	st.recordServerAccess(userImron, model.PurposeTroubleshooting, day1At(15, 5, 0), day1At(15, 22, 0))
-	if err := st.resolveTicket("TKT-02", userAgung, userImron, "Deteksi Asap", day1At(15, 24, 0)); err != nil {
+	if err := st.resolveTicket("TKT-05", userAgung, userImron, "Deteksi Asap", day1At(15, 24, 0)); err != nil {
 		return nil, err
 	}
 
 	// =========================================================================
-	// HARI 2 (HARI INI - RELATIF TERHADAP time.Now() WIB): 4 INSIDEN TERBARU
+	// HARI INI (H-0 - RELATIF TERHADAP time.Now() WIB): 4 INSIDEN TERBARU
 	// =========================================================================
 
-	// Insiden 5 (now-95m .. now-90m): HUM-01 Peringatan singkat -> Pulih Normal
+	// Insiden Hari Ini 1 (now-95m .. now-90m): HUM-01 Peringatan singkat -> Pulih Normal
 	for _, ev := range []simSensorEvent{
 		{SensorName: "Kelembapan Ruang Server", At: nowWIB.Add(-95 * time.Minute), Value: 65.5, Level: model.SeverityPeringatan},
 		{SensorName: "Kelembapan Ruang Server", At: nowWIB.Add(-90 * time.Minute), Value: 53.0, Level: model.SeverityNormal},
@@ -845,16 +994,16 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 		}
 	}
 
-	// Insiden 6 (now-55m .. now-37m): MOV-01 Kritis (ruangan kosong!) -> TKT-03 Proses + Feedback PIC + ServerAccess Suhartono
+	// Insiden Hari Ini 2 (now-55m .. now-37m): MOV-01 Kritis (ruangan kosong!) -> TKT-06 Proses + Feedback PIC + ServerAccess Suhartono
 	if _, err := st.applyReading(simSensorEvent{
 		SensorName: "Deteksi Gerakan", At: nowWIB.Add(-55 * time.Minute), Value: 1.0, Level: model.SeverityKritis,
 	}); err != nil {
 		return nil, err
 	}
-	if err := st.assignTicket("TKT-03", userRani, userSuhartono, "Terdeteksi gerakan saat tidak ada jadwal akses ruang server, mohon cek lokasi.", nowWIB.Add(-52*time.Minute)); err != nil {
+	if err := st.assignTicket("TKT-06", userRani, userSuhartono, "Terdeteksi gerakan saat tidak ada jadwal akses ruang server, mohon cek lokasi.", nowWIB.Add(-52*time.Minute)); err != nil {
 		return nil, err
 	}
-	if err := st.startWorkingTicket("TKT-03", userSuhartono, "Deteksi Gerakan", nowWIB.Add(-48*time.Minute)); err != nil {
+	if err := st.startWorkingTicket("TKT-06", userSuhartono, "Deteksi Gerakan", nowWIB.Add(-48*time.Minute)); err != nil {
 		return nil, err
 	}
 	if _, err := st.applyReading(simSensorEvent{
@@ -862,12 +1011,12 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 	}); err != nil {
 		return nil, err
 	}
-	if err := st.addTicketFeedback("TKT-03", userSuhartono, "Pengecekan fisik ruang server selesai, tidak ditemukan aktivitas mencurigakan dan pintu terkunci rapat.", nowWIB.Add(-38*time.Minute)); err != nil {
+	if err := st.addTicketFeedback("TKT-06", userSuhartono, "Pengecekan fisik ruang server selesai, tidak ditemukan aktivitas mencurigakan dan pintu terkunci rapat.", nowWIB.Add(-38*time.Minute)); err != nil {
 		return nil, err
 	}
 	st.recordServerAccess(userSuhartono, model.PurposePengelolaanKeamanan, nowWIB.Add(-48*time.Minute), nowWIB.Add(-37*time.Minute))
 
-	// Insiden 7 (now-25m .. now-10m): SHU-02 Kritis berlanjut +15m -> TKT-04 Aktif (belum ditugaskan, siap uji Assign PIC)
+	// Insiden Hari Ini 3 (now-25m .. now-10m): SHU-02 Kritis berlanjut +15m -> TKT-07 Aktif (belum ditugaskan, siap uji Assign PIC)
 	if _, err := st.applyReading(simSensorEvent{
 		SensorName: "Suhu Rak Server", At: nowWIB.Add(-25 * time.Minute), Value: 30.5, Level: model.SeverityKritis,
 	}); err != nil {
@@ -879,16 +1028,16 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 		return nil, err
 	}
 
-	// Insiden 8 (now-15m .. now-2m): SHU-01 Kritis -> Degradasi Peringatan (anti-spam) -> Normal -> TKT-05 Selesai
+	// Insiden Hari Ini 4 (now-15m .. now-2m): SHU-01 Kritis -> Degradasi Peringatan (anti-spam) -> Normal -> TKT-08 Selesai
 	if _, err := st.applyReading(simSensorEvent{
 		SensorName: "Suhu Ruang Server", At: nowWIB.Add(-15*time.Minute - time.Second), Value: 30.0, Level: model.SeverityKritis,
 	}); err != nil {
 		return nil, err
 	}
-	if err := st.assignTicket("TKT-05", userNabil, userAli, "Suhu ruang server naik ke 30 °C, mohon cek unit AC utama.", nowWIB.Add(-13*time.Minute)); err != nil {
+	if err := st.assignTicket("TKT-08", userNabil, userAli, "Suhu ruang server naik ke 30 °C, mohon cek unit AC utama.", nowWIB.Add(-13*time.Minute)); err != nil {
 		return nil, err
 	}
-	if err := st.startWorkingTicket("TKT-05", userAli, "Suhu Ruang Server", nowWIB.Add(-11*time.Minute)); err != nil {
+	if err := st.startWorkingTicket("TKT-08", userAli, "Suhu Ruang Server", nowWIB.Add(-11*time.Minute)); err != nil {
 		return nil, err
 	}
 	if _, err := st.applyReading(simSensorEvent{
@@ -901,11 +1050,11 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 	}); err != nil {
 		return nil, err
 	}
-	if err := st.addTicketFeedback("TKT-05", userAli, "Filter AC ruang server dibersihkan dan setpoint pendingin diturunkan ke 20 °C.", nowWIB.Add(-4*time.Minute)); err != nil {
+	if err := st.addTicketFeedback("TKT-08", userAli, "Filter AC ruang server dibersihkan dan setpoint pendingin diturunkan ke 20 °C.", nowWIB.Add(-4*time.Minute)); err != nil {
 		return nil, err
 	}
 	st.recordServerAccess(userAli, model.PurposeMaintenanceServer, nowWIB.Add(-11*time.Minute), nowWIB.Add(-3*time.Minute))
-	if err := st.resolveTicket("TKT-05", userNabil, userAli, "Suhu Ruang Server", nowWIB.Add(-2*time.Minute)); err != nil {
+	if err := st.resolveTicket("TKT-08", userNabil, userAli, "Suhu Ruang Server", nowWIB.Add(-2*time.Minute)); err != nil {
 		return nil, err
 	}
 
@@ -970,7 +1119,7 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 			TargetUserID: &nabilID,
 			Title:        "Import Berhasil",
 			Status:       "",
-			Description:  "Data Restore berhasil diimport.",
+			Description:  "Data Restore berhasil diimpor.",
 			CreatedAt:    nowWIB.Add(-8 * time.Minute),
 		},
 		model.Notification{
@@ -981,7 +1130,7 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 			TargetUserID: &nabilID,
 			Title:        "Export Berhasil",
 			Status:       "",
-			Description:  "Data restore berhasil diexport.",
+			Description:  "Data Restore berhasil diekspor.",
 			CreatedAt:    nowWIB.Add(-5 * time.Minute),
 		},
 		// Notifikasi aktivitas Server Access Export oleh Nabil
@@ -993,7 +1142,7 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 			TargetUserID: &nabilID,
 			Title:        "Export Berhasil",
 			Status:       "",
-			Description:  "Data Server Access berhasil diexport.",
+			Description:  "Data Server Access berhasil diekspor.",
 			CreatedAt:    nowWIB.Add(-1 * time.Minute),
 		},
 		// Notifikasi aktivitas Report Export oleh Rani (IT Support)
@@ -1005,7 +1154,7 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 			TargetUserID: &raniID,
 			Title:        "Export Berhasil",
 			Status:       "",
-			Description:  "Data Report berhasil diexport.",
+			Description:  "Data Report berhasil diekspor.",
 			CreatedAt:    nowWIB.Add(-6 * time.Minute),
 		},
 	)
@@ -1013,6 +1162,69 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 	// Urutkan seluruh koleksi kronologis secara rapi
 	sort.Slice(st.dataset.Telemetries, func(i, j int) bool {
 		return st.dataset.Telemetries[i].RecordedAt.Before(st.dataset.Telemetries[j].RecordedAt)
+	})
+
+	// Bangun ringkasan tren 4 jam (sensor_trend_summaries) dari telemetri 4 sensor suhu & kelembapan
+	envSensorIDs := make(map[uuid.UUID]bool, 4)
+	for _, sName := range []string{
+		"Suhu Ruang Server",
+		"Suhu Rak Server",
+		"Kelembapan Ruang Server",
+		"Kelembapan Rak Server",
+	} {
+		if sObj, ok := st.sensors[sName]; ok {
+			envSensorIDs[sObj.ID] = true
+		}
+	}
+
+	type trendKey struct {
+		sensorID    uuid.UUID
+		bucketStart time.Time
+	}
+	trendMap := make(map[trendKey]*model.SensorTrendSummary)
+	for _, tel := range st.dataset.Telemetries {
+		if !envSensorIDs[tel.SensorID] {
+			continue
+		}
+		local := tel.RecordedAt.In(loc)
+		slotHour := (local.Hour() / 4) * 4
+		bStart := time.Date(local.Year(), local.Month(), local.Day(), slotHour, 0, 0, 0, loc).UTC()
+		bEnd := bStart.Add(4 * time.Hour)
+		k := trendKey{sensorID: tel.SensorID, bucketStart: bStart}
+		if cur, exists := trendMap[k]; exists {
+			cur.SumValue += tel.SensorValue
+			cur.SampleCount++
+			if tel.SensorValue < cur.MinValue {
+				cur.MinValue = tel.SensorValue
+			}
+			if tel.SensorValue > cur.MaxValue {
+				cur.MaxValue = tel.SensorValue
+			}
+			cur.AvgValue = cur.SumValue / float64(cur.SampleCount)
+			cur.UpdatedAt = tel.RecordedAt.UTC()
+		} else {
+			trendMap[k] = &model.SensorTrendSummary{
+				ID:          uuid.New(),
+				SensorID:    tel.SensorID,
+				BucketStart: bStart,
+				BucketEnd:   bEnd,
+				AvgValue:    tel.SensorValue,
+				MinValue:    tel.SensorValue,
+				MaxValue:    tel.SensorValue,
+				SumValue:    tel.SensorValue,
+				SampleCount: 1,
+				UpdatedAt:   tel.RecordedAt.UTC(),
+			}
+		}
+	}
+	for _, item := range trendMap {
+		st.dataset.TrendSummaries = append(st.dataset.TrendSummaries, *item)
+	}
+	sort.Slice(st.dataset.TrendSummaries, func(i, j int) bool {
+		if st.dataset.TrendSummaries[i].BucketStart.Equal(st.dataset.TrendSummaries[j].BucketStart) {
+			return st.dataset.TrendSummaries[i].SensorID.String() < st.dataset.TrendSummaries[j].SensorID.String()
+		}
+		return st.dataset.TrendSummaries[i].BucketStart.Before(st.dataset.TrendSummaries[j].BucketStart)
 	})
 	sort.Slice(st.dataset.Alarms, func(i, j int) bool {
 		return st.dataset.Alarms[i].TriggeredAt.Before(st.dataset.Alarms[j].TriggeredAt)

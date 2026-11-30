@@ -87,7 +87,7 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         100,
 			ticketNumber:   "",
 			isReminder:     false,
-			mustContain:    []string{"⚠️ <b>PERINGATAN</b>", "<code>Sensor  :</code> Pintu Ruang Server", "<code>Status  :</code> <b>Peringatan</b>", "<code>Kondisi :</code> <b>Pintu ruang server terbuka</b>"},
+			mustContain:    []string{"⚠️ <b>PERINGATAN</b>", "<code>Sensor  :</code> Pintu Ruang Server", "<code>Status  :</code> <b>Peringatan</b>", "<code>Kondisi :</code> <b>Pintu pada ruang server kebuka</b>"},
 			mustNotContain: []string{"1.00", "Batas:", "Tiket", "terlalu lama"},
 		},
 		{

@@ -378,6 +378,13 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 		return
 	}
 
+	// Catat setiap sampel suhu & kelembapan ke ringkasan tren 4 jam (Continuous Rollup)
+	if sensor.SensorType == "Suhu" || sensor.SensorType == "Kelembapan" {
+		if err := s.sensorRepo.RecordTrendSample(sensor.ID, val, now); err != nil {
+			log.Printf("[TREND ERROR] Gagal memperbarui ringkasan tren sensor '%s': %v", sensor.SensorName, err)
+		}
+	}
+
 	isMaintenance := s.sensorService != nil && s.sensorService.IsSensorInMaintenance(sensor.SensorType, sensor.SensorName)
 	if isMaintenance {
 		val = 0.0

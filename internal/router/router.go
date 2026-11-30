@@ -225,6 +225,7 @@ func SetupRouter(
 			})
 			dashboard.GET("/sensors", sensorHandler.GetDashboardSensors)
 			dashboard.GET("/kpi", sensorHandler.GetDashboardSensors)
+			dashboard.GET("/trends", sensorHandler.GetDashboardTrends)
 		}
 
 		// 2. Sensor (Read: Super Admin, IT Support, Engineering, Guest)
@@ -340,8 +341,6 @@ func SetupRouter(
 			helpdesk.PUT("/tickets/:id/work", helpdeskHandler.StartWorkingTicket)
 			helpdesk.POST("/tickets/:id/feedback", helpdeskHandler.SubmitFeedback)
 			helpdesk.PUT("/tickets/:id/feedback", helpdeskHandler.SubmitFeedback)
-			helpdesk.PUT("/tickets/:id", helpdeskHandler.UpdateTicket)
-			helpdesk.PATCH("/tickets/:id", helpdeskHandler.PatchTicketStatus)
 		}
 
 		helpdeskManageRoles := []string{

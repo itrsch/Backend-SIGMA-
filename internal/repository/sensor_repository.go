@@ -3,6 +3,7 @@ package repository
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -608,4 +609,76 @@ func (r *SensorRepository) GetTicketIDByNumber(ticketNumber string) *uuid.UUID {
 	}
 	id := ticket.ID
 	return &id
+}
+
+// Hitung batas awal dan akhir slot 4 jam dalam zona waktu WIB (dikembalikan dalam UTC)
+func ComputeTrendBucket4HWIB(at time.Time) (time.Time, time.Time) {
+	wib := time.FixedZone("WIB", 7*3600)
+	local := at.In(wib)
+	slotHour := (local.Hour() / 4) * 4
+	startWIB := time.Date(local.Year(), local.Month(), local.Day(), slotHour, 0, 0, 0, wib)
+	endWIB := startWIB.Add(4 * time.Hour)
+	return startWIB.UTC(), endWIB.UTC()
+}
+
+// Perbarui ringkasan tren 4 jam secara atomik dari setiap pesan IoT suhu dan kelembapan
+func (r *SensorRepository) RecordTrendSample(sensorID uuid.UUID, value float64, recordedAt time.Time) error {
+	if r == nil || r.db == nil || sensorID == uuid.Nil || math.IsNaN(value) || math.IsInf(value, 0) {
+		return nil
+	}
+	if recordedAt.IsZero() {
+		recordedAt = time.Now()
+	}
+
+	bucketStart, bucketEnd := ComputeTrendBucket4HWIB(recordedAt)
+	nowUTC := time.Now().UTC()
+	newID := uuid.New()
+
+	if r.db.Dialector != nil && r.db.Dialector.Name() == "postgres" {
+		sql := `
+			INSERT INTO sensor_trend_summaries (
+				id, sensor_id, bucket_start, bucket_end,
+				avg_value, min_value, max_value, sum_value, sample_count, updated_at
+			)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+			ON CONFLICT (sensor_id, bucket_start) DO UPDATE SET
+				sum_value    = sensor_trend_summaries.sum_value + EXCLUDED.sum_value,
+				sample_count = sensor_trend_summaries.sample_count + 1,
+				min_value    = LEAST(sensor_trend_summaries.min_value, EXCLUDED.min_value),
+				max_value    = GREATEST(sensor_trend_summaries.max_value, EXCLUDED.max_value),
+				avg_value    = (sensor_trend_summaries.sum_value + EXCLUDED.sum_value) / (sensor_trend_summaries.sample_count + 1),
+				updated_at   = EXCLUDED.updated_at
+		`
+		return r.db.Exec(sql, newID, sensorID, bucketStart, bucketEnd, value, value, value, value, nowUTC).Error
+	}
+
+	// Fallback SQLite untuk unit test
+	sql := `
+		INSERT INTO sensor_trend_summaries (
+			id, sensor_id, bucket_start, bucket_end,
+			avg_value, min_value, max_value, sum_value, sample_count, updated_at
+		)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+		ON CONFLICT (sensor_id, bucket_start) DO UPDATE SET
+			sum_value    = sensor_trend_summaries.sum_value + excluded.sum_value,
+			sample_count = sensor_trend_summaries.sample_count + 1,
+			min_value    = MIN(sensor_trend_summaries.min_value, excluded.min_value),
+			max_value    = MAX(sensor_trend_summaries.max_value, excluded.max_value),
+			avg_value    = (sensor_trend_summaries.sum_value + excluded.sum_value) / (sensor_trend_summaries.sample_count + 1),
+			updated_at   = excluded.updated_at
+	`
+	return r.db.Exec(sql, newID, sensorID, bucketStart, bucketEnd, value, value, value, value, nowUTC).Error
+}
+
+// Ambil daftar ringkasan tren 4 jam untuk sekumpulan sensor dalam rentang waktu UTC
+func (r *SensorRepository) GetTrendSummaries(sensorIDs []uuid.UUID, startUTC, endUTC time.Time) ([]model.SensorTrendSummary, error) {
+	if r == nil || r.db == nil || len(sensorIDs) == 0 {
+		return []model.SensorTrendSummary{}, nil
+	}
+	var rows []model.SensorTrendSummary
+	err := r.db.
+		Where("sensor_id IN ? AND bucket_start >= ? AND bucket_start < ?", sensorIDs, startUTC.UTC(), endUTC.UTC()).
+		Order("bucket_start asc").
+		Find(&rows).Error
+	return rows, err
 }

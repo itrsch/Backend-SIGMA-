@@ -390,7 +390,7 @@ func (r *HelpdeskRepository) ResolveTicket(ticketID uuid.UUID, actorID uuid.UUID
 			return fmt.Errorf("hanya Super Admin atau IT Support yang berwenang menyelesaikan tiket insiden")
 		}
 
-		if updatedTicket.AssignedBy != nil && *updatedTicket.AssignedBy != actorID {
+		if updatedTicket.AssignedBy == nil || *updatedTicket.AssignedBy != actorID {
 			return fmt.Errorf("tiket harus diselesaikan oleh petugas yang menugaskan PIC")
 		}
 		var feedbackCount int64
@@ -565,27 +565,4 @@ func (r *HelpdeskRepository) AssignTicket(ticketID uuid.UUID, picID uuid.UUID, a
 // CreateTicket menyimpan tiket baru
 func (r *HelpdeskRepository) CreateTicket(ticket *model.HelpdeskTicket) error {
 	return r.db.Create(ticket).Error
-}
-
-// UpdateTicket memperbarui seluruh data tiket
-func (r *HelpdeskRepository) UpdateTicket(ticket *model.HelpdeskTicket) error {
-	return r.db.Save(ticket).Error
-}
-
-// UpdateTicketStatus memperbarui status tiket secara terarah
-func (r *HelpdeskRepository) UpdateTicketStatus(id uuid.UUID, status string, notes string) error {
-	updates := map[string]interface{}{
-		"status": status,
-	}
-	if notes != "" {
-		updates["resolution_notes"] = notes
-	}
-	res := r.db.Model(&model.HelpdeskTicket{}).Where("id = ?", id).Updates(updates)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return fmt.Errorf("tiket dengan ID %s tidak ditemukan", id)
-	}
-	return nil
 }

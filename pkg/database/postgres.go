@@ -79,6 +79,8 @@ func EnsureIndexes() {
 		return
 	}
 	DB.Exec("CREATE INDEX IF NOT EXISTS idx_alarms_sensor_telemetry_id ON alarms (sensor_telemetry_id);")
+	DB.Exec("CREATE INDEX IF NOT EXISTS idx_sensor_telemetries_sensor_recorded ON sensor_telemetries (sensor_id, recorded_at DESC);")
+	DB.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_sensor_trend_bucket ON sensor_trend_summaries (sensor_id, bucket_start);")
 	DB.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_logs_session_jti ON audit_logs (session_jti) WHERE session_jti IS NOT NULL;")
 	DB.Exec("CREATE INDEX IF NOT EXISTS idx_presence_last_seen ON session_presences (last_seen_at);")
 	DB.Exec("CREATE INDEX IF NOT EXISTS idx_notif_created_at ON notifications (created_at DESC);")
@@ -93,7 +95,7 @@ func ResetTransactionalTables() {
 		return
 	}
 	if DB.Dialector != nil && DB.Dialector.Name() == "postgres" {
-		err := DB.Exec("TRUNCATE TABLE notification_reads, notifications, helpdesk_ticket_histories, helpdesk_tickets, alarms, sensor_telemetries CASCADE;").Error
+		err := DB.Exec("TRUNCATE TABLE notification_reads, notifications, helpdesk_ticket_histories, helpdesk_tickets, alarms, sensor_trend_summaries, sensor_telemetries CASCADE;").Error
 		if err != nil {
 			log.Printf("[DB] Gagal TRUNCATE CASCADE: %v", err)
 		}
@@ -105,6 +107,7 @@ func ResetTransactionalTables() {
 			"helpdesk_ticket_histories",
 			"helpdesk_tickets",
 			"alarms",
+			"sensor_trend_summaries",
 			"sensor_telemetries",
 		}
 		for _, t := range tables {

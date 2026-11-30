@@ -114,8 +114,8 @@ func TestCohesiveDemoSeeder_InvariantsAcrossClockTimes(t *testing.T) {
 		}
 
 		// 3. Verifikasi Integritas Tiket Helpdesk, Linimasa, & Aktor
-		if len(ds.Tickets) != 5 {
-			t.Fatalf("[%v] diharapkan 5 tiket (TKT-01..TKT-05), didapat %d", now, len(ds.Tickets))
+		if len(ds.Tickets) != 8 {
+			t.Fatalf("[%v] diharapkan 8 tiket (TKT-01..TKT-08), didapat %d", now, len(ds.Tickets))
 		}
 		ticketByID := make(map[uuid.UUID]model.HelpdeskTicket, len(ds.Tickets))
 		historiesByTicket := make(map[uuid.UUID][]model.HelpdeskTicketHistory)
@@ -162,7 +162,7 @@ func TestCohesiveDemoSeeder_InvariantsAcrossClockTimes(t *testing.T) {
 				}
 			}
 		}
-		if cntAktif != 1 || cntProses != 1 || cntSelesai != 3 {
+		if cntAktif != 1 || cntProses != 1 || cntSelesai != 6 {
 			t.Errorf("[%v] distribusi status tiket tidak sesuai (Aktif=%d, Proses=%d, Selesai=%d)", now, cntAktif, cntProses, cntSelesai)
 		}
 
@@ -194,9 +194,13 @@ func TestCohesiveDemoSeeder_InvariantsAcrossClockTimes(t *testing.T) {
 				}
 				if n.TargetScope == model.NotificationScopeUser {
 					if n.TargetUserID == nil || *n.TargetUserID == uuid.Nil {
-						t.Errorf("[%v] notifikasi tiket PIC %q wajib memiliki target_user_id valid", now, n.Title)
+						t.Errorf("[%v] notifikasi tiket personal %q wajib memiliki target_user_id valid", now, n.Title)
 					}
-					if n.Status != model.TicketStatusAktif {
+					if n.EventType == model.NotificationEventTicketFeedback {
+						if n.Status != "Diproses" {
+							t.Errorf("[%v] notifikasi umpan balik tiket %q wajib berstatus Diproses, didapat %s", now, n.Title, n.Status)
+						}
+					} else if n.Status != model.TicketStatusAktif {
 						t.Errorf("[%v] notifikasi tiket PIC %q wajib berstatus Aktif, didapat %s", now, n.Title, n.Status)
 					}
 				}
@@ -260,8 +264,8 @@ func TestCohesiveDemoSeeder_InvariantsAcrossClockTimes(t *testing.T) {
 		}
 
 		// 5. Verifikasi ServerAccess & Aturan Mode Maintenance (tidak ada anomali MOV-01/VBR-01 saat ruangan berisi petugas)
-		if len(ds.ServerAccesses) != 4 {
-			t.Errorf("[%v] diharapkan 4 sesi ServerAccess PIC, didapat %d", now, len(ds.ServerAccesses))
+		if len(ds.ServerAccesses) != 7 {
+			t.Errorf("[%v] diharapkan 7 sesi ServerAccess PIC, didapat %d", now, len(ds.ServerAccesses))
 		}
 		for _, sa := range ds.ServerAccesses {
 			if _, ok := userByID[sa.UserID]; !ok {
@@ -281,6 +285,36 @@ func TestCohesiveDemoSeeder_InvariantsAcrossClockTimes(t *testing.T) {
 					t.Errorf("[%v] pelanggaran mode Maintenance: alarm %s (%s) muncul saat PIC berada di ruang server", now, sName, a.AlarmLevel)
 				}
 			}
+		}
+
+		// 6. Verifikasi Integritas sensor_trend_summaries 30 Hari Penuh (4 sensor lingkungan, min <= avg <= max, tanpa data masa depan)
+		if len(ds.TrendSummaries) == 0 {
+			t.Fatalf("[%v] sensor_trend_summaries tidak boleh kosong", now)
+		}
+		dayCoverage := make(map[string]bool)
+		for _, ts := range ds.TrendSummaries {
+			sObj, ok := sensorByID[ts.SensorID]
+			if !ok {
+				t.Errorf("[%v] sensor_trend_summaries merujuk ke sensor tidak dikenal: %v", now, ts.SensorID)
+				continue
+			}
+			if sObj.SensorType != "Suhu" && sObj.SensorType != "Kelembapan" {
+				t.Errorf("[%v] sensor_trend_summaries hanya boleh untuk Suhu/Kelembapan, didapat %s", now, sObj.SensorName)
+			}
+			if ts.BucketStart.After(now) {
+				t.Errorf("[%v] bucket_start trend summary berada di masa depan: %v", now, ts.BucketStart)
+			}
+			if ts.SampleCount <= 0 {
+				t.Errorf("[%v] sample_count trend summary wajib > 0, didapat %d", now, ts.SampleCount)
+			}
+			if ts.MinValue > ts.AvgValue+0.001 || ts.AvgValue > ts.MaxValue+0.001 {
+				t.Errorf("[%v] pelanggaran min <= avg <= max pada %s: min=%.2f avg=%.2f max=%.2f",
+					now, sObj.SensorName, ts.MinValue, ts.AvgValue, ts.MaxValue)
+			}
+			dayCoverage[ts.BucketStart.In(loc).Format("2006-01-02")] = true
+		}
+		if len(dayCoverage) < 30 {
+			t.Errorf("[%v] cakupan hari sensor_trend_summaries diharapkan 30 hari penuh, didapat %d hari", now, len(dayCoverage))
 		}
 	}
 }
