@@ -122,3 +122,61 @@ func TestSaveAnomalyTransaction_TicketDeduplicationPerSensor(t *testing.T) {
 		t.Fatalf("Setelah tiket pertama Selesai, kejadian baru harus membuat tiket baru, didapat (%q, %v)", tkt4, created4)
 	}
 }
+
+func TestPurgeTrendSummariesOlderThan(t *testing.T) {
+	db := openTestPostgresDB(t)
+	repo := NewSensorRepository(db)
+
+	testSensor := model.Sensor{
+		ID:         uuid.New(),
+		SensorName: "Test Trend Retention " + uuid.NewString()[:8],
+		SensorType: "Suhu",
+		Unit:       "°C",
+	}
+	if err := db.Create(&testSensor).Error; err != nil {
+		t.Fatalf("gagal insert sensor uji: %v", err)
+	}
+	t.Cleanup(func() {
+		db.Where("sensor_id = ?", testSensor.ID).Delete(&model.SensorTrendSummary{})
+		db.Where("id = ?", testSensor.ID).Delete(&model.Sensor{})
+	})
+
+	wib := time.FixedZone("WIB", 7*3600)
+	nowWIB := time.Now().In(wib)
+	todayStart := time.Date(nowWIB.Year(), nowWIB.Month(), nowWIB.Day(), 0, 0, 0, 0, wib)
+	cutoff := todayStart.AddDate(0, 0, -model.TrendSummaryRetentionDays).UTC()
+
+	// Sisipkan 2 baris kedaluwarsa (H-100, H-91) dan 2 baris dalam masa retensi (H-89, H-0)
+	timestamps := []time.Time{
+		todayStart.AddDate(0, 0, -100).Add(10 * time.Minute),
+		todayStart.AddDate(0, 0, -91).Add(20 * time.Minute),
+		todayStart.AddDate(0, 0, -89).Add(30 * time.Minute),
+		todayStart.Add(40 * time.Minute),
+	}
+	for _, ts := range timestamps {
+		if err := repo.RecordTrendSample(testSensor.ID, 22.5, ts); err != nil {
+			t.Fatalf("RecordTrendSample(%v) gagal: %v", ts, err)
+		}
+	}
+
+	purged, err := repo.PurgeTrendSummariesOlderThan(cutoff)
+	if err != nil {
+		t.Fatalf("PurgeTrendSummariesOlderThan gagal: %v", err)
+	}
+	if purged < 2 {
+		t.Errorf("diharapkan minimal 2 baris kedaluwarsa terhapus, didapat %d", purged)
+	}
+
+	var remaining []model.SensorTrendSummary
+	if err := db.Where("sensor_id = ?", testSensor.ID).Order("bucket_start asc").Find(&remaining).Error; err != nil {
+		t.Fatalf("gagal verifikasi sisa baris: %v", err)
+	}
+	if len(remaining) != 2 {
+		t.Fatalf("diharapkan tepat 2 baris tersisa (H-89 & H-0), didapat %d", len(remaining))
+	}
+	for _, row := range remaining {
+		if row.BucketStart.Before(cutoff) {
+			t.Errorf("baris kedaluwarsa %v seharusnya sudah terhapus (cutoff=%v)", row.BucketStart, cutoff)
+		}
+	}
+}

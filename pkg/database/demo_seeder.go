@@ -168,12 +168,14 @@ func newSimState(sensors []model.Sensor) *simState {
 }
 
 func sensorNormalBaselineValueAt(sensorName string, at time.Time) float64 {
-	// Variasi harian & jam halus yang tetap ketat di rentang Normal (21.0–23.9 °C & 47.5–56.5 %)
-	hourAngle := float64(at.Hour()-4) * math.Pi / 12.0
+	// Variasi harian, jam, dan menit halus yang tetap ketat di rentang Normal (21.0–24.4 °C & 48.0–55.0 %)
+	fracHour := float64(at.Hour()) + float64(at.Minute())/60.0
+	hourAngle := (fracHour - 4.0) * math.Pi / 12.0
 	dayWave := math.Sin(float64(at.YearDay())*0.6) * 0.4
 	diurnal := math.Sin(hourAngle) * 0.5
+	microRipple := math.Sin(float64(at.Hour()*60+at.Minute())*0.17) * 0.15
 	val := func(base float64) float64 {
-		return math.Round((base+diurnal+dayWave)*10) / 10
+		return math.Round((base+diurnal+dayWave+microRipple)*10) / 10
 	}
 
 	switch sensorName {
@@ -182,9 +184,9 @@ func sensorNormalBaselineValueAt(sensorName string, at time.Time) float64 {
 	case "Suhu Rak Server":
 		return val(23.3)
 	case "Kelembapan Ruang Server":
-		return math.Round((52.2-diurnal*2.2+dayWave*3.0)*10) / 10
+		return math.Round((52.2-diurnal*2.2+dayWave*3.0+microRipple*2.0)*10) / 10
 	case "Kelembapan Rak Server":
-		return math.Round((50.4-diurnal*2.0+dayWave*2.6)*10) / 10
+		return math.Round((50.4-diurnal*2.0+dayWave*2.6+microRipple*1.8)*10) / 10
 	default:
 		return 0.0
 	}
@@ -1164,17 +1166,23 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 		return st.dataset.Telemetries[i].RecordedAt.Before(st.dataset.Telemetries[j].RecordedAt)
 	})
 
-	// Bangun ringkasan tren 4 jam (sensor_trend_summaries) dari telemetri 4 sensor suhu & kelembapan
-	envSensorIDs := make(map[uuid.UUID]bool, 4)
-	for _, sName := range []string{
+	// Bangun ringkasan tren 10 menit (sensor_trend_summaries) dari telemetri 4 sensor suhu & kelembapan
+	envSensorNames := []string{
 		"Suhu Ruang Server",
 		"Suhu Rak Server",
 		"Kelembapan Ruang Server",
 		"Kelembapan Rak Server",
-	} {
+	}
+	envSensorIDs := make(map[uuid.UUID]bool, 4)
+	for _, sName := range envSensorNames {
 		if sObj, ok := st.sensors[sName]; ok {
 			envSensorIDs[sObj.ID] = true
 		}
+	}
+
+	alarmTelIDs := make(map[uuid.UUID]bool, len(st.dataset.Alarms))
+	for _, al := range st.dataset.Alarms {
+		alarmTelIDs[al.SensorTelemetryID] = true
 	}
 
 	type trendKey struct {
@@ -1182,24 +1190,19 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 		bucketStart time.Time
 	}
 	trendMap := make(map[trendKey]*model.SensorTrendSummary)
+	telsBySensor := make(map[uuid.UUID][]model.SensorTelemetry, 4)
 	for _, tel := range st.dataset.Telemetries {
 		if !envSensorIDs[tel.SensorID] {
 			continue
 		}
+		telsBySensor[tel.SensorID] = append(telsBySensor[tel.SensorID], tel)
 		local := tel.RecordedAt.In(loc)
-		slotHour := (local.Hour() / 4) * 4
-		bStart := time.Date(local.Year(), local.Month(), local.Day(), slotHour, 0, 0, 0, loc).UTC()
-		bEnd := bStart.Add(4 * time.Hour)
+		slotMinute := (local.Minute() / 10) * 10
+		bStart := time.Date(local.Year(), local.Month(), local.Day(), local.Hour(), slotMinute, 0, 0, loc).UTC()
 		k := trendKey{sensorID: tel.SensorID, bucketStart: bStart}
 		if cur, exists := trendMap[k]; exists {
 			cur.SumValue += tel.SensorValue
 			cur.SampleCount++
-			if tel.SensorValue < cur.MinValue {
-				cur.MinValue = tel.SensorValue
-			}
-			if tel.SensorValue > cur.MaxValue {
-				cur.MaxValue = tel.SensorValue
-			}
 			cur.AvgValue = cur.SumValue / float64(cur.SampleCount)
 			cur.UpdatedAt = tel.RecordedAt.UTC()
 		} else {
@@ -1207,16 +1210,62 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 				ID:          uuid.New(),
 				SensorID:    tel.SensorID,
 				BucketStart: bStart,
-				BucketEnd:   bEnd,
 				AvgValue:    tel.SensorValue,
-				MinValue:    tel.SensorValue,
-				MaxValue:    tel.SensorValue,
 				SumValue:    tel.SensorValue,
 				SampleCount: 1,
 				UpdatedAt:   tel.RecordedAt.UTC(),
 			}
 		}
 	}
+
+	// Lengkapi slot 10 menit hari ini (00:00 WIB s/d nowWIB) untuk simulasi aliran MQTT berkala tanpa men-spam sensor_telemetries
+	todayStartWIB := time.Date(nowWIB.Year(), nowWIB.Month(), nowWIB.Day(), 0, 0, 0, 0, loc)
+	for _, sName := range envSensorNames {
+		sObj, ok := st.sensors[sName]
+		if !ok {
+			continue
+		}
+		sensorTels := telsBySensor[sObj.ID]
+		telIdx := 0
+		var lastTel *model.SensorTelemetry
+		for slot := todayStartWIB; slot.Before(nowWIB); slot = slot.Add(10 * time.Minute) {
+			for telIdx < len(sensorTels) && !sensorTels[telIdx].RecordedAt.After(slot) {
+				tCopy := sensorTels[telIdx]
+				lastTel = &tCopy
+				telIdx++
+			}
+			bStart := slot.UTC()
+			k := trendKey{sensorID: sObj.ID, bucketStart: bStart}
+			if _, exists := trendMap[k]; exists {
+				continue
+			}
+
+			sampleAt := slot.Add(5 * time.Minute)
+			if sampleAt.After(nowWIB) {
+				sampleAt = nowWIB.Add(-1 * time.Minute)
+				if sampleAt.Before(slot) {
+					sampleAt = slot
+				}
+			}
+
+			val := sensorNormalBaselineValueAt(sName, sampleAt)
+			if lastTel != nil && alarmTelIDs[lastTel.ID] {
+				// Pertahankan nilai kondisi anomali jika sensor sedang dalam insiden aktif
+				val = lastTel.SensorValue
+			}
+			sumV := math.Round((val*3.0)*10) / 10
+			trendMap[k] = &model.SensorTrendSummary{
+				ID:          uuid.New(),
+				SensorID:    sObj.ID,
+				BucketStart: bStart,
+				AvgValue:    sumV / 3.0,
+				SumValue:    sumV,
+				SampleCount: 3,
+				UpdatedAt:   sampleAt.UTC(),
+			}
+		}
+	}
+
 	for _, item := range trendMap {
 		st.dataset.TrendSummaries = append(st.dataset.TrendSummaries, *item)
 	}

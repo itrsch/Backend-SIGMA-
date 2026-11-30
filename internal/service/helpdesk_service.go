@@ -657,8 +657,93 @@ func (s *HelpdeskService) SubmitTicketFeedback(idStr string, req TicketFeedbackR
 	if s.notificationService != nil {
 		s.notificationService.NotifyTicketFeedback(ticket, history)
 	}
+	s.notifyAssignerOnFeedback(ticket, history)
 
 	return s.GetTicketDetail(idStr)
+}
+
+// Kirim notifikasi Telegram 1x secara asynchronous khusus ke petugas penugas (AssignedBy) saat PIC mengirim umpan balik
+func (s *HelpdeskService) notifyAssignerOnFeedback(ticket *model.HelpdeskTicket, history *model.HelpdeskTicketHistory) {
+	if s.userRepo == nil || ticket == nil || ticket.AssignedBy == nil || *ticket.AssignedBy == uuid.Nil {
+		return
+	}
+
+	assigner, err := s.userRepo.FindByID(ticket.AssignedBy.String())
+	if err != nil || assigner == nil {
+		return
+	}
+	if !assigner.IsActive || !assigner.IsTelegramEnabled || strings.TrimSpace(assigner.IDTelegram) == "" {
+		return
+	}
+
+	sensorName := ""
+	sensorType := ""
+	unit := ""
+	value := 0.0
+	severity := ticket.Severity
+	if ticket.Alarm != nil {
+		if ticket.Alarm.AlarmLevel != "" {
+			severity = ticket.Alarm.AlarmLevel
+		}
+		if ticket.Alarm.Sensor != nil {
+			sensorName = ticket.Alarm.Sensor.SensorName
+			sensorType = ticket.Alarm.Sensor.SensorType
+			unit = ticket.Alarm.Sensor.Unit
+		}
+		if ticket.Alarm.SensorTelemetry != nil {
+			value = ticket.Alarm.SensorTelemetry.SensorValue
+		}
+	}
+	if sensorName == "" {
+		sensorName = ResolveSensorNameFromFilter(ticket.Description)
+	}
+	if sensorName == "" {
+		sensorName = ResolveSensorNameFromFilter(ticket.Title)
+	}
+	inferredUnit, _, _ := inferSensorReminderDisplay(sensorType, severity, value)
+	if inferredUnit != "" {
+		unit = inferredUnit
+	}
+
+	picName := "Petugas PIC"
+	if history != nil && strings.TrimSpace(history.ActorName) != "" {
+		picName = history.ActorName
+	} else if history != nil && strings.TrimSpace(history.PICName) != "" {
+		picName = history.PICName
+	} else if ticket.AssignedTo != nil {
+		if picUser, err := s.userRepo.FindByID(ticket.AssignedTo.String()); err == nil && picUser != nil && strings.TrimSpace(picUser.Nama) != "" {
+			picName = picUser.Nama
+		}
+	}
+
+	feedbackText := ""
+	eventTime := time.Now()
+	if history != nil {
+		feedbackText = strings.TrimSpace(history.Description)
+		if feedbackText == "" {
+			feedbackText = strings.TrimSpace(history.Notes)
+		}
+		if !history.CreatedAt.IsZero() {
+			eventTime = history.CreatedAt
+		}
+	}
+
+	payload := telegram.TicketFeedbackAlertPayload{
+		TicketNumber: ticket.TicketNumber,
+		SensorName:   sensorName,
+		Value:        value,
+		Unit:         unit,
+		Severity:     severity,
+		Status:       model.TicketStatusProses,
+		PICName:      picName,
+		Feedback:     feedbackText,
+		EventTime:    eventTime,
+	}
+
+	chatID := strings.TrimSpace(assigner.IDTelegram)
+	go func() {
+		_ = telegram.SendTicketFeedbackAlert(chatID, payload)
+	}()
 }
 
 // ResolveTicket menyelesaikan penanganan tiket insiden oleh IT Support/Super Admin dan memperbarui linimasa riwayat

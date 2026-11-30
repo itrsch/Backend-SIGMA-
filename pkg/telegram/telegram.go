@@ -170,6 +170,8 @@ func buildAlertActionFooter(sensorName, severity string, isReminder bool) string
 	}
 }
 
+const telegramDividerLine = "━━━━━━━━━━━━━━━━━━━━━━\n"
+
 // Format pesan notifikasi alarm (HTML)
 func BuildAlertMessage(sensorName string, value float64, unit string, severity string, minVal, maxVal float64, ticketNumber string, eventTime time.Time, isReminder bool, _ ...string) string {
 	loc, _ := time.LoadLocation("Asia/Jakarta")
@@ -180,7 +182,6 @@ func BuildAlertMessage(sensorName string, value float64, unit string, severity s
 	tLocal := eventTime.In(loc)
 	timeStr := fmt.Sprintf("%02d %s %d, %s WIB", tLocal.Day(), monthNames[int(tLocal.Month())], tLocal.Year(), tLocal.Format("15:04"))
 
-	divider := "━━━━━━━━━━━━━━━━━━━━━━"
 	conditionText := formatSensorCondition(sensorName, severity, value, unit)
 	footer := buildAlertActionFooter(sensorName, severity, isReminder)
 
@@ -192,12 +193,12 @@ func BuildAlertMessage(sensorName string, value float64, unit string, severity s
 		} else {
 			sb.WriteString("🔔 <b>PENGINGAT</b>\n")
 		}
-		sb.WriteString(divider + "\n")
+		sb.WriteString(telegramDividerLine)
 		sb.WriteString(fmt.Sprintf("<code>Sensor  :</code> %s\n", html.EscapeString(sensorName)))
 		sb.WriteString(fmt.Sprintf("<code>Status  :</code> <b>%s</b>\n", html.EscapeString(severity)))
 		sb.WriteString(fmt.Sprintf("<code>Kondisi :</code> <b>%s</b>\n", html.EscapeString(conditionText)))
 		sb.WriteString(fmt.Sprintf("<code>Waktu   :</code> %s\n", timeStr))
-		sb.WriteString(divider + "\n")
+		sb.WriteString(telegramDividerLine)
 		sb.WriteString(footer)
 		return sb.String()
 	}
@@ -213,7 +214,7 @@ func BuildAlertMessage(sensorName string, value float64, unit string, severity s
 		sb.WriteString("📢 <b>NOTIFIKASI</b>\n")
 	}
 
-	sb.WriteString(divider + "\n")
+	sb.WriteString(telegramDividerLine)
 	sb.WriteString(fmt.Sprintf("<code>Sensor  :</code> %s\n", html.EscapeString(sensorName)))
 	sb.WriteString(fmt.Sprintf("<code>Status  :</code> <b>%s</b>\n", html.EscapeString(severity)))
 	sb.WriteString(fmt.Sprintf("<code>Kondisi :</code> <b>%s</b>\n", html.EscapeString(conditionText)))
@@ -221,7 +222,7 @@ func BuildAlertMessage(sensorName string, value float64, unit string, severity s
 	if ticketNumber != "" && severity != model.SeverityNormal {
 		sb.WriteString(fmt.Sprintf("<code>Tiket   :</code> <code>#%s</code> (Aktif)\n", html.EscapeString(ticketNumber)))
 	}
-	sb.WriteString(divider + "\n")
+	sb.WriteString(telegramDividerLine)
 	if severity != model.SeverityNormal && footer != "" {
 		sb.WriteString(footer)
 	}
@@ -412,7 +413,6 @@ func BuildTicketAssignmentMessage(payload TicketAssignmentAlertPayload, isRemind
 	tLocal := eventTime.In(loc)
 	timeStr := fmt.Sprintf("%02d %s %d, %s WIB", tLocal.Day(), monthNames[int(tLocal.Month())], tLocal.Year(), tLocal.Format("15:04"))
 
-	divider := "━━━━━━━━━━━━━━━━━━━━━━"
 	sensorName := strings.TrimSpace(payload.SensorName)
 	if sensorName == "" {
 		sensorName = "Sensor Ruang Server"
@@ -436,7 +436,7 @@ func BuildTicketAssignmentMessage(payload TicketAssignmentAlertPayload, isRemind
 		sb.WriteString(fmt.Sprintf("📋 <b>PENUGASAN HELPDESK — Tiket #%s</b>\n", html.EscapeString(payload.TicketNumber)))
 	}
 
-	sb.WriteString(divider + "\n")
+	sb.WriteString(telegramDividerLine)
 	sb.WriteString(fmt.Sprintf("<code>Sensor     :</code> %s\n", html.EscapeString(sensorName)))
 	sb.WriteString(fmt.Sprintf("<code>Status     :</code> <b>%s</b>\n", html.EscapeString(severity)))
 	sb.WriteString(fmt.Sprintf("<code>Kondisi    :</code> <b>%s</b>\n", html.EscapeString(conditionText)))
@@ -445,7 +445,7 @@ func BuildTicketAssignmentMessage(payload TicketAssignmentAlertPayload, isRemind
 	if notes != "" {
 		sb.WriteString(fmt.Sprintf("<code>Catatan    :</code> %s\n", html.EscapeString(notes)))
 	}
-	sb.WriteString(divider + "\n")
+	sb.WriteString(telegramDividerLine)
 
 	if isReminder {
 		sb.WriteString("Tiket penugasan Anda masih berstatus Aktif dan belum dikerjakan. Mohon segera buka website SIGMA dan tekan tombol <b>Kerjakan</b>.")
@@ -478,4 +478,82 @@ func SendTicketAssignmentReminder(chatID string, payload TicketAssignmentAlertPa
 	}
 	msg := BuildTicketAssignmentMessage(payload, true)
 	return SendRawMessage(target, msg)
+}
+
+// Payload notifikasi umpan balik tiket dari PIC khusus ke petugas penugas (AssignedBy)
+type TicketFeedbackAlertPayload struct {
+	TicketNumber string
+	SensorName   string
+	Value        float64
+	Unit         string
+	Severity     string
+	Status       string
+	PICName      string
+	Feedback     string
+	EventTime    time.Time
+}
+
+// Format pesan umpan balik penanganan tiket dari PIC untuk petugas penugas (HTML)
+func BuildTicketFeedbackMessage(payload TicketFeedbackAlertPayload) string {
+	loc, _ := time.LoadLocation("Asia/Jakarta")
+	if loc == nil {
+		loc = time.FixedZone("WIB", 7*3600)
+	}
+	eventTime := payload.EventTime
+	if eventTime.IsZero() {
+		eventTime = time.Now()
+	}
+	monthNames := []string{"", "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agt", "Sep", "Okt", "Nov", "Des"}
+	tLocal := eventTime.In(loc)
+	timeStr := fmt.Sprintf("%02d %s %d, %s WIB", tLocal.Day(), monthNames[int(tLocal.Month())], tLocal.Year(), tLocal.Format("15:04"))
+
+	sensorName := strings.TrimSpace(payload.SensorName)
+	if sensorName == "" {
+		sensorName = "Sensor Ruang Server"
+	}
+	severity := strings.TrimSpace(payload.Severity)
+	if severity == "" {
+		severity = model.SeverityKritis
+	}
+	status := strings.TrimSpace(payload.Status)
+	if status == "" {
+		status = model.TicketStatusProses
+	}
+	picName := strings.TrimSpace(payload.PICName)
+	if picName == "" {
+		picName = "Petugas PIC"
+	}
+	feedback := strings.TrimSpace(payload.Feedback)
+
+	conditionText := formatSensorCondition(sensorName, severity, payload.Value, payload.Unit)
+
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("💬 <b>UMPAN BALIK HELPDESK — Tiket #%s</b>\n", html.EscapeString(payload.TicketNumber)))
+	sb.WriteString(telegramDividerLine)
+	sb.WriteString(fmt.Sprintf("<code>Sensor      :</code> %s\n", html.EscapeString(sensorName)))
+	sb.WriteString(fmt.Sprintf("<code>Status      :</code> <b>%s</b>\n", html.EscapeString(status)))
+	sb.WriteString(fmt.Sprintf("<code>Kondisi     :</code> <b>%s</b>\n", html.EscapeString(conditionText)))
+	sb.WriteString(fmt.Sprintf("<code>Petugas PIC :</code> %s\n", html.EscapeString(picName)))
+	sb.WriteString(fmt.Sprintf("<code>Waktu       :</code> %s\n", timeStr))
+	if feedback != "" {
+		sb.WriteString(fmt.Sprintf("<code>Umpan Balik :</code> %s\n", html.EscapeString(feedback)))
+	}
+	sb.WriteString(telegramDividerLine)
+	sb.WriteString("Petugas PIC telah mengirimkan umpan balik penanganan. Mohon segera buka website SIGMA untuk meninjau dan menyelesaikan tiket ini.")
+
+	return sb.String()
+}
+
+// Kirim notifikasi umpan balik tiket 1x langsung ke Chat ID petugas yang menugaskan PIC (tanpa reminder)
+func SendTicketFeedbackAlert(chatID string, payload TicketFeedbackAlertPayload) error {
+	target := strings.TrimSpace(chatID)
+	if !isValidTelegramChatID(target) {
+		return nil
+	}
+	msg := BuildTicketFeedbackMessage(payload)
+	if err := SendRawMessage(target, msg); err != nil {
+		log.Printf("[TELEGRAM] Gagal kirim notifikasi umpan balik ke penugas (tiket=%s, chat_id=%s): %v", payload.TicketNumber, target, err)
+		return err
+	}
+	return nil
 }

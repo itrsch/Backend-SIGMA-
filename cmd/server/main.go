@@ -130,6 +130,11 @@ func main() {
 			log.Printf("[NOTIFICATION] Pembersihan notifikasi > 28 hari saat boot (purged=%d)", purged)
 		}
 	}
+	if sensorService != nil {
+		if purged, err := sensorService.PurgeExpiredTrendSummaries(); err == nil && purged > 0 {
+			log.Printf("[TREND] Pembersihan ringkasan tren > 90 hari saat boot (purged=%d)", purged)
+		}
+	}
 
 	stopReaper := make(chan struct{})
 	go func() {
@@ -146,6 +151,11 @@ func main() {
 				if notificationService != nil {
 					if purged, err := notificationService.PurgeExpiredNotifications(); err == nil && purged > 0 {
 						log.Printf("[NOTIFICATION] Pembersihan berkala notifikasi > 28 hari (purged=%d)", purged)
+					}
+				}
+				if sensorService != nil {
+					if purged, err := sensorService.PurgeExpiredTrendSummaries(); err == nil && purged > 0 {
+						log.Printf("[TREND] Pembersihan berkala ringkasan tren > 90 hari (purged=%d)", purged)
 					}
 				}
 			case <-stopReaper:

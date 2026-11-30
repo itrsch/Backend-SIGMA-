@@ -7,11 +7,12 @@ import (
 	"time"
 
 	"server-room-auth/internal/model"
+	"server-room-auth/internal/repository"
 
 	"github.com/google/uuid"
 )
 
-var ErrInvalidTrendRange = errors.New("parameter range tidak valid (gunakan: 1d, 1w, 1m, 3m, 1y)")
+var ErrInvalidTrendRange = errors.New("parameter range tidak valid (gunakan: 1d, 1w, 1m, 3m)")
 
 var canonicalEnvironmentSensorNames = []string{
 	"Suhu Ruang Server",
@@ -21,12 +22,8 @@ var canonicalEnvironmentSensorNames = []string{
 }
 
 type TrendPointDTO struct {
-	BucketStart time.Time `json:"bucket_start"`
-	BucketEnd   time.Time `json:"bucket_end"`
-	Avg         *float64  `json:"avg"`
-	Min         *float64  `json:"min"`
-	Max         *float64  `json:"max"`
-	SampleCount int64     `json:"sample_count"`
+	Timestamp time.Time `json:"timestamp"`
+	Avg       *float64  `json:"avg"`
 }
 
 type TrendSeriesItemDTO struct {
@@ -56,8 +53,7 @@ func NormalizeTrendRange(raw string) (string, error) {
 	case model.TrendRange1Day,
 		model.TrendRange1Week,
 		model.TrendRange1Month,
-		model.TrendRange3Months,
-		model.TrendRange1Year:
+		model.TrendRange3Months:
 		return clean, nil
 	default:
 		return "", ErrInvalidTrendRange
@@ -68,7 +64,7 @@ type trendWindowSpec struct {
 	startWIB   time.Time
 	endWIB     time.Time
 	bucketUnit string
-	buckets    [][2]time.Time
+	buckets    []time.Time
 }
 
 // Susun rentang waktu dan kerangka bucket kalender WIB sesuai range
@@ -81,53 +77,38 @@ func computeTrendWindowWIB(rangeKey string, now time.Time) trendWindowSpec {
 	case model.TrendRange1Week:
 		start := todayStart.AddDate(0, 0, -6)
 		end := todayStart.AddDate(0, 0, 1)
-		buckets := make([][2]time.Time, 0, 7)
-		for i := 0; i < 7; i++ {
-			bs := start.AddDate(0, 0, i)
-			buckets = append(buckets, [2]time.Time{bs, bs.AddDate(0, 0, 1)})
+		buckets := make([]time.Time, 0, 42)
+		for i := 0; i < 42; i++ {
+			buckets = append(buckets, start.Add(time.Duration(i*4)*time.Hour))
 		}
-		return trendWindowSpec{startWIB: start, endWIB: end, bucketUnit: model.TrendBucketUnitDay, buckets: buckets}
+		return trendWindowSpec{startWIB: start, endWIB: end, bucketUnit: model.TrendBucketUnit4Hours, buckets: buckets}
 
 	case model.TrendRange1Month:
 		start := todayStart.AddDate(0, 0, -29)
 		end := todayStart.AddDate(0, 0, 1)
-		buckets := make([][2]time.Time, 0, 30)
+		buckets := make([]time.Time, 0, 30)
 		for i := 0; i < 30; i++ {
-			bs := start.AddDate(0, 0, i)
-			buckets = append(buckets, [2]time.Time{bs, bs.AddDate(0, 0, 1)})
+			buckets = append(buckets, start.AddDate(0, 0, i))
 		}
 		return trendWindowSpec{startWIB: start, endWIB: end, bucketUnit: model.TrendBucketUnitDay, buckets: buckets}
 
 	case model.TrendRange3Months:
-		start := todayStart.AddDate(0, 0, -90)
+		start := todayStart.AddDate(0, 0, -89)
 		end := todayStart.AddDate(0, 0, 1)
-		buckets := make([][2]time.Time, 0, 13)
-		for i := 0; i < 13; i++ {
-			bs := start.AddDate(0, 0, i*7)
-			buckets = append(buckets, [2]time.Time{bs, bs.AddDate(0, 0, 7)})
+		buckets := make([]time.Time, 0, 90)
+		for i := 0; i < 90; i++ {
+			buckets = append(buckets, start.AddDate(0, 0, i))
 		}
-		return trendWindowSpec{startWIB: start, endWIB: end, bucketUnit: model.TrendBucketUnitWeek, buckets: buckets}
+		return trendWindowSpec{startWIB: start, endWIB: end, bucketUnit: model.TrendBucketUnitDay, buckets: buckets}
 
-	case model.TrendRange1Year:
-		thisMonthStart := time.Date(nowWIB.Year(), nowWIB.Month(), 1, 0, 0, 0, 0, wib)
-		start := thisMonthStart.AddDate(0, -11, 0)
-		end := thisMonthStart.AddDate(0, 1, 0)
-		buckets := make([][2]time.Time, 0, 12)
-		for i := 0; i < 12; i++ {
-			bs := start.AddDate(0, i, 0)
-			buckets = append(buckets, [2]time.Time{bs, bs.AddDate(0, 1, 0)})
-		}
-		return trendWindowSpec{startWIB: start, endWIB: end, bucketUnit: model.TrendBucketUnitMonth, buckets: buckets}
-
-	default: // 1d (Hari ini mulai 00:00 WIB)
+	default: // 1d (Hari ini mulai 00:00 WIB, interval 10 menit)
 		start := todayStart
 		end := todayStart.AddDate(0, 0, 1)
-		buckets := make([][2]time.Time, 0, 6)
-		for i := 0; i < 6; i++ {
-			bs := start.Add(time.Duration(i*4) * time.Hour)
-			buckets = append(buckets, [2]time.Time{bs, bs.Add(4 * time.Hour)})
+		buckets := make([]time.Time, 0, 144)
+		for i := 0; i < 144; i++ {
+			buckets = append(buckets, start.Add(time.Duration(i*10)*time.Minute))
 		}
-		return trendWindowSpec{startWIB: start, endWIB: end, bucketUnit: model.TrendBucketUnit4Hours, buckets: buckets}
+		return trendWindowSpec{startWIB: start, endWIB: end, bucketUnit: model.TrendBucketUnit10Minutes, buckets: buckets}
 	}
 }
 
@@ -138,6 +119,23 @@ func round1Decimal(v float64) float64 {
 // Ambil data grafik tren lingkungan multi-periode untuk 4 sensor suhu & kelembapan
 func (s *SensorService) GetDashboardTrends(rawRange string) (*DashboardTrendsResponse, error) {
 	return s.getDashboardTrendsAt(rawRange, time.Now())
+}
+
+// Hitung batas waktu retensi ringkasan tren (today 00:00 WIB - 90 hari dalam UTC)
+func GetTrendSummaryRetentionCutoff(now time.Time) time.Time {
+	wib := time.FixedZone("WIB", 7*3600)
+	nowWIB := now.In(wib)
+	todayStart := time.Date(nowWIB.Year(), nowWIB.Month(), nowWIB.Day(), 0, 0, 0, 0, wib)
+	return todayStart.AddDate(0, 0, -model.TrendSummaryRetentionDays).UTC()
+}
+
+// Bersihkan baris ringkasan tren grafik yang melampaui masa retensi 90 hari
+func (s *SensorService) PurgeExpiredTrendSummaries() (int64, error) {
+	if s == nil || s.sensorRepo == nil {
+		return 0, nil
+	}
+	cutoff := GetTrendSummaryRetentionCutoff(time.Now())
+	return s.sensorRepo.PurgeTrendSummariesOlderThan(cutoff)
 }
 
 func (s *SensorService) getDashboardTrendsAt(rawRange string, now time.Time) (*DashboardTrendsResponse, error) {
@@ -177,7 +175,7 @@ func (s *SensorService) getDashboardTrendsAt(rawRange string, now time.Time) (*D
 		}
 	}
 
-	rows, err := s.sensorRepo.GetTrendSummaries(sensorIDs, spec.startWIB.UTC(), spec.endWIB.UTC())
+	rows, err := s.sensorRepo.GetAggregatedTrendSummaries(sensorIDs, spec.startWIB.UTC(), spec.endWIB.UTC(), spec.bucketUnit)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +183,7 @@ func (s *SensorService) getDashboardTrendsAt(rawRange string, now time.Time) (*D
 	return buildDashboardTrendsResponse(rangeKey, now, orderedSensors, rows), nil
 }
 
-// Susun respons grafik tren dari baris ringkasan 4 jam dengan weighted average
+// Susun respons grafik tren dari baris ringkasan dengan weighted average dan O(1) lookup
 func buildDashboardTrendsResponse(
 	rangeKey string,
 	now time.Time,
@@ -193,6 +191,11 @@ func buildDashboardTrendsResponse(
 	rows []model.SensorTrendSummary,
 ) *DashboardTrendsResponse {
 	spec := computeTrendWindowWIB(rangeKey, now)
+
+	bucketIdxByStart := make(map[int64]int, len(spec.buckets))
+	for idx, bStart := range spec.buckets {
+		bucketIdxByStart[bStart.UTC().Unix()] = idx
+	}
 
 	rowsBySensor := make(map[uuid.UUID][]model.SensorTrendSummary, len(orderedSensors))
 	for _, r := range rows {
@@ -202,51 +205,43 @@ func buildDashboardTrendsResponse(
 	type bucketAcc struct {
 		sum   float64
 		count int64
-		min   float64
-		max   float64
+	}
+
+	resolveBucketStart := func(at time.Time) time.Time {
+		switch spec.bucketUnit {
+		case model.TrendBucketUnit4Hours:
+			return repository.ComputeTrendBucket4HWIB(at)
+		case model.TrendBucketUnitDay:
+			return repository.ComputeTrendBucketDayWIB(at)
+		default:
+			return repository.ComputeTrendBucket10MWIB(at)
+		}
 	}
 
 	series := make([]TrendSeriesItemDTO, 0, len(orderedSensors))
 	for _, sensor := range orderedSensors {
 		accs := make([]bucketAcc, len(spec.buckets))
 		for _, r := range rowsBySensor[sensor.ID] {
-			rowUTC := r.BucketStart.UTC()
-			for idx, b := range spec.buckets {
-				bStartUTC := b[0].UTC()
-				bEndUTC := b[1].UTC()
-				if !rowUTC.Before(bStartUTC) && rowUTC.Before(bEndUTC) {
-					if accs[idx].count == 0 {
-						accs[idx].min = r.MinValue
-						accs[idx].max = r.MaxValue
-					} else {
-						if r.MinValue < accs[idx].min {
-							accs[idx].min = r.MinValue
-						}
-						if r.MaxValue > accs[idx].max {
-							accs[idx].max = r.MaxValue
-						}
-					}
-					accs[idx].sum += r.SumValue
-					accs[idx].count += r.SampleCount
-					break
-				}
+			if r.SampleCount <= 0 {
+				continue
 			}
+			targetStart := resolveBucketStart(r.BucketStart)
+			idx, ok := bucketIdxByStart[targetStart.UTC().Unix()]
+			if !ok {
+				continue
+			}
+			accs[idx].sum += r.SumValue
+			accs[idx].count += r.SampleCount
 		}
 
 		points := make([]TrendPointDTO, 0, len(spec.buckets))
-		for idx, b := range spec.buckets {
+		for idx, bStart := range spec.buckets {
 			pt := TrendPointDTO{
-				BucketStart: b[0].UTC(),
-				BucketEnd:   b[1].UTC(),
-				SampleCount: accs[idx].count,
+				Timestamp: bStart.UTC(),
 			}
 			if accs[idx].count > 0 {
 				avgVal := round1Decimal(accs[idx].sum / float64(accs[idx].count))
-				minVal := round1Decimal(accs[idx].min)
-				maxVal := round1Decimal(accs[idx].max)
 				pt.Avg = &avgVal
-				pt.Min = &minVal
-				pt.Max = &maxVal
 			}
 			points = append(points, pt)
 		}

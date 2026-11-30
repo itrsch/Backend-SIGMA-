@@ -355,3 +355,35 @@ func TestBuildTicketAssignmentMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildTicketFeedbackMessage(t *testing.T) {
+	loc := time.FixedZone("WIB", 7*3600)
+	ts := time.Date(2026, 11, 30, 15, 25, 0, 0, loc)
+
+	msg := BuildTicketFeedbackMessage(TicketFeedbackAlertPayload{
+		TicketNumber: "TKT-06",
+		SensorName:   "Deteksi Gerakan",
+		Value:        1,
+		Unit:         "Boolean",
+		Severity:     model.SeverityKritis,
+		Status:       model.TicketStatusProses,
+		PICName:      "Suhartono",
+		Feedback:     "Pengecekan fisik selesai & pintu <terkunci> rapat.",
+		EventTime:    ts,
+	})
+
+	for _, want := range []string{
+		"💬 <b>UMPAN BALIK HELPDESK — Tiket #TKT-06</b>",
+		"<code>Sensor      :</code> Deteksi Gerakan",
+		"<code>Status      :</code> <b>Proses</b>",
+		"<code>Kondisi     :</code> <b>Terdeteksi gerakan pada ruang server</b>",
+		"<code>Petugas PIC :</code> Suhartono",
+		"<code>Waktu       :</code> 30 Nov 2026, 15:25 WIB",
+		"<code>Umpan Balik :</code> Pengecekan fisik selesai &amp; pintu &lt;terkunci&gt; rapat.",
+		"Petugas PIC telah mengirimkan umpan balik penanganan. Mohon segera buka website SIGMA untuk meninjau dan menyelesaikan tiket ini.",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("pesan umpan balik diharapkan memuat %q, hasilnya:\n%s", want, msg)
+		}
+	}
+}

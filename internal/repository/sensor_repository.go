@@ -611,17 +611,30 @@ func (r *SensorRepository) GetTicketIDByNumber(ticketNumber string) *uuid.UUID {
 	return &id
 }
 
-// Hitung batas awal dan akhir slot 4 jam dalam zona waktu WIB (dikembalikan dalam UTC)
-func ComputeTrendBucket4HWIB(at time.Time) (time.Time, time.Time) {
+// Hitung batas awal slot 10 menit dalam zona waktu WIB (dikembalikan dalam UTC)
+func ComputeTrendBucket10MWIB(at time.Time) time.Time {
+	wib := time.FixedZone("WIB", 7*3600)
+	local := at.In(wib)
+	slotMinute := (local.Minute() / 10) * 10
+	return time.Date(local.Year(), local.Month(), local.Day(), local.Hour(), slotMinute, 0, 0, wib).UTC()
+}
+
+// Hitung batas awal slot 4 jam dalam zona waktu WIB (dikembalikan dalam UTC)
+func ComputeTrendBucket4HWIB(at time.Time) time.Time {
 	wib := time.FixedZone("WIB", 7*3600)
 	local := at.In(wib)
 	slotHour := (local.Hour() / 4) * 4
-	startWIB := time.Date(local.Year(), local.Month(), local.Day(), slotHour, 0, 0, 0, wib)
-	endWIB := startWIB.Add(4 * time.Hour)
-	return startWIB.UTC(), endWIB.UTC()
+	return time.Date(local.Year(), local.Month(), local.Day(), slotHour, 0, 0, 0, wib).UTC()
 }
 
-// Perbarui ringkasan tren 4 jam secara atomik dari setiap pesan IoT suhu dan kelembapan
+// Hitung batas awal hari kalender dalam zona waktu WIB (dikembalikan dalam UTC)
+func ComputeTrendBucketDayWIB(at time.Time) time.Time {
+	wib := time.FixedZone("WIB", 7*3600)
+	local := at.In(wib)
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, wib).UTC()
+}
+
+// Perbarui ringkasan tren 10 menit secara atomik dari setiap pesan IoT suhu dan kelembapan
 func (r *SensorRepository) RecordTrendSample(sensorID uuid.UUID, value float64, recordedAt time.Time) error {
 	if r == nil || r.db == nil || sensorID == uuid.Nil || math.IsNaN(value) || math.IsInf(value, 0) {
 		return nil
@@ -630,47 +643,43 @@ func (r *SensorRepository) RecordTrendSample(sensorID uuid.UUID, value float64, 
 		recordedAt = time.Now()
 	}
 
-	bucketStart, bucketEnd := ComputeTrendBucket4HWIB(recordedAt)
+	bucketStart := ComputeTrendBucket10MWIB(recordedAt)
 	nowUTC := time.Now().UTC()
 	newID := uuid.New()
 
 	if r.db.Dialector != nil && r.db.Dialector.Name() == "postgres" {
 		sql := `
 			INSERT INTO sensor_trend_summaries (
-				id, sensor_id, bucket_start, bucket_end,
-				avg_value, min_value, max_value, sum_value, sample_count, updated_at
+				id, sensor_id, bucket_start,
+				avg_value, sum_value, sample_count, updated_at
 			)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+			VALUES (?, ?, ?, ?, ?, 1, ?)
 			ON CONFLICT (sensor_id, bucket_start) DO UPDATE SET
 				sum_value    = sensor_trend_summaries.sum_value + EXCLUDED.sum_value,
 				sample_count = sensor_trend_summaries.sample_count + 1,
-				min_value    = LEAST(sensor_trend_summaries.min_value, EXCLUDED.min_value),
-				max_value    = GREATEST(sensor_trend_summaries.max_value, EXCLUDED.max_value),
 				avg_value    = (sensor_trend_summaries.sum_value + EXCLUDED.sum_value) / (sensor_trend_summaries.sample_count + 1),
 				updated_at   = EXCLUDED.updated_at
 		`
-		return r.db.Exec(sql, newID, sensorID, bucketStart, bucketEnd, value, value, value, value, nowUTC).Error
+		return r.db.Exec(sql, newID, sensorID, bucketStart, value, value, nowUTC).Error
 	}
 
 	// Fallback SQLite untuk unit test
 	sql := `
 		INSERT INTO sensor_trend_summaries (
-			id, sensor_id, bucket_start, bucket_end,
-			avg_value, min_value, max_value, sum_value, sample_count, updated_at
+			id, sensor_id, bucket_start,
+			avg_value, sum_value, sample_count, updated_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+		VALUES (?, ?, ?, ?, ?, 1, ?)
 		ON CONFLICT (sensor_id, bucket_start) DO UPDATE SET
 			sum_value    = sensor_trend_summaries.sum_value + excluded.sum_value,
 			sample_count = sensor_trend_summaries.sample_count + 1,
-			min_value    = MIN(sensor_trend_summaries.min_value, excluded.min_value),
-			max_value    = MAX(sensor_trend_summaries.max_value, excluded.max_value),
 			avg_value    = (sensor_trend_summaries.sum_value + excluded.sum_value) / (sensor_trend_summaries.sample_count + 1),
 			updated_at   = excluded.updated_at
 	`
-	return r.db.Exec(sql, newID, sensorID, bucketStart, bucketEnd, value, value, value, value, nowUTC).Error
+	return r.db.Exec(sql, newID, sensorID, bucketStart, value, value, nowUTC).Error
 }
 
-// Ambil daftar ringkasan tren 4 jam untuk sekumpulan sensor dalam rentang waktu UTC
+// Ambil daftar ringkasan tren 10 menit untuk sekumpulan sensor dalam rentang waktu UTC
 func (r *SensorRepository) GetTrendSummaries(sensorIDs []uuid.UUID, startUTC, endUTC time.Time) ([]model.SensorTrendSummary, error) {
 	if r == nil || r.db == nil || len(sensorIDs) == 0 {
 		return []model.SensorTrendSummary{}, nil
@@ -681,4 +690,61 @@ func (r *SensorRepository) GetTrendSummaries(sensorIDs []uuid.UUID, startUTC, en
 		Order("bucket_start asc").
 		Find(&rows).Error
 	return rows, err
+}
+
+// Ambil ringkasan tren teragregasi sesuai unit bucket (SQL GROUP BY pushdown di PostgreSQL)
+func (r *SensorRepository) GetAggregatedTrendSummaries(sensorIDs []uuid.UUID, startUTC, endUTC time.Time, bucketUnit string) ([]model.SensorTrendSummary, error) {
+	if r == nil || r.db == nil || len(sensorIDs) == 0 {
+		return []model.SensorTrendSummary{}, nil
+	}
+	if bucketUnit == model.TrendBucketUnit10Minutes || r.db.Dialector == nil || r.db.Dialector.Name() != "postgres" {
+		return r.GetTrendSummaries(sensorIDs, startUTC, endUTC)
+	}
+
+	var rows []model.SensorTrendSummary
+	var query string
+	switch bucketUnit {
+	case model.TrendBucketUnit4Hours:
+		query = `
+			SELECT
+				sensor_id,
+				(date_trunc('day', bucket_start AT TIME ZONE 'Asia/Jakarta')
+					+ (FLOOR(EXTRACT(HOUR FROM bucket_start AT TIME ZONE 'Asia/Jakarta') / 4) * INTERVAL '4 hours'))
+					AT TIME ZONE 'Asia/Jakarta' AS bucket_start,
+				SUM(sum_value) AS sum_value,
+				SUM(sample_count) AS sample_count,
+				CASE WHEN SUM(sample_count) > 0 THEN SUM(sum_value) / SUM(sample_count) ELSE 0 END AS avg_value
+			FROM sensor_trend_summaries
+			WHERE sensor_id IN ? AND bucket_start >= ? AND bucket_start < ?
+			GROUP BY sensor_id, 2
+			ORDER BY 2 ASC
+		`
+	case model.TrendBucketUnitDay:
+		query = `
+			SELECT
+				sensor_id,
+				date_trunc('day', bucket_start AT TIME ZONE 'Asia/Jakarta') AT TIME ZONE 'Asia/Jakarta' AS bucket_start,
+				SUM(sum_value) AS sum_value,
+				SUM(sample_count) AS sample_count,
+				CASE WHEN SUM(sample_count) > 0 THEN SUM(sum_value) / SUM(sample_count) ELSE 0 END AS avg_value
+			FROM sensor_trend_summaries
+			WHERE sensor_id IN ? AND bucket_start >= ? AND bucket_start < ?
+			GROUP BY sensor_id, 2
+			ORDER BY 2 ASC
+		`
+	default:
+		return r.GetTrendSummaries(sensorIDs, startUTC, endUTC)
+	}
+
+	err := r.db.Raw(query, sensorIDs, startUTC.UTC(), endUTC.UTC()).Scan(&rows).Error
+	return rows, err
+}
+
+// Hapus ringkasan tren lama di luar masa retensi 90 hari
+func (r *SensorRepository) PurgeTrendSummariesOlderThan(cutoffUTC time.Time) (int64, error) {
+	if r == nil || r.db == nil {
+		return 0, nil
+	}
+	res := r.db.Where("bucket_start < ?", cutoffUTC.UTC()).Delete(&model.SensorTrendSummary{})
+	return res.RowsAffected, res.Error
 }

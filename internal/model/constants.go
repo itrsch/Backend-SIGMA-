@@ -250,18 +250,18 @@ const (
 	NotificationRetentionDays = 28
 )
 
-// Rentang waktu dan resolusi bucket grafik tren lingkungan dashboard
+// Rentang waktu, resolusi bucket, dan retensi grafik tren lingkungan dashboard
 const (
 	TrendRange1Day    = "1d"
 	TrendRange1Week   = "1w"
 	TrendRange1Month  = "1m"
 	TrendRange3Months = "3m"
-	TrendRange1Year   = "1y"
 
-	TrendBucketUnit4Hours = "4h"
-	TrendBucketUnitDay    = "day"
-	TrendBucketUnitWeek   = "week"
-	TrendBucketUnitMonth  = "month"
+	TrendBucketUnit10Minutes = "10m"
+	TrendBucketUnit4Hours    = "4h"
+	TrendBucketUnitDay       = "day"
+
+	TrendSummaryRetentionDays = 90
 )
 
 

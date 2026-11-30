@@ -60,7 +60,7 @@ func (h *SensorHandler) GetDashboardSensors(c *gin.Context) {
 	response.Success(c, http.StatusOK, "Berhasil mengambil data dashboard", data)
 }
 
-// Ambil data grafik tren lingkungan multi-periode (1d, 1w, 1m, 3m, 1y)
+// Ambil data grafik tren lingkungan multi-periode (1d, 1w, 1m, 3m)
 func (h *SensorHandler) GetDashboardTrends(c *gin.Context) {
 	rawRange := c.DefaultQuery("range", model.TrendRange1Day)
 	if h.sensorService == nil {

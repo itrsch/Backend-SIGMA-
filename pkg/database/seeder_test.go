@@ -287,7 +287,7 @@ func TestCohesiveDemoSeeder_InvariantsAcrossClockTimes(t *testing.T) {
 			}
 		}
 
-		// 6. Verifikasi Integritas sensor_trend_summaries 30 Hari Penuh (4 sensor lingkungan, min <= avg <= max, tanpa data masa depan)
+		// 6. Verifikasi Integritas sensor_trend_summaries 30 Hari Penuh (4 sensor lingkungan, slot 10 menit WIB, tanpa data masa depan)
 		if len(ds.TrendSummaries) == 0 {
 			t.Fatalf("[%v] sensor_trend_summaries tidak boleh kosong", now)
 		}
@@ -301,15 +301,19 @@ func TestCohesiveDemoSeeder_InvariantsAcrossClockTimes(t *testing.T) {
 			if sObj.SensorType != "Suhu" && sObj.SensorType != "Kelembapan" {
 				t.Errorf("[%v] sensor_trend_summaries hanya boleh untuk Suhu/Kelembapan, didapat %s", now, sObj.SensorName)
 			}
+			if ts.BucketStart.In(loc).Minute()%10 != 0 || ts.BucketStart.In(loc).Second() != 0 {
+				t.Errorf("[%v] bucket_start trend summary wajib kelipatan 10 menit WIB, didapat %v", now, ts.BucketStart.In(loc))
+			}
 			if ts.BucketStart.After(now) {
 				t.Errorf("[%v] bucket_start trend summary berada di masa depan: %v", now, ts.BucketStart)
 			}
 			if ts.SampleCount <= 0 {
 				t.Errorf("[%v] sample_count trend summary wajib > 0, didapat %d", now, ts.SampleCount)
 			}
-			if ts.MinValue > ts.AvgValue+0.001 || ts.AvgValue > ts.MaxValue+0.001 {
-				t.Errorf("[%v] pelanggaran min <= avg <= max pada %s: min=%.2f avg=%.2f max=%.2f",
-					now, sObj.SensorName, ts.MinValue, ts.AvgValue, ts.MaxValue)
+			expectedAvg := ts.SumValue / float64(ts.SampleCount)
+			if ts.AvgValue < expectedAvg-0.01 || ts.AvgValue > expectedAvg+0.01 {
+				t.Errorf("[%v] pelanggaran avg_value == sum_value/sample_count pada %s: avg=%.2f expected=%.2f",
+					now, sObj.SensorName, ts.AvgValue, expectedAvg)
 			}
 			dayCoverage[ts.BucketStart.In(loc).Format("2006-01-02")] = true
 		}
