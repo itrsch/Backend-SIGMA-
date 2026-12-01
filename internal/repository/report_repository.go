@@ -90,16 +90,21 @@ func (r *ReportRepository) GetIncidentTicketDistribution(sensorFilter string, st
 		return nil, 0, err
 	}
 
-	totalTickets := int64(len(tickets))
-	counts := make(map[string]int64)
+	canonicalSet := make(map[string]bool, len(CanonicalSensorOrder))
+	for _, cs := range CanonicalSensorOrder {
+		canonicalSet[cs.Name] = true
+	}
 
-	// Petakan setiap tiket ke salah satu sensor kanonis
+	counts := make(map[string]int64)
+	var totalTickets int64
+
+	// Petakan setiap tiket ke salah satu dari 9 sensor kanonis (tanpa fallback palsu)
 	for _, t := range tickets {
 		sName := ""
 		if t.Alarm != nil && t.Alarm.Sensor != nil && t.Alarm.Sensor.SensorName != "" {
 			sName = t.Alarm.Sensor.SensorName
 		} else {
-			// Deteksi nama sensor dari isi pesan/judul tiket
+			// Deteksi nama atau kode sensor dari isi pesan/judul tiket
 			for _, cs := range CanonicalSensorOrder {
 				if strings.Contains(t.Description, cs.Name) || strings.Contains(t.Title, cs.Name) ||
 					strings.Contains(t.Description, cs.Code) || strings.Contains(t.Title, cs.Code) {
@@ -109,10 +114,12 @@ func (r *ReportRepository) GetIncidentTicketDistribution(sensorFilter string, st
 			}
 		}
 
-		if sName == "" {
-			sName = "Suhu Ruang Server" // Default fallback
+		// Abaikan tiket tanpa identitas sensor kanonis agar tidak memalsukan hitungan sensor tertentu
+		if !canonicalSet[sName] {
+			continue
 		}
 		counts[sName]++
+		totalTickets++
 	}
 
 	// Bentuk hasil terurut sesuai standar resmi
@@ -134,15 +141,14 @@ func (r *ReportRepository) GetIncidentTicketDistribution(sensorFilter string, st
 	return items, totalTickets, nil
 }
 
-// GetConditionDistribution menghitung agregasi kondisi sensor dari rekaman riwayat telemetri & alarm
+// GetConditionDistribution menghitung agregasi kondisi sensor secara konsisten dengan Riwayat Sensor
 func (r *ReportRepository) GetConditionDistribution(sensorFilter string, startDate, endDate *time.Time) ([]ConditionDistributionItem, int64, error) {
 	if r == nil || r.db == nil {
 		return nil, 0, nil
 	}
 
-	query := r.db.Table("sensor_telemetries").
-		Joins("LEFT JOIN alarms ON alarms.sensor_telemetry_id = sensor_telemetries.id").
-		Joins("LEFT JOIN sensors ON sensors.id = sensor_telemetries.sensor_id")
+	var whereClauses []string
+	var args []interface{}
 
 	trimmedFilter := strings.TrimSpace(sensorFilter)
 	if trimmedFilter != "" && !strings.EqualFold(trimmedFilter, "Semua Sensor") && !strings.EqualFold(trimmedFilter, "all") {
@@ -154,14 +160,22 @@ func (r *ReportRepository) GetConditionDistribution(sensorFilter string, startDa
 				break
 			}
 		}
-		query = query.Where("sensors.sensor_name = ?", targetName)
+		whereClauses = append(whereClauses, "s.sensor_name = ?")
+		args = append(args, targetName)
 	}
 
 	if startDate != nil {
-		query = query.Where("sensor_telemetries.recorded_at >= ?", *startDate)
+		whereClauses = append(whereClauses, "st.recorded_at >= ?")
+		args = append(args, *startDate)
 	}
 	if endDate != nil {
-		query = query.Where("sensor_telemetries.recorded_at <= ?", *endDate)
+		whereClauses = append(whereClauses, "st.recorded_at <= ?")
+		args = append(args, *endDate)
+	}
+
+	whereSQL := ""
+	if len(whereClauses) > 0 {
+		whereSQL = "WHERE " + strings.Join(whereClauses, " AND ")
 	}
 
 	type conditionQueryResult struct {
@@ -169,18 +183,36 @@ func (r *ReportRepository) GetConditionDistribution(sensorFilter string, startDa
 		Count     int64  `gorm:"column:cnt"`
 	}
 
-	var results []conditionQueryResult
-	err := query.Select(`
-		CASE 
-			WHEN alarms.alarm_level = 'Offline' THEN 'Offline'
-			WHEN alarms.alarm_level = 'Kritis' THEN 'Kritis'
-			WHEN alarms.alarm_level = 'Peringatan' THEN 'Peringatan'
-			ELSE 'Normal'
-		END AS cond,
-		COUNT(*) AS cnt
-	`).Group("cond").Scan(&results).Error
+	// 1. Hitung telemetri yang memiliki alarm (deduplikasi 1 alarm prioritas tertinggi per sensor_telemetry_id)
+	alarmedSQL := fmt.Sprintf(`
+		SELECT cond, COUNT(*) AS cnt
+		FROM (
+			SELECT DISTINCT ON (st.id)
+				CASE
+					WHEN a.alarm_level = 'Offline' THEN 'Offline'
+					WHEN a.alarm_level = 'Kritis' THEN 'Kritis'
+					WHEN a.alarm_level = 'Peringatan' THEN 'Peringatan'
+					ELSE 'Normal'
+				END AS cond
+			FROM sensor_telemetries st
+			INNER JOIN alarms a ON a.sensor_telemetry_id = st.id
+			LEFT JOIN sensors s ON s.id = st.sensor_id
+			%s
+			ORDER BY st.id,
+				CASE a.alarm_level
+					WHEN 'Offline' THEN 1
+					WHEN 'Kritis' THEN 2
+					WHEN 'Peringatan' THEN 3
+					WHEN 'Normal' THEN 4
+					ELSE 5
+				END,
+				a.triggered_at DESC
+		) dedup_alarms
+		GROUP BY cond
+	`, whereSQL)
 
-	if err != nil {
+	var alarmedResults []conditionQueryResult
+	if err := r.db.Raw(alarmedSQL, args...).Scan(&alarmedResults).Error; err != nil {
 		return nil, 0, err
 	}
 
@@ -188,13 +220,68 @@ func (r *ReportRepository) GetConditionDistribution(sensorFilter string, startDa
 		model.SeverityNormal:     0,
 		model.SeverityPeringatan: 0,
 		model.SeverityKritis:     0,
-		"Offline":                 0,
+		"Offline":                0,
 	}
 
 	totalRecords := int64(0)
-	for _, res := range results {
+	for _, res := range alarmedResults {
 		counts[res.Condition] += res.Count
 		totalRecords += res.Count
+	}
+
+	// 2. Hitung telemetri tanpa alarm dengan evaluasi ambang batas yang sama persis seperti Riwayat Sensor
+	type unalarmedGroupRow struct {
+		SensorID    uuid.UUID `gorm:"column:sensor_id"`
+		SensorType  string    `gorm:"column:sensor_type"`
+		SensorValue float64   `gorm:"column:sensor_value"`
+		Count       int64     `gorm:"column:cnt"`
+	}
+
+	unalarmedWhere := "WHERE NOT EXISTS (SELECT 1 FROM alarms a WHERE a.sensor_telemetry_id = st.id)"
+	if len(whereClauses) > 0 {
+		unalarmedWhere += " AND " + strings.Join(whereClauses, " AND ")
+	}
+
+	unalarmedSQL := fmt.Sprintf(`
+		SELECT st.sensor_id, COALESCE(s.sensor_type, '') AS sensor_type, st.sensor_value, COUNT(*) AS cnt
+		FROM sensor_telemetries st
+		LEFT JOIN sensors s ON s.id = st.sensor_id
+		%s
+		GROUP BY st.sensor_id, s.sensor_type, st.sensor_value
+	`, unalarmedWhere)
+
+	var unalarmedRows []unalarmedGroupRow
+	if err := r.db.Raw(unalarmedSQL, args...).Scan(&unalarmedRows).Error; err != nil {
+		return nil, 0, err
+	}
+
+	if len(unalarmedRows) > 0 {
+		sensorIDSet := make(map[uuid.UUID]struct{})
+		sensorIDs := make([]uuid.UUID, 0)
+		for _, row := range unalarmedRows {
+			if _, ok := sensorIDSet[row.SensorID]; !ok {
+				sensorIDSet[row.SensorID] = struct{}{}
+				sensorIDs = append(sensorIDs, row.SensorID)
+			}
+		}
+
+		var allConfigs []model.SensorConfiguration
+		if err := r.db.Where("sensor_id IN ?", sensorIDs).Find(&allConfigs).Error; err != nil {
+			return nil, 0, err
+		}
+		configsBySensor := make(map[uuid.UUID][]model.SensorConfiguration, len(sensorIDs))
+		for _, cfg := range allConfigs {
+			configsBySensor[cfg.SensorID] = append(configsBySensor[cfg.SensorID], cfg)
+		}
+
+		for _, row := range unalarmedRows {
+			cond, _, _ := model.EvaluateSensorCondition(row.SensorType, row.SensorValue, 0, configsBySensor[row.SensorID])
+			if cond != model.SeverityPeringatan && cond != model.SeverityKritis && cond != "Offline" {
+				cond = model.SeverityNormal
+			}
+			counts[cond] += row.Count
+			totalRecords += row.Count
+		}
 	}
 
 	conditionsOrder := []string{model.SeverityNormal, model.SeverityPeringatan, model.SeverityKritis, "Offline"}

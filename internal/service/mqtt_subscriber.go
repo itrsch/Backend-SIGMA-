@@ -497,7 +497,19 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 				RecordedAt:  now,
 			}
 
-			if err := s.sensorRepo.SaveTelemetry(&telemetry); err != nil {
+			repeatMsg := utils.GenerateTelemetryMessage(sensor.SensorName, sensor.SensorType, val, int(dur))
+			repeatAlarm := model.Alarm{
+				ID:                uuid.New(),
+				SensorID:          sensor.ID,
+				SensorTelemetryID: telemetry.ID,
+				AlarmLevel:        currentStatus,
+				Message:           repeatMsg,
+				Status:            model.AlarmStatusAktif,
+				TriggeredAt:       now,
+			}
+
+			// Simpan telemetri dan alarm anomali berlanjut secara atomik tanpa membuat tiket baru
+			if err := s.sensorRepo.SaveTelemetryAndAlarmTransaction(&telemetry, &repeatAlarm); err != nil {
 				log.Printf("[MQTT ERROR] Gagal menyimpan anomali berlanjut sensor '%s': %v", sensor.SensorName, err)
 				return
 			}
@@ -508,7 +520,6 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 			// Kirim notifikasi Telegram & Web kondisi sensor terbaru seiring pencatatan berkala 15 menit
 			go telegram.SendContinuousSensorAlert(sensor.SensorName, val, s.getSensorUnit(sensor), currentStatus, minThresh, maxThresh)
 			if s.notificationService != nil {
-				repeatMsg := utils.GenerateTelemetryMessage(sensor.SensorName, sensor.SensorType, val, int(dur))
 				s.notificationService.NotifySensorStatus(sensor, currentStatus, repeatMsg, now)
 			}
 		}
