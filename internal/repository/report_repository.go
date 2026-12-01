@@ -38,7 +38,7 @@ func NewReportRepository(db ...*gorm.DB) *ReportRepository {
 	return &ReportRepository{db: d}
 }
 
-// 9 Sensor Resmi Kanonis SIGMA sesuai urutan standar institusional
+// 10 Sensor Resmi Kanonis SIGMA sesuai urutan standar institusional
 var CanonicalSensorOrder = []struct {
 	Name string
 	Code string
@@ -49,7 +49,8 @@ var CanonicalSensorOrder = []struct {
 	{Name: "Kelembapan Rak Server", Code: "HUM-02"},
 	{Name: "Deteksi Asap", Code: "SMK-01"},
 	{Name: "Pintu Ruang Server", Code: "DOOR-01"},
-	{Name: "Deteksi Getaran", Code: "VBR-01"},
+	{Name: "Deteksi Getaran Plafon", Code: "VBR-01"},
+	{Name: "Deteksi Getaran Rak", Code: "VBR-02"},
 	{Name: "Deteksi Kebocoran Air", Code: "LEAK-01"},
 	{Name: "Deteksi Gerakan", Code: "MOV-01"},
 }
@@ -98,7 +99,7 @@ func (r *ReportRepository) GetIncidentTicketDistribution(sensorFilter string, st
 	counts := make(map[string]int64)
 	var totalTickets int64
 
-	// Petakan setiap tiket ke salah satu dari 9 sensor kanonis (tanpa fallback palsu)
+	// Petakan setiap tiket ke salah satu dari 10 sensor kanonis (tanpa fallback palsu)
 	for _, t := range tickets {
 		sName := ""
 		if t.Alarm != nil && t.Alarm.Sensor != nil && t.Alarm.Sensor.SensorName != "" {

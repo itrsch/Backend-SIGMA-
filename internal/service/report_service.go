@@ -407,7 +407,7 @@ func (s *ReportService) generateReportXLSX(stats *ReportStatisticsResponse, sens
 	// 4. Kotak Metadata Resmi RS Citra Husada (Baris 9 & 10)
 	filterDisplay := strings.TrimSpace(sensorFilter)
 	if filterDisplay == "" || strings.EqualFold(filterDisplay, "all") {
-		filterDisplay = "Semua Sensor (9 Sensor)"
+		filterDisplay = "Semua Sensor (10 Sensor)"
 	}
 	loc := time.FixedZone("WIB", 7*3600)
 	nowWIB := now.In(loc).Format("02/01/2006 15:04:05") + " WIB"
@@ -593,7 +593,7 @@ func (s *ReportService) generateReportXLSX(stats *ReportStatisticsResponse, sens
 		},
 		Dimension: excelize.ChartDimension{
 			Width:  608,
-			Height: 352,
+			Height: 384,
 		},
 		Fill: excelize.Fill{
 			Type:    "pattern",
@@ -644,8 +644,9 @@ func (s *ReportService) generateReportXLSX(stats *ReportStatisticsResponse, sens
 					{Index: 4, Fill: excelize.Fill{Type: "pattern", Color: []string{"#EF4444"}, Pattern: 1}},
 					{Index: 5, Fill: excelize.Fill{Type: "pattern", Color: []string{"#06B6D4"}, Pattern: 1}},
 					{Index: 6, Fill: excelize.Fill{Type: "pattern", Color: []string{"#F97316"}, Pattern: 1}},
-					{Index: 7, Fill: excelize.Fill{Type: "pattern", Color: []string{"#A855F7"}, Pattern: 1}},
-					{Index: 8, Fill: excelize.Fill{Type: "pattern", Color: []string{"#14B8A6"}, Pattern: 1}},
+					{Index: 7, Fill: excelize.Fill{Type: "pattern", Color: []string{"#EC4899"}, Pattern: 1}},
+					{Index: 8, Fill: excelize.Fill{Type: "pattern", Color: []string{"#A855F7"}, Pattern: 1}},
+					{Index: 9, Fill: excelize.Fill{Type: "pattern", Color: []string{"#14B8A6"}, Pattern: 1}},
 				},
 			},
 		},
@@ -998,7 +999,7 @@ func (s *ReportService) generateReportPNG(stats *ReportStatisticsResponse, senso
 
 	filterDisplay := strings.TrimSpace(sensorFilter)
 	if filterDisplay == "" || strings.EqualFold(filterDisplay, "all") {
-		filterDisplay = "Semua Sensor (9 Sensor)"
+		filterDisplay = "Semua Sensor (10 Sensor)"
 	}
 	nowStr := now.Format("02/01/2006 15:04:05") + " WIB"
 
@@ -1056,7 +1057,8 @@ func (s *ReportService) generateReportPNG(stats *ReportStatisticsResponse, senso
 		{Code: "SMK-01", Name: "Asap", Color: color.RGBA{239, 68, 68, 255}},                    // #EF4444 (Rose)
 		{Code: "DOOR-01", Name: "Pintu", Color: color.RGBA{6, 182, 212, 255}},                  // #06B6D4 (Cyan)
 		{Code: "MOV-01", Name: "Gerakan", Color: color.RGBA{20, 184, 166, 255}},                // #14B8A6 (Teal)
-		{Code: "VBR-01", Name: "Getaran", Color: color.RGBA{249, 115, 22, 255}},                // #F97316 (Orange)
+		{Code: "VBR-01", Name: "Getaran Plafon", Color: color.RGBA{249, 115, 22, 255}},         // #F97316 (Orange)
+		{Code: "VBR-02", Name: "Getaran Rak", Color: color.RGBA{236, 72, 153, 255}},            // #EC4899 (Pink)
 		{Code: "LEAK-01", Name: "Kebocoran", Color: color.RGBA{168, 85, 247, 255}},             // #A855F7 (Violet)
 	}
 
@@ -1098,10 +1100,10 @@ func (s *ReportService) generateReportPNG(stats *ReportStatisticsResponse, senso
 	donut1CY := card1Y + 315
 	drawModernDonutChart(canvas, donut1CX, donut1CY, 125, 78, ticketSlices, totalTickets, "TOTAL INSIDEN", fmt.Sprintf("%d", totalTickets), fonts)
 
-	// Gambar Legend Bersih di Sisi Kanan Kartu 1 (Persis Screenshot UI)
+	// Gambar Legend Bersih di Sisi Kanan Kartu 1 (10 Sensor Kanonis)
 	legend1StartX := cardX + 430
-	legend1StartY := card1Y + 115
-	legend1RowH := 48
+	legend1StartY := card1Y + 106
+	legend1RowH := 44
 	legend1RightX := cardX + cardW - 48
 
 	for i, sl := range sensorDisplayItems {

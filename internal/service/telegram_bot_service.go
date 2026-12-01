@@ -134,7 +134,7 @@ func padRightSensorName(str string, length int) string {
 	return str + strings.Repeat(" ", length-len(str))
 }
 
-// Urutan prioritas 9 sensor resmi
+// Urutan prioritas 10 sensor resmi
 func getSensorSortOrder(name string) int {
 	switch name {
 	case "Suhu Ruang Server":
@@ -149,12 +149,14 @@ func getSensorSortOrder(name string) int {
 		return 5
 	case "Deteksi Gerakan":
 		return 6
-	case "Deteksi Getaran":
+	case "Deteksi Getaran Plafon":
 		return 7
-	case "Deteksi Asap":
+	case "Deteksi Getaran Rak":
 		return 8
-	case "Deteksi Kebocoran Air":
+	case "Deteksi Asap":
 		return 9
+	case "Deteksi Kebocoran Air":
+		return 10
 	default:
 		return 99
 	}
@@ -228,7 +230,7 @@ func formatDataSensorRow(name string, valPtr *float64, status string, _ string) 
 		}
 		return "✅", "Tertutup"
 
-	case "Deteksi Getaran", "Deteksi Gerakan", "Deteksi Asap", "Deteksi Kebocoran Air":
+	case "Deteksi Getaran Plafon", "Deteksi Getaran Rak", "Deteksi Gerakan", "Deteksi Asap", "Deteksi Kebocoran Air":
 		if status == model.SeverityPeringatan || status == model.SeverityKritis || val >= 1.0 {
 			return icon, "Terdeteksi"
 		}
@@ -253,14 +255,14 @@ func getStatusLabel(status string) string {
 	}
 }
 
-// Ikon 9 sensor resmi
+// Ikon 10 sensor resmi
 func getSensorIcon(sensorName string) string {
 	switch sensorName {
 	case "Suhu Ruang Server", "Suhu Rak Server":
 		return "🌡️"
 	case "Kelembapan Ruang Server", "Kelembapan Rak Server":
 		return "💧"
-	case "Deteksi Getaran":
+	case "Deteksi Getaran Plafon", "Deteksi Getaran Rak":
 		return "📳"
 	case "Deteksi Gerakan":
 		return "🚶"
@@ -278,7 +280,7 @@ func getSensorIcon(sensorName string) string {
 // Format nilai sensor
 func formatSensorValue(sensorName string, val float64, unit string) string {
 	switch sensorName {
-	case "Deteksi Gerakan", "Deteksi Getaran", "Deteksi Asap", "Deteksi Kebocoran Air":
+	case "Deteksi Gerakan", "Deteksi Getaran Plafon", "Deteksi Getaran Rak", "Deteksi Asap", "Deteksi Kebocoran Air":
 		if val == 0 {
 			return "Tidak Ada"
 		}

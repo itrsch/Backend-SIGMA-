@@ -43,8 +43,11 @@ func GenerateTelemetryMessage(sensorName, _ string, val float64, durationSec int
 	case "Deteksi Gerakan":
 		return "Terdeteksi gerakan pada ruang server"
 
-	case "Deteksi Getaran":
-		return "Terdeteksi getaran pada ruang server"
+	case "Deteksi Getaran Plafon":
+		return "Terdeteksi getaran pada plafon ruang server"
+
+	case "Deteksi Getaran Rak":
+		return "Terdeteksi getaran pada rak server"
 
 	case "Deteksi Kebocoran Air":
 		return "Terdeteksi kebocoran air pada ruang server"
@@ -96,11 +99,17 @@ func GetDeviceStatusTelemetryMessage(sensorName string, status string, isRecover
 		}
 		return "Deteksi gerakan pada ruang server online"
 
-	case "Deteksi Getaran":
+	case "Deteksi Getaran Plafon":
 		if status == "Offline" {
-			return "Deteksi getaran pada ruang server offline"
+			return "Deteksi getaran pada plafon ruang server offline"
 		}
-		return "Deteksi getaran pada ruang server online"
+		return "Deteksi getaran pada plafon ruang server online"
+
+	case "Deteksi Getaran Rak":
+		if status == "Offline" {
+			return "Deteksi getaran pada rak server offline"
+		}
+		return "Deteksi getaran pada rak server online"
 
 	case "Deteksi Asap":
 		if status == "Offline" {
@@ -143,8 +152,11 @@ func GetNormalTelemetryMessage(sensorName string, isRecovery bool) string {
 	case "Deteksi Gerakan":
 		return "Tidak terdeteksi gerakan pada ruang server"
 
-	case "Deteksi Getaran":
-		return "Tidak terdeteksi getaran pada ruang server"
+	case "Deteksi Getaran Plafon":
+		return "Tidak terdeteksi getaran pada plafon ruang server"
+
+	case "Deteksi Getaran Rak":
+		return "Tidak terdeteksi getaran pada rak server"
 
 	case "Deteksi Asap":
 		return "Tidak terdeteksi asap pada ruang server"

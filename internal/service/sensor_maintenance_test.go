@@ -8,13 +8,14 @@ import (
 )
 
 func TestIsMaintenanceTargetSensor(t *testing.T) {
-	// Hanya sensor Getaran (VBR-01) dan Gerakan (MOV-01) yang boleh masuk mode Maintenance
+	// Hanya sensor Getaran (VBR-01 Plafon, VBR-02 Rak) dan Gerakan (MOV-01) yang boleh masuk mode Maintenance
 	targetCases := []struct {
 		sensorType string
 		sensorName string
 		expected   bool
 	}{
-		{"Getaran", "Deteksi Getaran", true},
+		{"Getaran", "Deteksi Getaran Plafon", true},
+		{"Getaran", "Deteksi Getaran Rak", true},
 		{"Gerakan", "Deteksi Gerakan", true},
 		{"Suhu", "Suhu Ruang Server", false},
 		{"Suhu", "Suhu Rak Server", false},
@@ -34,6 +35,28 @@ func TestIsMaintenanceTargetSensor(t *testing.T) {
 	}
 }
 
+func TestResolveVibrationSensorName(t *testing.T) {
+	cases := []struct {
+		location  string
+		sensorPin int
+		want      string
+	}{
+		{"plafon", 38, "Deteksi Getaran Plafon"},
+		{"rak_server", 17, "Deteksi Getaran Rak"},
+		{"", 38, "Deteksi Getaran Plafon"},
+		{"", 17, "Deteksi Getaran Rak"},
+		{"ATAS_PLAFON", 0, "Deteksi Getaran Plafon"},
+		{"RAK", 0, "Deteksi Getaran Rak"},
+	}
+
+	for _, tc := range cases {
+		got := resolveVibrationSensorName(tc.location, tc.sensorPin)
+		if got != tc.want {
+			t.Errorf("resolveVibrationSensorName(%q, %d) = %q, want %q", tc.location, tc.sensorPin, got, tc.want)
+		}
+	}
+}
+
 func TestSensorInMaintenanceAndLatchSuppression(t *testing.T) {
 	svc := NewSensorService(nil)
 	now := time.Now()
@@ -42,8 +65,11 @@ func TestSensorInMaintenanceAndLatchSuppression(t *testing.T) {
 	occupiedFalse := false
 	svc.occupiedOverride = &occupiedFalse
 
-	if svc.IsSensorInMaintenance("Getaran", "Deteksi Getaran") {
-		t.Fatalf("Deteksi Getaran tidak boleh Maintenance saat tidak ada user di dalam ruang server")
+	if svc.IsSensorInMaintenance("Getaran", "Deteksi Getaran Plafon") {
+		t.Fatalf("Deteksi Getaran Plafon tidak boleh Maintenance saat tidak ada user di dalam ruang server")
+	}
+	if svc.IsSensorInMaintenance("Getaran", "Deteksi Getaran Rak") {
+		t.Fatalf("Deteksi Getaran Rak tidak boleh Maintenance saat tidak ada user di dalam ruang server")
 	}
 	if svc.IsSensorInMaintenance("Gerakan", "Deteksi Gerakan") {
 		t.Fatalf("Deteksi Gerakan tidak boleh Maintenance saat tidak ada user di dalam ruang server")
@@ -60,8 +86,11 @@ func TestSensorInMaintenanceAndLatchSuppression(t *testing.T) {
 	occupiedTrue := true
 	svc.occupiedOverride = &occupiedTrue
 
-	if !svc.IsSensorInMaintenance("Getaran", "Deteksi Getaran") {
-		t.Errorf("Deteksi Getaran wajib berstatus Maintenance saat ada user di dalam ruang server")
+	if !svc.IsSensorInMaintenance("Getaran", "Deteksi Getaran Plafon") {
+		t.Errorf("Deteksi Getaran Plafon wajib berstatus Maintenance saat ada user di dalam ruang server")
+	}
+	if !svc.IsSensorInMaintenance("Getaran", "Deteksi Getaran Rak") {
+		t.Errorf("Deteksi Getaran Rak wajib berstatus Maintenance saat ada user di dalam ruang server")
 	}
 	if !svc.IsSensorInMaintenance("Gerakan", "Deteksi Gerakan") {
 		t.Errorf("Deteksi Gerakan wajib berstatus Maintenance saat ada user di dalam ruang server")
@@ -143,9 +172,10 @@ func TestESP32S3PayloadParsingAndHeartbeat(t *testing.T) {
 	now := time.Now()
 	svc.EndDetection("Pintu Ruang Server", now)
 	svc.EndDetection("Deteksi Gerakan", now)
-	svc.EndDetection("Deteksi Getaran", now)
+	svc.EndDetection("Deteksi Getaran Plafon", now)
+	svc.EndDetection("Deteksi Getaran Rak", now)
 
-	for _, name := range []string{"Pintu Ruang Server", "Deteksi Gerakan", "Deteksi Getaran"} {
+	for _, name := range []string{"Pintu Ruang Server", "Deteksi Gerakan", "Deteksi Getaran Plafon", "Deteksi Getaran Rak"} {
 		reading, exists := svc.GetLiveReading(name)
 		if !exists {
 			t.Fatalf("Heartbeat %s harus tersimpan di liveData saat EndDetection dipanggil", name)

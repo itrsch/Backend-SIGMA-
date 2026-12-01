@@ -63,11 +63,12 @@ func (s *SensorService) SetNotificationService(svc *NotificationService) {
 	s.notificationService = svc
 }
 
-// IsMaintenanceTargetSensor mengecek apakah sensor termasuk sensor yang otomatis masuk mode Maintenance saat ada petugas di ruang server (hanya Getaran & Gerakan)
+// IsMaintenanceTargetSensor mengecek apakah sensor termasuk sensor yang otomatis masuk mode Maintenance saat ada petugas di ruang server (Getaran Plafon, Getaran Rak & Gerakan)
 func IsMaintenanceTargetSensor(sensorType, sensorName string) bool {
 	return strings.EqualFold(sensorType, "Getaran") ||
 		strings.EqualFold(sensorType, "Gerakan") ||
-		strings.EqualFold(sensorName, "Deteksi Getaran") ||
+		strings.EqualFold(sensorName, "Deteksi Getaran Plafon") ||
+		strings.EqualFold(sensorName, "Deteksi Getaran Rak") ||
 		strings.EqualFold(sensorName, "Deteksi Gerakan")
 }
 
@@ -144,6 +145,20 @@ func EvaluateSensorWithConfigs(sensorType string, val float64, durSec float64, c
 	return model.EvaluateSensorCondition(sensorType, val, durSec, configs)
 }
 
+// Batas toleransi ketiadaan data MQTT sebelum perangkat IoT dinyatakan Offline
+const DeviceOfflineTimeout = 30 * time.Second
+
+// Hanya sensor biner/event-only yang mewarisi heartbeat perangkat;
+// sensor analog (Suhu & Kelembapan) wajib memiliki pembacaan live sendiri dalam batas timeout.
+func isEventOnlySensorType(sensorType string) bool {
+	switch sensorType {
+	case "Asap", "Kebocoran Air", "Pintu", "Gerakan", "Getaran":
+		return true
+	default:
+		return false
+	}
+}
+
 // Catat heartbeat perangkat IoT
 func (s *SensorService) RecordDeviceHeartbeat(t time.Time) {
 	s.liveMu.Lock()
@@ -151,18 +166,27 @@ func (s *SensorService) RecordDeviceHeartbeat(t time.Time) {
 	s.lastDeviceHeartbeat = t
 }
 
-// Cek status online perangkat (toleransi 5 menit)
+// Ambil stempel waktu heartbeat terakhir perangkat IoT secara thread-safe
+func (s *SensorService) LastDeviceHeartbeat() time.Time {
+	s.liveMu.RLock()
+	defer s.liveMu.RUnlock()
+	return s.lastDeviceHeartbeat
+}
+
+// Cek status online perangkat (toleransi 30 detik)
 func (s *SensorService) IsDeviceOnline(now time.Time) bool {
 	s.liveMu.RLock()
 	defer s.liveMu.RUnlock()
 	if s.lastDeviceHeartbeat.IsZero() {
 		return false
 	}
-	return now.Sub(s.lastDeviceHeartbeat) <= 5*time.Minute
+	return now.Sub(s.lastDeviceHeartbeat) <= DeviceOfflineTimeout
 }
 
 // Catat deteksi sensor berbasis durasi
 func (s *SensorService) TriggerDetection(sensorName string, now time.Time) {
+	thresholdSec := s.getDurationThresholdSeconds(sensorName)
+
 	s.liveMu.Lock()
 	defer s.liveMu.Unlock()
 	if s.liveData == nil {
@@ -194,8 +218,8 @@ func (s *SensorService) TriggerDetection(sensorName string, now time.Time) {
 		reading.LatchedStatus = model.SeverityPeringatan
 		reading.LatchedUntil = now.Add(20 * time.Second)
 		reading.LatchedValue = 1.0
-	case "Deteksi Getaran":
-		if dur >= 5.0 {
+	case "Deteksi Getaran Plafon", "Deteksi Getaran Rak":
+		if dur >= thresholdSec {
 			reading.LatchedStatus = model.SeverityKritis
 			reading.LatchedUntil = now.Add(20 * time.Second)
 			reading.LatchedValue = 1.0
@@ -244,7 +268,7 @@ func (s *SensorService) getDurationThresholdSeconds(sensorName string) float64 {
 					if sensorName == "Pintu Ruang Server" && c.SeverityLevel == model.SeverityPeringatan && c.MinThreshold > 0 {
 						return c.MinThreshold * 60.0
 					}
-					if sensorName == "Deteksi Getaran" && c.SeverityLevel == model.SeverityKritis && c.MinThreshold > 0 {
+					if (sensorName == "Deteksi Getaran Plafon" || sensorName == "Deteksi Getaran Rak") && c.SeverityLevel == model.SeverityKritis && c.MinThreshold > 0 {
 						return c.MinThreshold
 					}
 				}
@@ -284,7 +308,7 @@ func (s *SensorService) EndDetection(sensorName string, now time.Time) {
 	switch sensorName {
 	case "Pintu Ruang Server":
 		latchedStatus = model.SeverityNormal
-	case "Deteksi Getaran":
+	case "Deteksi Getaran Plafon", "Deteksi Getaran Rak":
 		if dur >= thresholdSec {
 			latchedStatus = model.SeverityKritis
 		} else {
@@ -365,7 +389,7 @@ func (s *SensorService) EvaluateDurationSensor(sensorName string, now time.Time)
 			reading.LatchedUntil = now.Add(20 * time.Second)
 			reading.LatchedValue = 1.0
 			currentVal = 1.0
-		case "Deteksi Getaran":
+		case "Deteksi Getaran Plafon", "Deteksi Getaran Rak":
 			if dur >= thresholdSec {
 				reading.LatchedStatus = model.SeverityKritis
 				reading.LatchedUntil = now.Add(20 * time.Second)
@@ -569,8 +593,13 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 			}
 		}
 
+		if deviceOnline && isEventOnlySensorType(sensor.SensorType) && (!hasData || now.Sub(lastUpdate) > DeviceOfflineTimeout) {
+			lastUpdate = s.LastDeviceHeartbeat()
+			hasData = true
+		}
+
 		isOffline := false
-		if !deviceOnline || !hasData || now.Sub(lastUpdate) > 5*time.Minute {
+		if !deviceOnline || !hasData || now.Sub(lastUpdate) > DeviceOfflineTimeout {
 			isOffline = true
 		}
 
@@ -688,7 +717,8 @@ var CodeToSensorNameMap = map[string]string{
 	"HUM-02":  "Kelembapan Rak Server",
 	"SMK-01":  "Deteksi Asap",
 	"DOOR-01": "Pintu Ruang Server",
-	"VBR-01":  "Deteksi Getaran",
+	"VBR-01":  "Deteksi Getaran Plafon",
+	"VBR-02":  "Deteksi Getaran Rak",
 	"LEAK-01": "Deteksi Kebocoran Air",
 	"MOV-01":  "Deteksi Gerakan",
 }
@@ -765,16 +795,10 @@ func (s *SensorService) GetSensorHistoryData(sensorIDQuery string, startDateStr,
 
 	now := time.Now()
 	isOnline := s.IsDeviceOnline(now)
-	if live, exists := s.GetLiveReading(targetSensor.SensorName); exists {
-		if now.Sub(live.UpdatedAt) > 5*time.Minute {
+	if isOnline && !isEventOnlySensorType(targetSensor.SensorType) {
+		if live, exists := s.GetLiveReading(targetSensor.SensorName); !exists || now.Sub(live.UpdatedAt) > DeviceOfflineTimeout {
 			isOnline = false
 		}
-	} else if len(telemetries) > 0 {
-		if now.Sub(telemetries[0].RecordedAt) > 5*time.Minute {
-			isOnline = false
-		}
-	} else {
-		isOnline = false
 	}
 
 	sensorStatus := model.DeviceStatusOffline
@@ -1087,8 +1111,13 @@ func (s *SensorService) GetSensorThreshold(sensorQuery string) (*SensorThreshold
 		hasData = true
 	}
 
+	if deviceOnline && isEventOnlySensorType(targetSensor.SensorType) && (!hasData || now.Sub(lastUpdate) > DeviceOfflineTimeout) {
+		lastUpdate = s.LastDeviceHeartbeat()
+		hasData = true
+	}
+
 	onlineStatus := model.DeviceStatusOnline
-	if !deviceOnline || !hasData || now.Sub(lastUpdate) > 5*time.Minute {
+	if !deviceOnline || !hasData || now.Sub(lastUpdate) > DeviceOfflineTimeout {
 		onlineStatus = model.DeviceStatusOffline
 	}
 
@@ -1468,7 +1497,8 @@ var SensorCodeMap = map[string]string{
 	"Kelembapan Rak Server":   "HUM-02",
 	"Deteksi Asap":            "SMK-01",
 	"Pintu Ruang Server":      "DOOR-01",
-	"Deteksi Getaran":         "VBR-01",
+	"Deteksi Getaran Plafon":  "VBR-01",
+	"Deteksi Getaran Rak":     "VBR-02",
 	"Deteksi Kebocoran Air":   "LEAK-01",
 	"Deteksi Gerakan":         "MOV-01",
 }
@@ -1480,9 +1510,10 @@ var sensorOrderMap = map[string]int{
 	"Kelembapan Rak Server":   4,
 	"Pintu Ruang Server":      5,
 	"Deteksi Gerakan":         6,
-	"Deteksi Getaran":         7,
-	"Deteksi Asap":            8,
-	"Deteksi Kebocoran Air":   9,
+	"Deteksi Getaran Plafon":  7,
+	"Deteksi Getaran Rak":     8,
+	"Deteksi Asap":            9,
+	"Deteksi Kebocoran Air":   10,
 }
 
 // Bangun struktur data threshold numerik murni secara dinamis dari konfigurasi database
@@ -1775,8 +1806,13 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 			}
 		}
 
+		if deviceOnline && isEventOnlySensorType(sensor.SensorType) && (!hasData || now.Sub(lastUpdate) > DeviceOfflineTimeout) {
+			lastUpdate = s.LastDeviceHeartbeat()
+			hasData = true
+		}
+
 		isOffline := false
-		if !deviceOnline || !hasData || now.Sub(lastUpdate) > 5*time.Minute {
+		if !deviceOnline || !hasData || now.Sub(lastUpdate) > DeviceOfflineTimeout {
 			isOffline = true
 			offlineCount++
 		} else {

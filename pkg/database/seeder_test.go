@@ -18,7 +18,8 @@ func buildTestMasterEntities() ([]model.Sensor, []model.User) {
 		{ID: uuid.New(), SensorName: "Kelembapan Rak Server", SensorType: "Kelembapan", Unit: "%"},
 		{ID: uuid.New(), SensorName: "Pintu Ruang Server", SensorType: "Pintu", Unit: "Boolean"},
 		{ID: uuid.New(), SensorName: "Deteksi Gerakan", SensorType: "Gerakan", Unit: "Boolean"},
-		{ID: uuid.New(), SensorName: "Deteksi Getaran", SensorType: "Getaran", Unit: "Boolean"},
+		{ID: uuid.New(), SensorName: "Deteksi Getaran Plafon", SensorType: "Getaran", Unit: "Boolean"},
+		{ID: uuid.New(), SensorName: "Deteksi Getaran Rak", SensorType: "Getaran", Unit: "Boolean"},
 		{ID: uuid.New(), SensorName: "Deteksi Asap", SensorType: "Asap", Unit: "Boolean"},
 		{ID: uuid.New(), SensorName: "Deteksi Kebocoran Air", SensorType: "Kebocoran Air", Unit: "Boolean"},
 	}
@@ -263,7 +264,7 @@ func TestCohesiveDemoSeeder_InvariantsAcrossClockTimes(t *testing.T) {
 			t.Errorf("[%v] notifikasi harus mencakup ticket (%d), general (%d), dan aktivitas personal (%d)", now, notifTicketCount, notifGeneralCount, notifActivityCount)
 		}
 
-		// 5. Verifikasi ServerAccess & Aturan Mode Maintenance (tidak ada anomali MOV-01/VBR-01 saat ruangan berisi petugas)
+		// 5. Verifikasi ServerAccess & Aturan Mode Maintenance (tidak ada anomali MOV-01/VBR-01/VBR-02 saat ruangan berisi petugas)
 		if len(ds.ServerAccesses) != 7 {
 			t.Errorf("[%v] diharapkan 7 sesi ServerAccess PIC, didapat %d", now, len(ds.ServerAccesses))
 		}
@@ -279,7 +280,7 @@ func TestCohesiveDemoSeeder_InvariantsAcrossClockTimes(t *testing.T) {
 			}
 			for _, a := range ds.Alarms {
 				sName := sensorByID[a.SensorID].SensorName
-				if (sName == "Deteksi Gerakan" || sName == "Deteksi Getaran") &&
+				if (sName == "Deteksi Gerakan" || sName == "Deteksi Getaran Plafon" || sName == "Deteksi Getaran Rak") &&
 					a.AlarmLevel != model.SeverityNormal &&
 					!a.TriggeredAt.Before(sa.EntryTime) && !a.TriggeredAt.After(*sa.ExitTime) {
 					t.Errorf("[%v] pelanggaran mode Maintenance: alarm %s (%s) muncul saat PIC berada di ruang server", now, sName, a.AlarmLevel)

@@ -103,7 +103,8 @@ func TestTelegramBotService_DataSensorIncludesMaintenance(t *testing.T) {
 		{SensorName: "Suhu Ruang Server", CurrentValue: &v31, Status: model.SeverityKritis, Unit: "°C"},
 		{SensorName: "Suhu Rak Server", CurrentValue: &v24, Status: model.SeverityNormal, Unit: "°C"},
 		{SensorName: "Deteksi Gerakan", CurrentValue: &v0, Status: model.SeverityMaintenance, Unit: "Boolean"},
-		{SensorName: "Deteksi Getaran", CurrentValue: nil, Status: model.SeverityMaintenance, Unit: "Boolean"},
+		{SensorName: "Deteksi Getaran Plafon", CurrentValue: nil, Status: model.SeverityMaintenance, Unit: "Boolean"},
+		{SensorName: "Deteksi Getaran Rak", CurrentValue: nil, Status: model.SeverityMaintenance, Unit: "Boolean"},
 		{SensorName: "Deteksi Asap", CurrentValue: nil, Status: model.DeviceStatusOffline, Unit: "Boolean"},
 	}
 
@@ -111,10 +112,11 @@ func TestTelegramBotService_DataSensorIncludesMaintenance(t *testing.T) {
 	for _, want := range []string{
 		"❌ Offline: 1    | ✅ Normal: 1",
 		"⚠️ Peringatan: 0 | 🚨 Kritis: 1",
-		"🔧 Maintenance: 2",
+		"🔧 Maintenance: 3",
 		"🚨 Suhu Ruang Server: 31.00 °C",
 		"🔧 Deteksi Gerakan: Maintenance",
-		"🔧 Deteksi Getaran: Maintenance",
+		"🔧 Deteksi Getaran Plafon: Maintenance",
+		"🔧 Deteksi Getaran Rak: Maintenance",
 		"❌ Deteksi Asap: -",
 	} {
 		if !strings.Contains(msg, want) {

@@ -151,23 +151,23 @@ func TestReportXLSXGeneration(t *testing.T) {
 		t.Errorf("Judul Bagian 1 tidak sesuai, didapat: '%s'", sec1)
 	}
 
-	sec2, _ := f.GetCellValue(sheetName, "A25")
+	sec2, _ := f.GetCellValue(sheetName, "A26")
 	if sec2 != "BAGIAN 2: DISTRIBUSI KONDISI SENSOR" {
 		t.Errorf("Judul Bagian 2 tidak sesuai, didapat: '%s'", sec2)
 	}
 
-	// 2. Pastikan rumus native Excel (SUM & IF) dan objek grafik native Excel (chart1.xml & chart2.xml) telah terbentuk
-	formulaD23, _ := f.GetCellFormula(sheetName, "D23")
-	if formulaD23 != "SUM(D14:D22)" {
-		t.Errorf("Rumus D23 diharapkan 'SUM(D14:D22)', didapat: '%s'", formulaD23)
+	// 2. Pastikan rumus native Excel (SUM & IF) untuk 10 sensor dan objek grafik native Excel (chart1.xml & chart2.xml) telah terbentuk
+	formulaD24, _ := f.GetCellFormula(sheetName, "D24")
+	if formulaD24 != "SUM(D14:D23)" {
+		t.Errorf("Rumus D24 diharapkan 'SUM(D14:D23)', didapat: '%s'", formulaD24)
 	}
 	formulaE14, _ := f.GetCellFormula(sheetName, "E14")
-	if formulaE14 != "IF($D$23=0,0,D14/$D$23)" {
-		t.Errorf("Rumus E14 diharapkan 'IF($D$23=0,0,D14/$D$23)', didapat: '%s'", formulaE14)
+	if formulaE14 != "IF($D$24=0,0,D14/$D$24)" {
+		t.Errorf("Rumus E14 diharapkan 'IF($D$24=0,0,D14/$D$24)', didapat: '%s'", formulaE14)
 	}
-	formulaD31, _ := f.GetCellFormula(sheetName, "D31")
-	if formulaD31 != "SUM(D27:D30)" {
-		t.Errorf("Rumus D31 diharapkan 'SUM(D27:D30)', didapat: '%s'", formulaD31)
+	formulaD32, _ := f.GetCellFormula(sheetName, "D32")
+	if formulaD32 != "SUM(D28:D31)" {
+		t.Errorf("Rumus D32 diharapkan 'SUM(D28:D31)', didapat: '%s'", formulaD32)
 	}
 	if !bytes.Contains(xlsxBytes, []byte("xl/charts/chart1.xml")) || !bytes.Contains(xlsxBytes, []byte("xl/charts/chart2.xml")) {
 		t.Errorf("Objek grafik bulat native Excel (chart1.xml & chart2.xml) wajib terbentuk di dalam berkas XLSX")

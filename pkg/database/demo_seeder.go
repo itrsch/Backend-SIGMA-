@@ -34,7 +34,8 @@ var demoSensorCodeMap = map[string]string{
 	"Kelembapan Rak Server":   "HUM-02",
 	"Pintu Ruang Server":      "DOOR-01",
 	"Deteksi Gerakan":         "MOV-01",
-	"Deteksi Getaran":         "VBR-01",
+	"Deteksi Getaran Plafon":  "VBR-01",
+	"Deteksi Getaran Rak":     "VBR-02",
 	"Deteksi Asap":            "SMK-01",
 	"Deteksi Kebocoran Air":   "LEAK-01",
 }
@@ -772,12 +773,13 @@ func buildCohesiveDemoDataset(now time.Time, sensors []model.Sensor, users []mod
 		"Kelembapan Rak Server",
 		"Pintu Ruang Server",
 		"Deteksi Gerakan",
-		"Deteksi Getaran",
+		"Deteksi Getaran Plafon",
+		"Deteksi Getaran Rak",
 		"Deteksi Asap",
 		"Deteksi Kebocoran Air",
 	}
 
-	// 1. Titik awal 30 hari penuh (H-29 00:01:00 WIB) untuk seluruh 9 sensor (Normal)
+	// 1. Titik awal 30 hari penuh (H-29 00:01:00 WIB) untuk seluruh 10 sensor (Normal)
 	for _, sName := range canonicalSensors {
 		st.recordInitialNormal(sName, dayOffsetAt(29, 0, 1, 0))
 	}

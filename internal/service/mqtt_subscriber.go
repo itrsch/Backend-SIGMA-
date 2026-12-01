@@ -31,6 +31,10 @@ type MQTTSubscriber struct {
 	saveInterval        time.Duration
 	anomalyInterval     time.Duration
 	lastMotionState     string
+	offlineRecorded     bool
+	stopWatchdog        chan struct{}
+	stopOnce            sync.Once
+	onOfflineHook       func(now time.Time)
 }
 
 // Pasang layanan notifikasi web pada MQTT subscriber
@@ -71,6 +75,7 @@ func NewMQTTSubscriber(sensorRepo *repository.SensorRepository, sensorService *S
 		saveInterval:    interval,
 		anomalyInterval: anomalyInterval,
 		lastMotionState: "STANDBY",
+		stopWatchdog:    make(chan struct{}),
 	}
 }
 
@@ -81,19 +86,40 @@ type SHTData struct {
 }
 
 type TelemetryPayload struct {
-	RuangServer SHTData     `json:"RuangServer"`
-	RakServer   SHTData     `json:"RakServer"`
-	Front       SHTData     `json:"front"`
-	Rear        SHTData     `json:"rear"`
-	Motion      string      `json:"motion"`
-	Vibration   interface{} `json:"vibration"`
-	Vib         interface{} `json:"vib"`
-	Water       interface{} `json:"water"`
-	WaterLeak   interface{} `json:"water_leak"`
-	Door        interface{} `json:"door"`
-	Smoke       interface{} `json:"smoke"`
-	Link        string      `json:"link"`
-	IP          string      `json:"ip"`
+	RuangServer     SHTData     `json:"RuangServer"`
+	RakServer       SHTData     `json:"RakServer"`
+	Front           SHTData     `json:"front"`
+	Rear            SHTData     `json:"rear"`
+	Motion          string      `json:"motion"`
+	Vibration       interface{} `json:"vibration"`
+	Vib             interface{} `json:"vib"`
+	VibrationPlafon interface{} `json:"vibration_plafon"`
+	VibrationRak    interface{} `json:"vibration_rak"`
+	Water           interface{} `json:"water"`
+	WaterLeak       interface{} `json:"water_leak"`
+	Door            interface{} `json:"door"`
+	Smoke           interface{} `json:"smoke"`
+	Link            string      `json:"link"`
+	IP              string      `json:"ip"`
+}
+
+// Daftar kanonis kedua sensor getaran fisik pada ESP32-S3 (Plafon GPIO 38 & Rak GPIO 17)
+var vibrationSensorNames = []string{
+	"Deteksi Getaran Plafon",
+	"Deteksi Getaran Rak",
+}
+
+// Petakan payload alert getaran ESP32-S3 berdasarkan location atau sensor_pin
+func resolveVibrationSensorName(location string, sensorPin int) string {
+	loc := strings.ToLower(strings.TrimSpace(location))
+	switch {
+	case strings.Contains(loc, "plafon") || sensorPin == 38:
+		return "Deteksi Getaran Plafon"
+	case strings.Contains(loc, "rak") || sensorPin == 17:
+		return "Deteksi Getaran Rak"
+	default:
+		return "Deteksi Getaran Plafon"
+	}
 }
 
 // Parse nilai sensor biner
@@ -189,13 +215,117 @@ func (s *MQTTSubscriber) Start() {
 			log.Printf("[MQTT] Koneksi awal ke broker tertunda (%v), auto-reconnect aktif", token.Error())
 		}
 	}()
+
+	// Jalankan watchdog offline aktif setiap 10 detik untuk mencatat transisi Online -> Offline ke database
+	go func() {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				s.CheckOfflineWatchdog(time.Now())
+			case <-s.stopWatchdog:
+				return
+			}
+		}
+	}()
 }
 
-// Tutup koneksi MQTT dengan aman saat server berhenti
+// Tutup koneksi MQTT dan hentikan watchdog dengan aman saat server berhenti
 func (s *MQTTSubscriber) Stop() {
+	s.stopOnce.Do(func() {
+		if s.stopWatchdog != nil {
+			close(s.stopWatchdog)
+		}
+	})
 	if s.client != nil && s.client.IsConnected() {
 		s.client.Disconnect(250)
 	}
+}
+
+// Catat heartbeat dan reset penanda offline ketika perangkat kembali mengirim data
+func (s *MQTTSubscriber) markDeviceOnline(now time.Time) {
+	if s.sensorService != nil {
+		s.sensorService.RecordDeviceHeartbeat(now)
+	}
+	s.stateMu.Lock()
+	wasOffline := s.offlineRecorded
+	s.offlineRecorded = false
+	s.stateMu.Unlock()
+	if wasOffline {
+		log.Printf("[MQTT] Perangkat IoT kembali online")
+	}
+}
+
+// Periksa apakah perangkat IoT melewati batas offline 30 detik dan catat 1x per kejadian putus
+func (s *MQTTSubscriber) CheckOfflineWatchdog(now time.Time) bool {
+	if s.sensorService == nil {
+		return false
+	}
+	lastHB := s.sensorService.LastDeviceHeartbeat()
+	if lastHB.IsZero() {
+		return false
+	}
+	if now.Sub(lastHB) <= DeviceOfflineTimeout {
+		return false
+	}
+
+	s.stateMu.Lock()
+	if s.offlineRecorded {
+		s.stateMu.Unlock()
+		return false
+	}
+	s.offlineRecorded = true
+	s.stateMu.Unlock()
+
+	s.triggerDeviceOffline(now)
+	return true
+}
+
+// Eksekusi pencatatan status Offline ke database (atau hook pengujian)
+func (s *MQTTSubscriber) triggerDeviceOffline(now time.Time) {
+	if s.onOfflineHook != nil {
+		s.onOfflineHook(now)
+		return
+	}
+	s.persistOfflineRecords(now)
+}
+
+// Simpan 1 baris riwayat telemetri & alarm Offline untuk setiap sensor agar tercatat di Riwayat Sensor dan Report
+func (s *MQTTSubscriber) persistOfflineRecords(now time.Time) {
+	if s.sensorRepo == nil {
+		return
+	}
+	sensors, err := s.sensorRepo.GetAllSensorsWithConfig()
+	if err != nil || len(sensors) == 0 {
+		return
+	}
+
+	recorded := 0
+	for _, sensor := range sensors {
+		tel := model.SensorTelemetry{
+			ID:          uuid.New(),
+			SensorID:    sensor.ID,
+			SensorValue: 0,
+			RecordedAt:  now,
+		}
+		alarm := model.Alarm{
+			ID:                uuid.New(),
+			SensorID:          sensor.ID,
+			SensorTelemetryID: tel.ID,
+			AlarmLevel:        model.DeviceStatusOffline,
+			Message:           utils.GetDeviceStatusTelemetryMessage(sensor.SensorName, model.DeviceStatusOffline, false),
+			Status:            model.AlarmStatusAktif,
+			TriggeredAt:       now,
+		}
+		if err := s.sensorRepo.SaveTelemetryAndAlarmTransaction(&tel, &alarm); err != nil {
+			log.Printf("[MQTT ERROR] Gagal mencatat status offline sensor '%s': %v", sensor.SensorName, err)
+			continue
+		}
+		recorded++
+	}
+
+	log.Printf("[MQTT OFFLINE] Perangkat IoT tidak mengirim data > %v, tercatat offline untuk %d sensor", DeviceOfflineTimeout, recorded)
 }
 
 // Handler telemetri rutin
@@ -207,9 +337,7 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 	}
 
 	now := time.Now()
-	if s.sensorService != nil {
-		s.sensorService.RecordDeviceHeartbeat(now)
-	}
+	s.markDeviceOnline(now)
 
 	sht1 := payload.RuangServer
 	if sht1.Temp == nil && sht1.Hum == nil {
@@ -276,35 +404,47 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 		}
 	}
 
-	// Deteksi Getaran
-	vibVal := payload.Vibration
-	if vibVal == nil {
-		vibVal = payload.Vib
+	// Deteksi Getaran Plafon (GPIO 38) & Deteksi Getaran Rak (GPIO 17)
+	vibrationValues := map[string]interface{}{
+		"Deteksi Getaran Plafon": payload.VibrationPlafon,
+		"Deteksi Getaran Rak":    payload.VibrationRak,
 	}
-	if v, ok := parseBinarySensorValue(vibVal); ok {
-		if s.sensorService != nil && s.sensorService.IsSensorInMaintenance("Getaran", "Deteksi Getaran") {
-			s.sensorService.SuppressMaintenanceSensor("Deteksi Getaran", now)
-			s.processSensorReading("Deteksi Getaran", 0.0, 0, now)
-		} else if v >= 1.0 {
-			if s.sensorService != nil {
-				s.sensorService.TriggerDetection("Deteksi Getaran", now)
-				dur := s.sensorService.GetActiveDuration("Deteksi Getaran", now)
-				s.processSensorReading("Deteksi Getaran", 1.0, dur, now)
-			}
-		} else {
-			if s.sensorService != nil {
-				s.sensorService.EndDetection("Deteksi Getaran", now)
-				s.processSensorReading("Deteksi Getaran", 0.0, 0, now)
-			}
+	if payload.VibrationPlafon == nil && payload.VibrationRak == nil {
+		genericVib := payload.Vibration
+		if genericVib == nil {
+			genericVib = payload.Vib
 		}
-	} else if s.sensorService != nil {
-		// Firmware ESP32-S3 mengirim getaran via interrupt alert (VIBRATION_DETECTED) tanpa field vibration di telemetri rutin
-		if s.sensorService.IsSensorInMaintenance("Getaran", "Deteksi Getaran") {
-			s.sensorService.SuppressMaintenanceSensor("Deteksi Getaran", now)
-			s.processSensorReading("Deteksi Getaran", 0.0, 0, now)
-		} else if !s.sensorService.IsDetectionActive("Deteksi Getaran", now) {
-			s.sensorService.EndDetection("Deteksi Getaran", now)
-			s.processSensorReading("Deteksi Getaran", 0.0, 0, now)
+		if genericVib != nil {
+			vibrationValues["Deteksi Getaran Plafon"] = genericVib
+		}
+	}
+
+	for _, sensorName := range vibrationSensorNames {
+		if v, ok := parseBinarySensorValue(vibrationValues[sensorName]); ok {
+			if s.sensorService != nil && s.sensorService.IsSensorInMaintenance("Getaran", sensorName) {
+				s.sensorService.SuppressMaintenanceSensor(sensorName, now)
+				s.processSensorReading(sensorName, 0.0, 0, now)
+			} else if v >= 1.0 {
+				if s.sensorService != nil {
+					s.sensorService.TriggerDetection(sensorName, now)
+					dur := s.sensorService.GetActiveDuration(sensorName, now)
+					s.processSensorReading(sensorName, 1.0, dur, now)
+				}
+			} else {
+				if s.sensorService != nil {
+					s.sensorService.EndDetection(sensorName, now)
+					s.processSensorReading(sensorName, 0.0, 0, now)
+				}
+			}
+		} else if s.sensorService != nil {
+			// Firmware ESP32-S3 mengirim getaran via interrupt alert (VIBRATION_DETECTED) tanpa field vibration di telemetri rutin
+			if s.sensorService.IsSensorInMaintenance("Getaran", sensorName) {
+				s.sensorService.SuppressMaintenanceSensor(sensorName, now)
+				s.processSensorReading(sensorName, 0.0, 0, now)
+			} else if !s.sensorService.IsDetectionActive(sensorName, now) {
+				s.sensorService.EndDetection(sensorName, now)
+				s.processSensorReading(sensorName, 0.0, 0, now)
+			}
 		}
 	}
 
@@ -605,9 +745,21 @@ func (s *MQTTSubscriber) handleAlert(client mqtt.Client, msg mqtt.Message) {
 	}
 
 	now := time.Now()
-	if s.sensorService != nil {
-		s.sensorService.RecordDeviceHeartbeat(now)
+
+	// Dukungan MQTT LWT (Last Will & Testament) jika broker mengirim event DEVICE_OFFLINE
+	if strings.EqualFold(strings.TrimSpace(alert.Event), "DEVICE_OFFLINE") {
+		log.Printf("[ALERT MQTT] Perangkat IoT (%s) terputus (DEVICE_OFFLINE)", alert.Device)
+		s.stateMu.Lock()
+		alreadyRecorded := s.offlineRecorded
+		s.offlineRecorded = true
+		s.stateMu.Unlock()
+		if !alreadyRecorded {
+			s.triggerDeviceOffline(now)
+		}
+		return
 	}
+
+	s.markDeviceOnline(now)
 
 	if alert.Event == "DEVICE_ONLINE" {
 		log.Printf("[ALERT MQTT] Perangkat IoT (%s) terhubung dan online", alert.Device)
@@ -617,23 +769,30 @@ func (s *MQTTSubscriber) handleAlert(client mqtt.Client, msg mqtt.Message) {
 	switch alert.Alert {
 	case "VIBRATION_DETECTED":
 		if s.sensorService != nil {
-			if s.sensorService.IsSensorInMaintenance("Getaran", "Deteksi Getaran") {
-				s.sensorService.SuppressMaintenanceSensor("Deteksi Getaran", now)
-				s.processSensorReading("Deteksi Getaran", 0.0, 0, now)
+			targetName := resolveVibrationSensorName(alert.Location, alert.SensorPin)
+			if s.sensorService.IsSensorInMaintenance("Getaran", targetName) {
+				s.sensorService.SuppressMaintenanceSensor(targetName, now)
+				s.processSensorReading(targetName, 0.0, 0, now)
 			} else {
-				s.sensorService.TriggerDetection("Deteksi Getaran", now)
-				dur := s.sensorService.GetActiveDuration("Deteksi Getaran", now)
-				s.processSensorReading("Deteksi Getaran", 1.0, dur, now)
+				s.sensorService.TriggerDetection(targetName, now)
+				dur := s.sensorService.GetActiveDuration(targetName, now)
+				s.processSensorReading(targetName, 1.0, dur, now)
 			}
 		}
 	case "VIBRATION_STOPPED", "VIBRATION_NORMAL", "VIBRATION_STANDBY":
 		if s.sensorService != nil {
-			if s.sensorService.IsSensorInMaintenance("Getaran", "Deteksi Getaran") {
-				s.sensorService.SuppressMaintenanceSensor("Deteksi Getaran", now)
-			} else {
-				s.sensorService.EndDetection("Deteksi Getaran", now)
+			targets := vibrationSensorNames
+			if strings.TrimSpace(alert.Location) != "" || alert.SensorPin != 0 {
+				targets = []string{resolveVibrationSensorName(alert.Location, alert.SensorPin)}
 			}
-			s.processSensorReading("Deteksi Getaran", 0.0, 0, now)
+			for _, targetName := range targets {
+				if s.sensorService.IsSensorInMaintenance("Getaran", targetName) {
+					s.sensorService.SuppressMaintenanceSensor(targetName, now)
+				} else {
+					s.sensorService.EndDetection(targetName, now)
+				}
+				s.processSensorReading(targetName, 0.0, 0, now)
+			}
 		}
 
 	case "MOTION_DETECTED":

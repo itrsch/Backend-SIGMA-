@@ -36,7 +36,7 @@ func formatDisplaySensorValue(sensorName, sensorType, unit string, val float64, 
 	}
 
 	switch sensorName {
-	case "Deteksi Asap", "Deteksi Kebocoran Air", "Deteksi Getaran", "Deteksi Gerakan":
+	case "Deteksi Asap", "Deteksi Kebocoran Air", "Deteksi Getaran Plafon", "Deteksi Getaran Rak", "Deteksi Gerakan":
 		if val >= 1.0 {
 			return "Terdeteksi"
 		}
@@ -309,6 +309,10 @@ func (s *SensorService) resolveSelectedSensors(query string, allSensors []model.
 			} else if (lower == "gerakan" || lower == "deteksi gerakan") && strings.Contains(sensor.SensorName, "Gerakan") {
 				selectedMap[sensor.SensorName] = sensor
 			} else if (lower == "getaran" || lower == "deteksi getaran") && strings.Contains(sensor.SensorName, "Getaran") {
+				selectedMap[sensor.SensorName] = sensor
+			} else if (lower == "getaran plafon" || lower == "deteksi getaran plafon") && strings.EqualFold(sensor.SensorName, "Deteksi Getaran Plafon") {
+				selectedMap[sensor.SensorName] = sensor
+			} else if (lower == "getaran rak" || lower == "deteksi getaran rak") && strings.EqualFold(sensor.SensorName, "Deteksi Getaran Rak") {
 				selectedMap[sensor.SensorName] = sensor
 			} else if (lower == "asap" || lower == "deteksi asap") && strings.Contains(sensor.SensorName, "Asap") {
 				selectedMap[sensor.SensorName] = sensor

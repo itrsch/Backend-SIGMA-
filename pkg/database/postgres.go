@@ -116,95 +116,101 @@ func ResetTransactionalTables() {
 	}
 }
 
+func defaultSensorConfigurations(sensor model.Sensor) []model.SensorConfiguration {
+	switch sensor.SensorType {
+	case "Suhu":
+		return []model.SensorConfiguration{
+			{ID: uuid.New(), SensorID: sensor.ID, MinThreshold: 0, MaxThreshold: 26, SeverityLevel: "Normal"},
+			{ID: uuid.New(), SensorID: sensor.ID, MinThreshold: 27, MaxThreshold: 29, SeverityLevel: "Peringatan"},
+			{ID: uuid.New(), SensorID: sensor.ID, MinThreshold: 30, MaxThreshold: 100, SeverityLevel: "Kritis"},
+		}
+	case "Kelembapan":
+		return []model.SensorConfiguration{
+			{ID: uuid.New(), SensorID: sensor.ID, MinThreshold: 0, MaxThreshold: 29, SeverityLevel: "Kritis"},
+			{ID: uuid.New(), SensorID: sensor.ID, MinThreshold: 30, MaxThreshold: 39, SeverityLevel: "Peringatan"},
+			{ID: uuid.New(), SensorID: sensor.ID, MinThreshold: 40, MaxThreshold: 60, SeverityLevel: "Normal"},
+			{ID: uuid.New(), SensorID: sensor.ID, MinThreshold: 61, MaxThreshold: 70, SeverityLevel: "Peringatan"},
+			{ID: uuid.New(), SensorID: sensor.ID, MinThreshold: 71, MaxThreshold: 100, SeverityLevel: "Kritis"},
+		}
+	case "Pintu":
+		return []model.SensorConfiguration{
+			{ID: uuid.New(), SensorID: sensor.ID, MinThreshold: 0, MaxThreshold: 4, SeverityLevel: "Normal"},
+			{ID: uuid.New(), SensorID: sensor.ID, MinThreshold: 5, MaxThreshold: 100, SeverityLevel: "Peringatan"},
+		}
+	case "Getaran":
+		return []model.SensorConfiguration{
+			{ID: uuid.New(), SensorID: sensor.ID, MinThreshold: 0, MaxThreshold: 4, SeverityLevel: "Normal"},
+			{ID: uuid.New(), SensorID: sensor.ID, MinThreshold: 5, MaxThreshold: 100, SeverityLevel: "Kritis"},
+		}
+	default:
+		return []model.SensorConfiguration{
+			{ID: uuid.New(), SensorID: sensor.ID, MinThreshold: 0, MaxThreshold: 0, SeverityLevel: "Normal"},
+			{ID: uuid.New(), SensorID: sensor.ID, MinThreshold: 1, MaxThreshold: 1, SeverityLevel: "Kritis"},
+		}
+	}
+}
+
 func SeedSensors() {
-	var sensorCount int64
-	DB.Model(&model.Sensor{}).Count(&sensorCount)
+	canonicalDefs := []model.Sensor{
+		{SensorName: "Suhu Ruang Server", SensorType: "Suhu", Unit: "°C"},
+		{SensorName: "Suhu Rak Server", SensorType: "Suhu", Unit: "°C"},
+		{SensorName: "Kelembapan Ruang Server", SensorType: "Kelembapan", Unit: "%"},
+		{SensorName: "Kelembapan Rak Server", SensorType: "Kelembapan", Unit: "%"},
+		{SensorName: "Pintu Ruang Server", SensorType: "Pintu", Unit: "Boolean"},
+		{SensorName: "Deteksi Gerakan", SensorType: "Gerakan", Unit: "Boolean"},
+		{SensorName: "Deteksi Getaran Plafon", SensorType: "Getaran", Unit: "Boolean"},
+		{SensorName: "Deteksi Getaran Rak", SensorType: "Getaran", Unit: "Boolean"},
+		{SensorName: "Deteksi Asap", SensorType: "Asap", Unit: "Boolean"},
+		{SensorName: "Deteksi Kebocoran Air", SensorType: "Kebocoran Air", Unit: "Boolean"},
+	}
 
-	var sensors []model.Sensor
-	if sensorCount == 0 {
-		// 1. Buat 9 Sensor Sesuai Urutan Standar Resmi
-		sensors = []model.Sensor{
-			{ID: uuid.New(), SensorName: "Suhu Ruang Server", SensorType: "Suhu", Unit: "°C"},
-			{ID: uuid.New(), SensorName: "Suhu Rak Server", SensorType: "Suhu", Unit: "°C"},
-			{ID: uuid.New(), SensorName: "Kelembapan Ruang Server", SensorType: "Kelembapan", Unit: "%"},
-			{ID: uuid.New(), SensorName: "Kelembapan Rak Server", SensorType: "Kelembapan", Unit: "%"},
-			{ID: uuid.New(), SensorName: "Pintu Ruang Server", SensorType: "Pintu", Unit: "Boolean"},
-			{ID: uuid.New(), SensorName: "Deteksi Gerakan", SensorType: "Gerakan", Unit: "Boolean"},
-			{ID: uuid.New(), SensorName: "Deteksi Getaran", SensorType: "Getaran", Unit: "Boolean"},
-			{ID: uuid.New(), SensorName: "Deteksi Asap", SensorType: "Asap", Unit: "Boolean"},
-			{ID: uuid.New(), SensorName: "Deteksi Kebocoran Air", SensorType: "Kebocoran Air", Unit: "Boolean"},
+	// Migrasi aman untuk database lama: ubah nama "Deteksi Getaran" -> "Deteksi Getaran Plafon" tanpa memutus FK
+	var legacyVib model.Sensor
+	if err := DB.Where("sensor_name = ?", "Deteksi Getaran").First(&legacyVib).Error; err == nil {
+		var plafonExists int64
+		DB.Model(&model.Sensor{}).Where("sensor_name = ?", "Deteksi Getaran Plafon").Count(&plafonExists)
+		if plafonExists == 0 {
+			DB.Model(&model.Sensor{}).Where("id = ?", legacyVib.ID).Update("sensor_name", "Deteksi Getaran Plafon")
+			log.Println("[SEEDER] Sensor legacy 'Deteksi Getaran' dimigrasikan ke 'Deteksi Getaran Plafon'")
+		}
+	}
+
+	createdSensors := 0
+	createdConfigs := 0
+
+	// Pastikan seluruh 10 sensor kanonis dan konfigurasi ambang batas bawaannya tersedia
+	for _, def := range canonicalDefs {
+		var s model.Sensor
+		if err := DB.Where("sensor_name = ?", def.SensorName).First(&s).Error; err != nil {
+			s = model.Sensor{
+				ID:         uuid.New(),
+				SensorName: def.SensorName,
+				SensorType: def.SensorType,
+				Unit:       def.Unit,
+			}
+			if err := DB.Create(&s).Error; err != nil {
+				log.Printf("[SEEDER] Gagal membuat sensor '%s': %v", def.SensorName, err)
+				continue
+			}
+			createdSensors++
 		}
 
-		for i := range sensors {
-			DB.Create(&sensors[i])
-		}
-		log.Println("[SEEDER] Master sensor diinisialisasi (count=9)")
-	} else {
-		sensorNames := []string{
-			"Suhu Ruang Server",
-			"Suhu Rak Server",
-			"Kelembapan Ruang Server",
-			"Kelembapan Rak Server",
-			"Pintu Ruang Server",
-			"Deteksi Gerakan",
-			"Deteksi Getaran",
-			"Deteksi Asap",
-			"Deteksi Kebocoran Air",
-		}
-		for _, nm := range sensorNames {
-			var s model.Sensor
-			if err := DB.Where("sensor_name = ?", nm).First(&s).Error; err == nil {
-				sensors = append(sensors, s)
+		var cfgCount int64
+		DB.Model(&model.SensorConfiguration{}).Where("sensor_id = ?", s.ID).Count(&cfgCount)
+		if cfgCount == 0 {
+			configs := defaultSensorConfigurations(s)
+			for i := range configs {
+				DB.Create(&configs[i])
+				createdConfigs++
 			}
 		}
 	}
 
-	// 2. Konfigurasi Threshold (Ambang Batas) Terstandarisasi Title Case (Normal, Peringatan, Kritis)
-	var cfgCount int64
-	DB.Model(&model.SensorConfiguration{}).Count(&cfgCount)
-	if cfgCount == 0 && len(sensors) == 9 {
-		configs := []model.SensorConfiguration{
-			// 1. Suhu Ruang Server (Normal <= 26 °C, Peringatan: 27 - 29 °C, Kritis: >= 30 °C)
-			{ID: uuid.New(), SensorID: sensors[0].ID, MinThreshold: 0, MaxThreshold: 26, SeverityLevel: "Normal"},
-			{ID: uuid.New(), SensorID: sensors[0].ID, MinThreshold: 27, MaxThreshold: 29, SeverityLevel: "Peringatan"},
-			{ID: uuid.New(), SensorID: sensors[0].ID, MinThreshold: 30, MaxThreshold: 100, SeverityLevel: "Kritis"},
-			// 2. Suhu Rak Server (Normal <= 26 °C, Peringatan: 27 - 29 °C, Kritis: >= 30 °C)
-			{ID: uuid.New(), SensorID: sensors[1].ID, MinThreshold: 0, MaxThreshold: 26, SeverityLevel: "Normal"},
-			{ID: uuid.New(), SensorID: sensors[1].ID, MinThreshold: 27, MaxThreshold: 29, SeverityLevel: "Peringatan"},
-			{ID: uuid.New(), SensorID: sensors[1].ID, MinThreshold: 30, MaxThreshold: 100, SeverityLevel: "Kritis"},
-			// 3. Kelembapan Ruang Server (Normal 40 - 60 %, Peringatan 30 - 39 % & 61 - 70 %, Kritis <= 29 % & >= 71 %)
-			{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 0, MaxThreshold: 29, SeverityLevel: "Kritis"},
-			{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 30, MaxThreshold: 39, SeverityLevel: "Peringatan"},
-			{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 40, MaxThreshold: 60, SeverityLevel: "Normal"},
-			{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 61, MaxThreshold: 70, SeverityLevel: "Peringatan"},
-			{ID: uuid.New(), SensorID: sensors[2].ID, MinThreshold: 71, MaxThreshold: 100, SeverityLevel: "Kritis"},
-			// 4. Kelembapan Rak Server (Normal 40 - 60 %, Peringatan 30 - 39 % & 61 - 70 %, Kritis <= 29 % & >= 71 %)
-			{ID: uuid.New(), SensorID: sensors[3].ID, MinThreshold: 0, MaxThreshold: 29, SeverityLevel: "Kritis"},
-			{ID: uuid.New(), SensorID: sensors[3].ID, MinThreshold: 30, MaxThreshold: 39, SeverityLevel: "Peringatan"},
-			{ID: uuid.New(), SensorID: sensors[3].ID, MinThreshold: 40, MaxThreshold: 60, SeverityLevel: "Normal"},
-			{ID: uuid.New(), SensorID: sensors[3].ID, MinThreshold: 61, MaxThreshold: 70, SeverityLevel: "Peringatan"},
-			{ID: uuid.New(), SensorID: sensors[3].ID, MinThreshold: 71, MaxThreshold: 100, SeverityLevel: "Kritis"},
-			// 5. Pintu Ruang Server (Normal: Tertutup, Peringatan: Terbuka >= 5 Menit)
-			{ID: uuid.New(), SensorID: sensors[4].ID, MinThreshold: 0, MaxThreshold: 4, SeverityLevel: "Normal"},
-			{ID: uuid.New(), SensorID: sensors[4].ID, MinThreshold: 5, MaxThreshold: 100, SeverityLevel: "Peringatan"},
-			// 6. Deteksi Gerakan (Normal: Tidak terdeteksi, Kritis: Terdeteksi)
-			{ID: uuid.New(), SensorID: sensors[5].ID, MinThreshold: 0, MaxThreshold: 0, SeverityLevel: "Normal"},
-			{ID: uuid.New(), SensorID: sensors[5].ID, MinThreshold: 1, MaxThreshold: 1, SeverityLevel: "Kritis"},
-			// 7. Deteksi Getaran (Normal: Tidak terdeteksi, Kritis: Terdeteksi >= 5 detik)
-			{ID: uuid.New(), SensorID: sensors[6].ID, MinThreshold: 0, MaxThreshold: 4, SeverityLevel: "Normal"},
-			{ID: uuid.New(), SensorID: sensors[6].ID, MinThreshold: 5, MaxThreshold: 100, SeverityLevel: "Kritis"},
-			// 8. Deteksi Asap (Normal: Tidak Terdeteksi, Kritis: Terdeteksi)
-			{ID: uuid.New(), SensorID: sensors[7].ID, MinThreshold: 0, MaxThreshold: 0, SeverityLevel: "Normal"},
-			{ID: uuid.New(), SensorID: sensors[7].ID, MinThreshold: 1, MaxThreshold: 1, SeverityLevel: "Kritis"},
-			// 9. Deteksi Kebocoran Air (Normal: Tidak Terdeteksi, Kritis: Terdeteksi)
-			{ID: uuid.New(), SensorID: sensors[8].ID, MinThreshold: 0, MaxThreshold: 0, SeverityLevel: "Normal"},
-			{ID: uuid.New(), SensorID: sensors[8].ID, MinThreshold: 1, MaxThreshold: 1, SeverityLevel: "Kritis"},
-		}
-
-		for i := range configs {
-			DB.Create(&configs[i])
-		}
-		log.Println("[SEEDER] Konfigurasi ambang batas sensor diinisialisasi")
+	if createdSensors > 0 {
+		log.Printf("[SEEDER] Master sensor diinisialisasi/disinkronkan (baru=%d, total=10)", createdSensors)
+	}
+	if createdConfigs > 0 {
+		log.Printf("[SEEDER] Konfigurasi ambang batas sensor diinisialisasi (baru=%d)", createdConfigs)
 	}
 }
 

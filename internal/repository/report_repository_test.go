@@ -121,7 +121,7 @@ func TestReportIncidentTicketDistribution_SkipUnidentifiedSensorTicket(t *testin
 	// Rentang waktu terisolasi agar tidak tercampur data operasional
 	baseTime := time.Date(2031, 1, 10, 12, 0, 0, 0, time.UTC)
 
-	// Buat sensor non-kanonis untuk menguji tiket yang tidak terpetakan ke 9 sensor resmi
+	// Buat sensor non-kanonis untuk menguji tiket yang tidak terpetakan ke 10 sensor resmi
 	unknownSensor := model.Sensor{
 		ID:         uuid.New(),
 		SensorName: "Sensor Uji Non-Kanonis " + uuid.NewString()[:6],

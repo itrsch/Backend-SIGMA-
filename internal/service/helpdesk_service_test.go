@@ -16,7 +16,8 @@ func TestHelpdeskSensorResolvers(t *testing.T) {
 		wantName  string
 	}{
 		{"MOV-01", "Deteksi Gerakan"},
-		{"VBR-01", "Deteksi Getaran"},
+		{"VBR-01", "Deteksi Getaran Plafon"},
+		{"VBR-02", "Deteksi Getaran Rak"},
 		{"LEAK-01", "Deteksi Kebocoran Air"},
 		{"SHU-01", "Suhu Ruang Server"},
 		{"SHU-02", "Suhu Rak Server"},
@@ -39,7 +40,8 @@ func TestHelpdeskSensorResolvers(t *testing.T) {
 		wantCode   string
 	}{
 		{"Deteksi Gerakan", "MOV-01"},
-		{"Deteksi Getaran", "VBR-01"},
+		{"Deteksi Getaran Plafon", "VBR-01"},
+		{"Deteksi Getaran Rak", "VBR-02"},
 		{"Deteksi Kebocoran Air", "LEAK-01"},
 		{"Suhu Ruang Server", "SHU-01"},
 		{"Pintu Ruang Server", "DOOR-01"},
