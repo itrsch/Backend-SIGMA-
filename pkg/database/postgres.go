@@ -215,6 +215,43 @@ func FormatSignatureURL(nik string) string {
 	return "/uploads/signatures/ttd_" + strings.ToLower(clean) + ".png"
 }
 
+// signatureFileExists memeriksa apakah berkas fisik tanda tangan tersedia di disk
+func signatureFileExists(sigURL string) bool {
+	relPath := strings.TrimPrefix(strings.TrimSpace(sigURL), "/")
+	if relPath == "" {
+		return false
+	}
+	info, err := os.Stat(relPath)
+	return err == nil && !info.IsDir()
+}
+
+// syncMasterUserSignatures menyelaraskan signature_url dari berkas fisik di disk serta membersihkan akun nonaktif/guest
+func syncMasterUserSignatures() {
+	// Pastikan akun guest tidak memiliki tanda tangan
+	DB.Model(&model.User{}).Where("LOWER(nik) = ? AND signature_url != ?", "guest", "").Update("signature_url", "")
+
+	// Hapus akun Dr. Andritta Febriana, Sp.MK yang sudah tidak aktif/keluar
+	var resignedUser model.User
+	if err := DB.Where("nik = ?", "102.402.322").First(&resignedUser).Error; err == nil {
+		DB.Where("user_id = ?", resignedUser.ID).Delete(&model.NotificationRead{})
+		DB.Where("target_user_id = ?", resignedUser.ID).Delete(&model.Notification{})
+		DB.Where("user_id = ?", resignedUser.ID).Delete(&model.SessionPresence{})
+		DB.Where("user_id = ?", resignedUser.ID).Delete(&model.AuditLog{})
+		DB.Delete(&resignedUser)
+	}
+
+	// Hubungkan signature_url untuk user yang masih kosong jika berkas PNG fisiknya ada di disk
+	var usersWithoutSig []model.User
+	if err := DB.Where("signature_url = ? AND LOWER(nik) != ?", "", "guest").Find(&usersWithoutSig).Error; err == nil {
+		for _, u := range usersWithoutSig {
+			sigURL := FormatSignatureURL(u.NIK)
+			if signatureFileExists(sigURL) {
+				DB.Model(&model.User{}).Where("id = ?", u.ID).Update("signature_url", sigURL)
+			}
+		}
+	}
+}
+
 func SeedUsers() {
 	var count int64
 	DB.Model(&model.User{}).Count(&count)
@@ -222,6 +259,7 @@ func SeedUsers() {
 		// Bersihkan data dummy mock login agar data last_login murni riil (null jika belum pernah login)
 		mockLoginTime := time.Date(2026, 10, 27, 6, 35, 0, 0, time.UTC)
 		DB.Model(&model.User{}).Where("last_login = ?", mockLoginTime).Update("last_login", nil)
+		syncMasterUserSignatures()
 		return
 	}
 
@@ -241,7 +279,7 @@ func SeedUsers() {
 		{ID: uuid.New(), NIK: "0125.00113", Nama: "Edo Candra Putra", Jabatan: "Security", Unit: "Security", TipePegawai: model.EmployeeTypeEksternal, NoHP: "0", Role: "Security", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
 		{ID: uuid.New(), NIK: "0518.02163", Nama: "Rani Ekasari Pratiwi, Amd.", Jabatan: "IT Support", Unit: "IT", TipePegawai: model.EmployeeTypeInternal, NoHP: "082234514825", Role: "IT Support", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
 		{ID: uuid.New(), NIK: "0715.02124", Nama: "Agung Sunaryo, S.Kom", Jabatan: "Penanggung Jawab Informasi dan Teknologi", Unit: "IT", TipePegawai: model.EmployeeTypeInternal, NoHP: "08990523963", Role: "Super Admin", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
-		{ID: uuid.New(), NIK: "0432.00000", Nama: "Nabil", Jabatan: "Penanggung Jawab Informasi dan Teknologi", Unit: "IT", TipePegawai: model.EmployeeTypeInternal, NoHP: "081335531338", Role: "Super Admin", PasswordHash: passDefault, IDTelegram: "5398922591", IsTelegramEnabled: true, SignatureURL: FormatSignatureURL("0432.00000")},
+		{ID: uuid.New(), NIK: "0432.00000", Nama: "Nabil", Jabatan: "Penanggung Jawab Informasi dan Teknologi", Unit: "IT", TipePegawai: model.EmployeeTypeInternal, NoHP: "081335531338", Role: "Super Admin", PasswordHash: passDefault, IDTelegram: "5398922591", IsTelegramEnabled: true},
 		{ID: uuid.New(), NIK: "0523.02239", Nama: "Haris Arifin, S.Kom", Jabatan: "IT Support", Unit: "IT", TipePegawai: model.EmployeeTypeInternal, NoHP: "082338833248", Role: "IT Support", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
 		{ID: uuid.New(), NIK: "0624.02246", Nama: "Didit Purwanto", Jabatan: "Umum RT", Unit: "Umum RT", TipePegawai: model.EmployeeTypeInternal, NoHP: "082142846778", Role: "Engineering", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
 		{ID: uuid.New(), NIK: "0416.02134", Nama: "Ali Ridho Arifi", Jabatan: "Umum RT-IPSRS", Unit: "IPSRS", TipePegawai: model.EmployeeTypeInternal, NoHP: "082132222123", Role: "Engineering", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
@@ -253,11 +291,17 @@ func SeedUsers() {
 		{ID: uuid.New(), NIK: "0915.01133", Nama: "Dr. Fatkhur Ruli Malik Qilsi", Jabatan: "Direktur", Unit: "Direksi", TipePegawai: model.EmployeeTypeInternal, NoHP: "081326992108", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
 		{ID: uuid.New(), NIK: "0309.02117", Nama: "Andre Kartawidjaja, B.Sc", Jabatan: "Ka. Umum dan Keuangan", Unit: "Direksi", TipePegawai: model.EmployeeTypeInternal, NoHP: "081230351153", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
 		{ID: uuid.New(), NIK: "0317.01158", Nama: "Dr. Dhea Anyssa Rachmati", Jabatan: "Ka. Bidang Yanmed", Unit: "Pelayanan Medik", TipePegawai: model.EmployeeTypeInternal, NoHP: "082244996959", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
-		{ID: uuid.New(), NIK: "102.402.322", Nama: "Dr. Andritta Febriana, Sp.MK", Jabatan: "Ka. Bidang Jangmed", Unit: "Penunjang Medik", TipePegawai: model.EmployeeTypeInternal, NoHP: "081332019999", Role: "Manajemen", PasswordHash: passDefault, IDTelegram: "", IsTelegramEnabled: false},
 		{ID: uuid.New(), NIK: "guest", Nama: "Guest", Jabatan: "-", Unit: "-", TipePegawai: model.EmployeeTypeEksternal, NoHP: "-", Role: "Guest", PasswordHash: passGuest, IDTelegram: "", IsTelegramEnabled: false},
 	}
 
 	for _, user := range users {
+		// Hubungkan tanda tangan hanya untuk user non-guest yang berkas PNG-nya tersedia di disk
+		if !strings.EqualFold(user.NIK, "guest") {
+			sigURL := FormatSignatureURL(user.NIK)
+			if signatureFileExists(sigURL) {
+				user.SignatureURL = sigURL
+			}
+		}
 		DB.Create(&user)
 	}
 
