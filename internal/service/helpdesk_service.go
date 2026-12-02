@@ -343,7 +343,7 @@ func (s *HelpdeskService) GetTicketByID(idStr string) (*model.HelpdeskTicket, er
 }
 
 // formatTicketDetail mengonversi entitas HelpdeskTicket ke DTO HelpdeskDetailResponse dengan timeline lengkap
-func (s *HelpdeskService) formatTicketDetail(ticket *model.HelpdeskTicket) *HelpdeskDetailResponse {
+func (s *HelpdeskService) formatTicketDetail(ticket *model.HelpdeskTicket, viewerUserID ...uuid.UUID) *HelpdeskDetailResponse {
 	if ticket == nil {
 		return nil
 	}
@@ -382,11 +382,17 @@ func (s *HelpdeskService) formatTicketDetail(ticket *model.HelpdeskTicket) *Help
 		canonStatus = model.TicketStatusSelesai
 	}
 
-	// 3. Nama Pelapor (Default: "Agung Sunaryo" jika sistem / belum diset)
-	pelaporName := "Agung Sunaryo"
+	// 3. Nama Pelapor / Penugas (dari DB bila sudah ditugaskan; bila belum, tampilkan nama user login berwenang)
+	pelaporName := ""
 	if ticket.AssignedBy != nil && s.userRepo != nil {
 		if u, err := s.userRepo.FindByID(ticket.AssignedBy.String()); err == nil && u != nil && u.Nama != "" {
 			pelaporName = u.Nama
+		}
+	} else if len(viewerUserID) > 0 && viewerUserID[0] != uuid.Nil && s.userRepo != nil {
+		if u, err := s.userRepo.FindByID(viewerUserID[0].String()); err == nil && u != nil && u.Nama != "" {
+			if u.Role == model.RoleSuperAdmin || u.Role == model.RoleITSupport {
+				pelaporName = u.Nama
+			}
 		}
 	}
 
@@ -475,7 +481,7 @@ func (s *HelpdeskService) formatTicketDetail(ticket *model.HelpdeskTicket) *Help
 }
 
 // GetTicketDetail mengambil detail tiket helpdesk secara lengkap dan terstruktur untuk modal UI
-func (s *HelpdeskService) GetTicketDetail(idStr string) (*HelpdeskDetailResponse, error) {
+func (s *HelpdeskService) GetTicketDetail(idStr string, viewerUserID ...uuid.UUID) (*HelpdeskDetailResponse, error) {
 	id, err := uuid.Parse(idStr)
 	if err != nil {
 		return nil, errors.New("format ID tiket tidak valid")
@@ -486,7 +492,7 @@ func (s *HelpdeskService) GetTicketDetail(idStr string) (*HelpdeskDetailResponse
 		return nil, err
 	}
 
-	return s.formatTicketDetail(ticket), nil
+	return s.formatTicketDetail(ticket, viewerUserID...), nil
 }
 
 // GetPendingAssignment mengambil penugasan tiket aktif terbaru untuk PIC yang sedang login

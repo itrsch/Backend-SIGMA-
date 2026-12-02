@@ -499,7 +499,7 @@ func (r *HelpdeskRepository) AssignTicket(ticketID uuid.UUID, picID uuid.UUID, a
 		}
 
 		// 3. Ambil data nama aktor yang menugaskan
-		actorName := "Agung Sunaryo"
+		actorName := "Sistem"
 		var actorPtr *uuid.UUID
 		if actorID != uuid.Nil {
 			actorPtr = &actorID

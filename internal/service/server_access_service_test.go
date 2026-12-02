@@ -224,7 +224,7 @@ func TestServerAccessExportExcelGenerationAndSignatureRule(t *testing.T) {
 		"A9":  "Rentang Tanggal",
 		"F9":  "Tanggal Cetak",
 		"A10": "Lokasi Ruangan",
-		"C10": ": Ruang Server Utama RS Citra Husada",
+		"C10": ": Ruang Server RS Citra Husada",
 		"F10": "Jumlah Data",
 		"H10": ": 2 Aktivitas Akses",
 	}

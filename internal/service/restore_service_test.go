@@ -2,11 +2,19 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"server-room-auth/internal/config"
+	"server-room-auth/internal/model"
+	"server-room-auth/internal/repository"
+
 	"github.com/google/uuid"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 func TestRestoreHistory_NilSafe(t *testing.T) {
@@ -118,5 +126,108 @@ func TestRestoreConcurrencyLock(t *testing.T) {
 	validScript := BackupFileSignature + "\nTRUNCATE TABLE \"users\" RESTART IDENTITY CASCADE;\n"
 	if _, err := svc.ImportDatabaseSQL(uuid.New(), "backup.sql", []byte(validScript)); !errors.Is(err, ErrRestoreInProgress) {
 		t.Errorf("Import paralel saat mutex terkunci harus ditolak dengan ErrRestoreInProgress, didapat: %v", err)
+	}
+}
+
+func TestRestoreSafeStatement_AllowsWordsInsideStringLiterals(t *testing.T) {
+	// Kata seperti "copy " atau "drop table" di dalam isi kolom teks catatan user tidak boleh ditolak (anti false-positive)
+	safeStmts := []string{
+		`INSERT INTO "helpdesk_ticket_histories" ("id", "notes") VALUES ('1', 'Sudah saya copy file konfigurasi dan hardcopy log') ON CONFLICT DO NOTHING`,
+		`INSERT INTO "helpdesk_tickets" ("id", "description") VALUES ('2', E'Cek catatan: copy data\ndari restore_histories backup') ON CONFLICT DO NOTHING`,
+	}
+	for _, stmt := range safeStmts {
+		if !isSafeRestoreStatement(stmt) {
+			t.Errorf("Statement valid dengan kata di dalam string literal seharusnya diizinkan: %s", stmt)
+		}
+	}
+
+	// Perintah berbahaya di luar string literal tetap wajib ditolak
+	unsafeStmts := []string{
+		`INSERT INTO "restore_histories" ("id") VALUES ('1')`,
+		`TRUNCATE TABLE "restore_histories" CASCADE`,
+		`COPY users TO '/tmp/x'`,
+		`DROP TABLE users`,
+	}
+	for _, stmt := range unsafeStmts {
+		if isSafeRestoreStatement(stmt) {
+			t.Errorf("Statement berbahaya seharusnya ditolak: %s", stmt)
+		}
+	}
+}
+
+func TestRestoreExportImport_LiveRoundTripCompleteness(t *testing.T) {
+	config.LoadConfig()
+	cfg := config.AppConfig
+	dsn := fmt.Sprintf("host=%s user=%s password=%s dbname=%s port=%s sslmode=disable TimeZone=Asia/Jakarta connect_timeout=2",
+		cfg.DBHost, cfg.DBUser, cfg.DBPassword, cfg.DBName, cfg.DBPort)
+
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Skipf("melewati test round-trip PostgreSQL (database tidak terjangkau): %v", err)
+	}
+
+	repo := repository.NewRestoreRepository(db)
+	svc := NewRestoreService(repo, nil)
+
+	// Catat jumlah baris seluruh 13 tabel operasional sebelum Export
+	beforeCounts := make(map[string]int64, len(restoreOperationalTables))
+	for _, tbl := range restoreOperationalTables {
+		if !db.Migrator().HasTable(tbl) {
+			t.Fatalf("tabel operasional %q belum ada di database", tbl)
+		}
+		var cnt int64
+		if err := db.Table(tbl).Count(&cnt).Error; err != nil {
+			t.Fatalf("gagal hitung baris awal tabel %s: %v", tbl, err)
+		}
+		beforeCounts[tbl] = cnt
+	}
+
+	var beforeHistIDs []uuid.UUID
+	db.Model(&model.RestoreHistory{}).Pluck("id", &beforeHistIDs)
+	beforeHistSet := make(map[uuid.UUID]bool, len(beforeHistIDs))
+	for _, id := range beforeHistIDs {
+		beforeHistSet[id] = true
+	}
+
+	// Bersihkan riwayat uji test dari restore_histories setelah selesai agar DB lokal tetap bersih
+	t.Cleanup(func() {
+		var afterIDs []uuid.UUID
+		db.Model(&model.RestoreHistory{}).Pluck("id", &afterIDs)
+		var toDelete []uuid.UUID
+		for _, id := range afterIDs {
+			if !beforeHistSet[id] {
+				toDelete = append(toDelete, id)
+			}
+		}
+		if len(toDelete) > 0 {
+			db.Where("id IN ?", toDelete).Delete(&model.RestoreHistory{})
+		}
+	})
+
+	// 1. Jalankan Export full SQL
+	sqlBytes, fileName, err := svc.ExportDatabaseSQL(uuid.Nil)
+	if err != nil {
+		t.Fatalf("ExportDatabaseSQL gagal: %v", err)
+	}
+	if len(sqlBytes) == 0 {
+		t.Fatalf("hasil ExportDatabaseSQL kosong")
+	}
+
+	// 2. Jalankan Import kembali hasil Export tersebut (Clean Atomic Snapshot Restore)
+	if _, err := svc.ImportDatabaseSQL(uuid.Nil, fileName, sqlBytes); err != nil {
+		t.Fatalf("ImportDatabaseSQL gagal pada round-trip: %v", err)
+	}
+
+	// 3. Verifikasi seluruh 13 tabel memiliki jumlah baris 100% identik (nol data tertinggal)
+	for _, tbl := range restoreOperationalTables {
+		var afterCnt int64
+		if err := db.Table(tbl).Count(&afterCnt).Error; err != nil {
+			t.Fatalf("gagal hitung baris akhir tabel %s: %v", tbl, err)
+		}
+		if afterCnt != beforeCounts[tbl] {
+			t.Errorf("tabel %s tidak identik setelah round-trip: sebelum=%d, sesudah=%d", tbl, beforeCounts[tbl], afterCnt)
+		}
 	}
 }

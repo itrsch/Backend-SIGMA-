@@ -257,7 +257,14 @@ func (s *MQTTSubscriber) markDeviceOnline(now time.Time) {
 	}
 }
 
-// Periksa apakah perangkat IoT melewati batas offline 30 detik dan catat 1x per kejadian putus
+var analogSensorNames = []string{
+	"Suhu Ruang Server",
+	"Suhu Rak Server",
+	"Kelembapan Ruang Server",
+	"Kelembapan Rak Server",
+}
+
+// Periksa apakah perangkat IoT (atau probe analog individual) melewati batas offline 30 detik
 func (s *MQTTSubscriber) CheckOfflineWatchdog(now time.Time) bool {
 	if s.sensorService == nil {
 		return false
@@ -266,19 +273,87 @@ func (s *MQTTSubscriber) CheckOfflineWatchdog(now time.Time) bool {
 	if lastHB.IsZero() {
 		return false
 	}
-	if now.Sub(lastHB) <= DeviceOfflineTimeout {
+
+	// Kasus 1: Seluruh perangkat ESP32-S3 terputus > 30 detik
+	if now.Sub(lastHB) > DeviceOfflineTimeout {
+		s.stateMu.Lock()
+		if s.offlineRecorded {
+			s.stateMu.Unlock()
+			return false
+		}
+		s.offlineRecorded = true
+		s.stateMu.Unlock()
+
+		s.triggerDeviceOffline(now)
+		return true
+	}
+
+	// Kasus 2: ESP32-S3 online, tetapi probe sensor analog tertentu (SHT31) berhenti mengirim data (null) > 30 detik
+	if s.sensorRepo != nil {
+		for _, name := range analogSensorNames {
+			live, exists := s.sensorService.GetLiveReading(name)
+			if !exists || now.Sub(live.UpdatedAt) <= DeviceOfflineTimeout {
+				continue
+			}
+			if sensor, err := s.sensorRepo.GetSensorByName(name); err == nil && sensor != nil {
+				if s.persistSingleSensorOffline(*sensor, now) {
+					log.Printf("[MQTT OFFLINE] Probe sensor '%s' tidak mengirim data > %v, tercatat offline", sensor.SensorName, DeviceOfflineTimeout)
+				}
+			}
+		}
+	}
+
+	return false
+}
+
+// Cek apakah sensor boleh dicatat Offline (mencegah 2 baris Offline bersebelahan di Riwayat Sensor)
+func (s *MQTTSubscriber) shouldRecordOffline(sensorID uuid.UUID) bool {
+	s.stateMu.Lock()
+	prevStatus, exists := s.sensorStatus[sensorID]
+	s.stateMu.Unlock()
+
+	if !exists && s.sensorRepo != nil {
+		if latestLevel, err := s.sensorRepo.GetLatestAlarmLevel(sensorID); err == nil {
+			prevStatus = latestLevel
+			s.stateMu.Lock()
+			s.sensorStatus[sensorID] = prevStatus
+			s.stateMu.Unlock()
+		}
+	}
+
+	return prevStatus != model.DeviceStatusOffline
+}
+
+// Simpan 1 baris riwayat Offline untuk 1 sensor secara idempoten (skip bila status terakhir sudah Offline)
+func (s *MQTTSubscriber) persistSingleSensorOffline(sensor model.Sensor, now time.Time) bool {
+	if !s.shouldRecordOffline(sensor.ID) {
+		return false
+	}
+
+	tel := model.SensorTelemetry{
+		ID:          uuid.New(),
+		SensorID:    sensor.ID,
+		SensorValue: 0,
+		RecordedAt:  now,
+	}
+	alarm := model.Alarm{
+		ID:                uuid.New(),
+		SensorID:          sensor.ID,
+		SensorTelemetryID: tel.ID,
+		AlarmLevel:        model.DeviceStatusOffline,
+		Message:           utils.GetDeviceStatusTelemetryMessage(sensor.SensorName, model.DeviceStatusOffline, false),
+		Status:            model.AlarmStatusAktif,
+		TriggeredAt:       now,
+	}
+	if err := s.sensorRepo.SaveTelemetryAndAlarmTransaction(&tel, &alarm); err != nil {
+		log.Printf("[MQTT ERROR] Gagal mencatat status offline sensor '%s': %v", sensor.SensorName, err)
 		return false
 	}
 
 	s.stateMu.Lock()
-	if s.offlineRecorded {
-		s.stateMu.Unlock()
-		return false
-	}
-	s.offlineRecorded = true
+	s.sensorStatus[sensor.ID] = model.DeviceStatusOffline
+	s.lastSavedTime[sensor.ID] = now
 	s.stateMu.Unlock()
-
-	s.triggerDeviceOffline(now)
 	return true
 }
 
@@ -291,7 +366,7 @@ func (s *MQTTSubscriber) triggerDeviceOffline(now time.Time) {
 	s.persistOfflineRecords(now)
 }
 
-// Simpan 1 baris riwayat telemetri & alarm Offline untuk setiap sensor agar tercatat di Riwayat Sensor dan Report
+// Simpan 1 baris riwayat telemetri & alarm Offline untuk setiap sensor yang belum berstatus Offline
 func (s *MQTTSubscriber) persistOfflineRecords(now time.Time) {
 	if s.sensorRepo == nil {
 		return
@@ -303,29 +378,14 @@ func (s *MQTTSubscriber) persistOfflineRecords(now time.Time) {
 
 	recorded := 0
 	for _, sensor := range sensors {
-		tel := model.SensorTelemetry{
-			ID:          uuid.New(),
-			SensorID:    sensor.ID,
-			SensorValue: 0,
-			RecordedAt:  now,
+		if s.persistSingleSensorOffline(sensor, now) {
+			recorded++
 		}
-		alarm := model.Alarm{
-			ID:                uuid.New(),
-			SensorID:          sensor.ID,
-			SensorTelemetryID: tel.ID,
-			AlarmLevel:        model.DeviceStatusOffline,
-			Message:           utils.GetDeviceStatusTelemetryMessage(sensor.SensorName, model.DeviceStatusOffline, false),
-			Status:            model.AlarmStatusAktif,
-			TriggeredAt:       now,
-		}
-		if err := s.sensorRepo.SaveTelemetryAndAlarmTransaction(&tel, &alarm); err != nil {
-			log.Printf("[MQTT ERROR] Gagal mencatat status offline sensor '%s': %v", sensor.SensorName, err)
-			continue
-		}
-		recorded++
 	}
 
-	log.Printf("[MQTT OFFLINE] Perangkat IoT tidak mengirim data > %v, tercatat offline untuk %d sensor", DeviceOfflineTimeout, recorded)
+	if recorded > 0 {
+		log.Printf("[MQTT OFFLINE] Perangkat IoT tidak mengirim data > %v, tercatat offline untuk %d sensor", DeviceOfflineTimeout, recorded)
+	}
 }
 
 // Handler telemetri rutin
@@ -666,7 +726,7 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 		return
 	}
 
-	// Aturan 3: Pemulihan kembali ke kondisi Normal
+	// Aturan 3: Pemulihan kembali ke kondisi Normal (termasuk dari Offline -> Online Normal)
 	if currentStatus == model.SeverityNormal && prevStatus != model.SeverityNormal {
 		telemetry := model.SensorTelemetry{
 			ID:          uuid.New(),
@@ -675,7 +735,8 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 			RecordedAt:  now,
 		}
 
-		recMsg := utils.GetNormalTelemetryMessage(sensor.SensorName, true)
+		isFromOffline := prevStatus == model.DeviceStatusOffline
+		recMsg := utils.GetNormalTelemetryMessage(sensor.SensorName, !isFromOffline)
 		recAlarm := model.Alarm{
 			ID:                uuid.New(),
 			SensorID:          sensor.ID,
@@ -699,10 +760,13 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 		log.Printf("[PEMULIHAN NORMAL] Sensor '%s' pulih ke Normal dari '%s' (nilai: %.2f)",
 			sensor.SensorName, prevStatus, val)
 
-		// Kirim notifikasi pemulihan normal instan ke Telegram & Web (selaras tanpa spam normal 4 jam)
-		go telegram.SendSensorRecoveryAlert(sensor.SensorName, val, s.getSensorUnit(sensor))
-		if s.notificationService != nil {
-			s.notificationService.NotifySensorStatus(sensor, model.SeverityNormal, recMsg, now)
+		// Kirim notifikasi pemulihan ke Telegram & Web khusus dari bahaya (Peringatan/Kritis),
+		// agar tidak membanjiri 10 pesan sekaligus saat perangkat ESP32 kembali online dari Offline.
+		if !isFromOffline {
+			go telegram.SendSensorRecoveryAlert(sensor.SensorName, val, s.getSensorUnit(sensor))
+			if s.notificationService != nil {
+				s.notificationService.NotifySensorStatus(sensor, model.SeverityNormal, recMsg, now)
+			}
 		}
 		return
 	}

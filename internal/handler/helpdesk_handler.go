@@ -102,7 +102,16 @@ func (h *HelpdeskHandler) GetTicketDetail(c *gin.Context) {
 	}
 
 	id := c.Param("id")
-	ticket, err := h.helpdeskService.GetTicketDetail(id)
+	var viewerID uuid.UUID
+	if uidStr, exists := c.Get("user_id"); exists {
+		if str, ok := uidStr.(string); ok {
+			if parsed, err := uuid.Parse(str); err == nil {
+				viewerID = parsed
+			}
+		}
+	}
+
+	ticket, err := h.helpdeskService.GetTicketDetail(id, viewerID)
 	if err != nil {
 		response.Error(c, http.StatusNotFound, err.Error(), "ERR_TICKET_NOT_FOUND", "")
 		return

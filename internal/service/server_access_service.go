@@ -675,7 +675,7 @@ func (s *ServerAccessService) generateServerAccessExcel(records []model.ServerAc
 	_ = f.SetCellStyle(sheetName, "A10", "B10", metaLabelStyle)
 
 	_ = f.MergeCell(sheetName, "C10", "E10")
-	_ = f.SetCellValue(sheetName, "C10", ": Ruang Server Utama RS Citra Husada")
+	_ = f.SetCellValue(sheetName, "C10", ": Ruang Server RS Citra Husada")
 	_ = f.SetCellStyle(sheetName, "C10", "E10", metaValStyle)
 
 	_ = f.MergeCell(sheetName, "F10", "G10")

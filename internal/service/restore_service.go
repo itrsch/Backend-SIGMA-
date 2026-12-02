@@ -157,7 +157,7 @@ func (s *RestoreService) GetRestoreHistory(page, limit int) (*RestoreHistoryPagi
 	}, nil
 }
 
-// ExportDatabaseSQL melakukan full backup 10 tabel operasional ke berkas .sql standar PostgreSQL
+// ExportDatabaseSQL melakukan full backup 13 tabel operasional ke berkas .sql standar PostgreSQL
 func (s *RestoreService) ExportDatabaseSQL(userID uuid.UUID) ([]byte, string, error) {
 	if s.repo == nil || s.repo.GetDB() == nil {
 		return nil, "", ErrRestoreDBUnavailable
@@ -554,11 +554,58 @@ func splitSQLStatements(sqlText string) []string {
 	return statements
 }
 
+// stripSQLStringLiterals menghapus isi literal string '...' dan E'...' agar validasi SQL tidak salah mendeteksi kata dalam data catatan user
+func stripSQLStringLiterals(stmt string) string {
+	var out strings.Builder
+	out.Grow(len(stmt))
+
+	inSingleQuote := false
+	inEscapeString := false
+	n := len(stmt)
+
+	for i := 0; i < n; i++ {
+		ch := stmt[i]
+		if !inSingleQuote {
+			if (ch == 'E' || ch == 'e') && i+1 < n && stmt[i+1] == '\'' {
+				inSingleQuote = true
+				inEscapeString = true
+				out.WriteString("''")
+				i++
+				continue
+			}
+			if ch == '\'' {
+				inSingleQuote = true
+				inEscapeString = false
+				out.WriteString("''")
+				continue
+			}
+			out.WriteByte(ch)
+			continue
+		}
+
+		if inEscapeString && ch == '\\' && i+1 < n {
+			i++
+			continue
+		}
+		if ch == '\'' {
+			if i+1 < n && stmt[i+1] == '\'' {
+				i++
+				continue
+			}
+			inSingleQuote = false
+			inEscapeString = false
+		}
+	}
+
+	return out.String()
+}
+
 // isSafeRestoreStatement memastikan hanya perintah TRUNCATE TABLE dan INSERT INTO resmi yang dieksekusi saat restore
 func isSafeRestoreStatement(stmt string) bool {
-	upper := strings.ToUpper(strings.TrimSpace(stmt))
+	stripped := stripSQLStringLiterals(stmt)
+	upper := strings.ToUpper(strings.TrimSpace(stripped))
 	if strings.HasPrefix(upper, "TRUNCATE TABLE ") || strings.HasPrefix(upper, "INSERT INTO ") {
-		// Tolak perintah destruktif berbahaya atau modifikasi tabel audit restore_histories
+		// Tolak perintah destruktif berbahaya atau modifikasi tabel audit restore_histories (di luar isi string literal)
 		forbidden := []string{
 			"DROP DATABASE",
 			"DROP TABLE",

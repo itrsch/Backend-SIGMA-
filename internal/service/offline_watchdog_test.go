@@ -3,6 +3,10 @@ package service
 import (
 	"testing"
 	"time"
+
+	"server-room-auth/internal/model"
+
+	"github.com/google/uuid"
 )
 
 func TestSensorService_IsDeviceOnline_30SecondTimeout(t *testing.T) {
@@ -100,5 +104,27 @@ func TestIsEventOnlySensorType(t *testing.T) {
 		if !isEventOnlySensorType(st) {
 			t.Errorf("sensor biner/event %q harus dianggap event-only", st)
 		}
+	}
+}
+
+func TestShouldRecordOffline_PreventsConsecutiveDuplicateOffline(t *testing.T) {
+	sub := NewMQTTSubscriber(nil, NewSensorService(nil))
+	sensorID := uuid.New()
+
+	// Awalnya belum Offline -> boleh dicatat Offline
+	if !sub.shouldRecordOffline(sensorID) {
+		t.Fatalf("sensor yang belum berstatus Offline harus boleh dicatat Offline")
+	}
+
+	// Setelah status tercatat Offline -> wajib ditolak agar tidak ada 2 baris Offline bersebelahan
+	sub.sensorStatus[sensorID] = model.DeviceStatusOffline
+	if sub.shouldRecordOffline(sensorID) {
+		t.Fatalf("sensor yang status terakhirnya sudah Offline tidak boleh dicatat Offline lagi")
+	}
+
+	// Setelah sensor pulih kembali ke Normal -> baru boleh dicatat Offline lagi pada pemutusan berikutnya
+	sub.sensorStatus[sensorID] = model.SeverityNormal
+	if !sub.shouldRecordOffline(sensorID) {
+		t.Fatalf("sensor yang sudah pulih Normal harus boleh dicatat Offline lagi jika putus kembali")
 	}
 }

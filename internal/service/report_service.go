@@ -1042,7 +1042,7 @@ func (s *ReportService) generateReportPNG(stats *ReportStatisticsResponse, senso
 	drawText(canvas, "Distribusi Tiket Insiden per Sensor", cardX+88, card1Y+44, fonts.cardTitle, textPrimary)
 	drawText(canvas, "Persentase dan jumlah tiket insiden berdasarkan rentang waktu yang dipilih.", cardX+88, card1Y+66, fonts.cardSub, textMuted)
 
-	// Palet & Nama Ringkas Bersih Sesuai UI Kartu Presentasi
+	// Palet & Nama Kanonis Lengkap 10 Sensor (100% seragam dengan API JSON & Ekspor Excel)
 	type sensorLegendDef struct {
 		Code  string
 		Name  string
@@ -1054,12 +1054,12 @@ func (s *ReportService) generateReportPNG(stats *ReportStatisticsResponse, senso
 		{Code: "SHU-02", Name: "Suhu Rak Server", Color: color.RGBA{16, 185, 129, 255}},        // #10B981 (Emerald)
 		{Code: "HUM-01", Name: "Kelembapan Ruang Server", Color: color.RGBA{245, 158, 11, 255}}, // #F59E0B (Amber)
 		{Code: "HUM-02", Name: "Kelembapan Rak Server", Color: color.RGBA{139, 92, 246, 255}},  // #8B5CF6 (Purple)
-		{Code: "SMK-01", Name: "Asap", Color: color.RGBA{239, 68, 68, 255}},                    // #EF4444 (Rose)
-		{Code: "DOOR-01", Name: "Pintu", Color: color.RGBA{6, 182, 212, 255}},                  // #06B6D4 (Cyan)
-		{Code: "MOV-01", Name: "Gerakan", Color: color.RGBA{20, 184, 166, 255}},                // #14B8A6 (Teal)
-		{Code: "VBR-01", Name: "Getaran Plafon", Color: color.RGBA{249, 115, 22, 255}},         // #F97316 (Orange)
-		{Code: "VBR-02", Name: "Getaran Rak", Color: color.RGBA{236, 72, 153, 255}},            // #EC4899 (Pink)
-		{Code: "LEAK-01", Name: "Kebocoran", Color: color.RGBA{168, 85, 247, 255}},             // #A855F7 (Violet)
+		{Code: "SMK-01", Name: "Deteksi Asap", Color: color.RGBA{239, 68, 68, 255}},            // #EF4444 (Rose)
+		{Code: "DOOR-01", Name: "Pintu Ruang Server", Color: color.RGBA{6, 182, 212, 255}},     // #06B6D4 (Cyan)
+		{Code: "VBR-01", Name: "Deteksi Getaran Plafon", Color: color.RGBA{249, 115, 22, 255}}, // #F97316 (Orange)
+		{Code: "VBR-02", Name: "Deteksi Getaran Rak", Color: color.RGBA{236, 72, 153, 255}},    // #EC4899 (Pink)
+		{Code: "LEAK-01", Name: "Deteksi Kebocoran Air", Color: color.RGBA{168, 85, 247, 255}}, // #A855F7 (Violet)
+		{Code: "MOV-01", Name: "Deteksi Gerakan", Color: color.RGBA{20, 184, 166, 255}},        // #14B8A6 (Teal)
 	}
 
 	// Bangun Irisan Donat & Daftar Item Sensor Terurut Kanonis
