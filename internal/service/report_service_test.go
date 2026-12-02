@@ -3,7 +3,6 @@ package service
 import (
 	"bytes"
 	"image/png"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -110,10 +109,6 @@ func TestReportPNGChartGeneration(t *testing.T) {
 	if bounds.Dx() != 1240 || bounds.Dy() != 1754 {
 		t.Errorf("Dimensi PNG diharapkan 1240x1754 (A4 Portrait), didapat %dx%d", bounds.Dx(), bounds.Dy())
 	}
-
-	// Simpan contoh berkas untuk preview visual
-	previewPath := "C:/Users/khayr/.gemini/antigravity/brain/b7a4297f-9cd1-4eb8-9efd-6fb8b1d33e35/report_portrait_preview.png"
-	_ = os.WriteFile(previewPath, pngBytes, 0644)
 }
 
 func TestReportXLSXGeneration(t *testing.T) {
@@ -172,8 +167,4 @@ func TestReportXLSXGeneration(t *testing.T) {
 	if !bytes.Contains(xlsxBytes, []byte("xl/charts/chart1.xml")) || !bytes.Contains(xlsxBytes, []byte("xl/charts/chart2.xml")) {
 		t.Errorf("Objek grafik bulat native Excel (chart1.xml & chart2.xml) wajib terbentuk di dalam berkas XLSX")
 	}
-
-	// Simpan contoh berkas XLSX untuk inspeksi visual
-	previewXLSXPath := "C:/Users/khayr/.gemini/antigravity/brain/b7a4297f-9cd1-4eb8-9efd-6fb8b1d33e35/report_preview.xlsx"
-	_ = os.WriteFile(previewXLSXPath, xlsxBytes, 0644)
 }

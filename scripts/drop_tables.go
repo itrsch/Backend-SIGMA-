@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"os"
 
 	"server-room-auth/internal/config"
 	"server-room-auth/internal/model"
@@ -12,6 +13,10 @@ import (
 )
 
 func main() {
+	if os.Getenv("CONFIRM_DROP_TABLES") != "YES" {
+		log.Fatal("DIBATALKAN: Setel environment CONFIRM_DROP_TABLES=YES untuk mengonfirmasi penghapusan seluruh tabel database.")
+	}
+
 	config.LoadConfig()
 	database.InitDB()
 
