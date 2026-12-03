@@ -94,6 +94,10 @@ func EnsureIndexes() {
 	DB.Exec("CREATE INDEX IF NOT EXISTS idx_notif_created_at ON notifications (created_at DESC);")
 	DB.Exec("CREATE INDEX IF NOT EXISTS idx_notif_cat_scope_created ON notifications (category, target_scope, created_at DESC);")
 	DB.Exec("CREATE INDEX IF NOT EXISTS idx_notif_reads_user_id ON notification_reads (user_id);")
+	DB.Exec("CREATE INDEX IF NOT EXISTS idx_server_accesses_user_status ON server_accesses (user_id, status);")
+	if DB.Dialector != nil && DB.Dialector.Name() == "postgres" {
+		DB.Exec("ALTER TABLE server_accesses ALTER COLUMN entry_time DROP NOT NULL;")
+	}
 }
 
 // ResetTransactionalTables membersihkan seluruh tabel transaksional dengan mematuhi

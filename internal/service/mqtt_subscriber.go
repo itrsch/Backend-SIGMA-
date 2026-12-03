@@ -21,20 +21,22 @@ import (
 )
 
 type MQTTSubscriber struct {
-	sensorRepo          *repository.SensorRepository
-	sensorService       *SensorService
-	notificationService *NotificationService
-	client              mqtt.Client
-	stateMu             sync.Mutex
-	lastSavedTime       map[uuid.UUID]time.Time
-	sensorStatus        map[uuid.UUID]string
-	saveInterval        time.Duration
-	anomalyInterval     time.Duration
-	lastMotionState     string
-	offlineRecorded     bool
-	stopWatchdog        chan struct{}
-	stopOnce            sync.Once
-	onOfflineHook       func(now time.Time)
+	sensorRepo           *repository.SensorRepository
+	sensorService        *SensorService
+	notificationService  *NotificationService
+	client               mqtt.Client
+	stateMu              sync.Mutex
+	lastSavedTime        map[uuid.UUID]time.Time
+	sensorStatus         map[uuid.UUID]string
+	pendingRecoverySince map[uuid.UUID]time.Time
+	saveInterval         time.Duration
+	anomalyInterval      time.Duration
+	recoveryDwell        time.Duration
+	lastMotionState      string
+	offlineRecorded      bool
+	stopWatchdog         chan struct{}
+	stopOnce             sync.Once
+	onOfflineHook        func(now time.Time)
 }
 
 // Pasang layanan notifikasi web pada MQTT subscriber
@@ -67,15 +69,25 @@ func NewMQTTSubscriber(sensorRepo *repository.SensorRepository, sensorService *S
 		}
 	}
 
+	// Durasi konfirmasi pemulihan sensor analog sebelum dinyatakan Normal (default 2 menit)
+	recoveryDwell := time.Duration(model.SensorRecoveryDwellSeconds) * time.Second
+	if customDwellSec := os.Getenv("SENSOR_RECOVERY_DWELL_SECONDS"); customDwellSec != "" {
+		if sec, err := strconv.Atoi(customDwellSec); err == nil && sec >= 0 {
+			recoveryDwell = time.Duration(sec) * time.Second
+		}
+	}
+
 	return &MQTTSubscriber{
-		sensorRepo:      sensorRepo,
-		sensorService:   sensorService,
-		lastSavedTime:   make(map[uuid.UUID]time.Time),
-		sensorStatus:    make(map[uuid.UUID]string),
-		saveInterval:    interval,
-		anomalyInterval: anomalyInterval,
-		lastMotionState: "STANDBY",
-		stopWatchdog:    make(chan struct{}),
+		sensorRepo:           sensorRepo,
+		sensorService:        sensorService,
+		lastSavedTime:        make(map[uuid.UUID]time.Time),
+		sensorStatus:         make(map[uuid.UUID]string),
+		pendingRecoverySince: make(map[uuid.UUID]time.Time),
+		saveInterval:         interval,
+		anomalyInterval:      anomalyInterval,
+		recoveryDwell:        recoveryDwell,
+		lastMotionState:      "STANDBY",
+		stopWatchdog:         make(chan struct{}),
 	}
 }
 
@@ -353,6 +365,7 @@ func (s *MQTTSubscriber) persistSingleSensorOffline(sensor model.Sensor, now tim
 	s.stateMu.Lock()
 	s.sensorStatus[sensor.ID] = model.DeviceStatusOffline
 	s.lastSavedTime[sensor.ID] = now
+	delete(s.pendingRecoverySince, sensor.ID)
 	s.stateMu.Unlock()
 	return true
 }
@@ -549,14 +562,49 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 	}
 }
 
-// Evaluasi nilai dan durasi sensor berdasarkan konfigurasi database atau aturan standar
-func (s *MQTTSubscriber) evaluateSensorStatus(sensor *model.Sensor, val float64, dur float64) (string, float64, float64) {
+// Evaluasi nilai dan durasi sensor dengan hysteresis deadband untuk mencegah flapping
+func (s *MQTTSubscriber) evaluateSensorStatusWithHysteresis(sensor *model.Sensor, val float64, dur float64, prevStatus string) (string, float64, float64) {
 	if s.sensorRepo != nil {
 		if configs, err := s.sensorRepo.GetConfigurationsBySensorID(sensor.ID.String()); err == nil && len(configs) > 0 {
-			return EvaluateSensorWithConfigs(sensor.SensorType, val, dur, configs)
+			return EvaluateSensorWithHysteresis(sensor.SensorType, val, dur, configs, prevStatus)
 		}
 	}
-	return EvaluateSensorWithConfigs(sensor.SensorType, val, dur, nil)
+	return EvaluateSensorWithHysteresis(sensor.SensorType, val, dur, nil, prevStatus)
+}
+
+// Konfirmasi stabilitas pemulihan sensor analog selama durasi dwell sebelum dinyatakan Normal
+func (s *MQTTSubscriber) shouldConfirmAnalogRecovery(sensorID uuid.UUID, sensorType, prevStatus, currentStatus string, now time.Time) bool {
+	if sensorType != "Suhu" && sensorType != "Kelembapan" {
+		return true
+	}
+
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+
+	if s.pendingRecoverySince == nil {
+		s.pendingRecoverySince = make(map[uuid.UUID]time.Time)
+	}
+
+	if currentStatus == model.SeverityNormal && (prevStatus == model.SeverityPeringatan || prevStatus == model.SeverityKritis) {
+		if s.recoveryDwell <= 0 {
+			delete(s.pendingRecoverySince, sensorID)
+			return true
+		}
+		since, exists := s.pendingRecoverySince[sensorID]
+		if !exists {
+			s.pendingRecoverySince[sensorID] = now
+			return false
+		}
+		if now.Sub(since) < s.recoveryDwell {
+			return false
+		}
+		delete(s.pendingRecoverySince, sensorID)
+		return true
+	}
+
+	// Reset timer pemulihan jika kondisi kembali keluar dari zona aman
+	delete(s.pendingRecoverySince, sensorID)
+	return true
 }
 
 // Ambil satuan sensor untuk pesan alert
@@ -592,11 +640,6 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 		s.sensorService.SuppressMaintenanceSensor(sensor.SensorName, now)
 	}
 
-	currentStatus, minThresh, maxThresh := s.evaluateSensorStatus(sensor, val, dur)
-	if isMaintenance {
-		currentStatus = model.SeverityNormal
-	}
-
 	s.stateMu.Lock()
 	prevStatus, statusExists := s.sensorStatus[sensor.ID]
 	if !statusExists {
@@ -618,6 +661,16 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 		}
 	}
 	s.stateMu.Unlock()
+
+	currentStatus, minThresh, maxThresh := s.evaluateSensorStatusWithHysteresis(sensor, val, dur, prevStatus)
+	if isMaintenance {
+		currentStatus = model.SeverityNormal
+	}
+
+	// Tahan transisi pemulihan Normal untuk sensor analog sampai stabil melewati dwell time
+	if !isMaintenance && !s.shouldConfirmAnalogRecovery(sensor.ID, sensor.SensorType, prevStatus, currentStatus, now) {
+		return
+	}
 
 	// Aturan 1: Anomali baru atau pergantian tingkat keparahan
 	if currentStatus != model.SeverityNormal && currentStatus != prevStatus {

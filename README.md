@@ -90,12 +90,6 @@ go run cmd/server/main.go
 ```
 *Server akan berjalan di `http://localhost:8080`. Tabel database, seeder pengguna/sensor, serta Telegram Bot Command Listener otomatis aktif.*
 
-### 4. Reset & Migrasi Ulang Database (Jika Diperlukan)
-Untuk membersihkan data dan me-reset konfigurasi awal:
-```bash
-go run scripts/drop_tables.go
-```
-
 ---
 
 ## 📱 Contoh Tampilan Notifikasi Telegram
@@ -364,19 +358,3 @@ Base URL: `http://localhost:8080`
 
 ---
 
-## 🛡️ Matriks Hak Akses (RBAC)
-
-| Menu / Fitur | Super Admin | IT Support | Engineering | Security | Manajemen | Guest |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Dashboard Status & Sensor** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Manajemen Sensor: Lihat Tabel Data** | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
-| **Riwayat Sensor & Data Monitoring** | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
-| **Ubah Ambang Batas (Threshold)** | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
-| **Alarm / Peringatan** | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| **Manajemen Pengguna: Lihat & Detail** | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
-| **Manajemen Pengguna: Tambah Pengguna** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **Manajemen Pengguna: Ubah Data** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **Manajemen Pengguna: Hapus Pengguna** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **Helpdesk (Lihat & Update Tiket)** | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| **Helpdesk (Buat Tiket Baru & Import)** | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
-| **Audit Log & Access Log Pintu** | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |

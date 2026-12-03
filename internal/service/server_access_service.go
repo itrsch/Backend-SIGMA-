@@ -28,11 +28,12 @@ import (
 var (
 	ErrInvalidAccessPurpose       = errors.New("tujuan kunjungan tidak valid, pilih salah satu dari 10 opsi resmi")
 	ErrNoActiveAccessFound        = errors.New("tidak ditemukan sesi akses ruang server aktif untuk pengguna ini")
+	ErrPurposeAlreadyLocked       = errors.New("tujuan kunjungan sudah terkunci dan tidak dapat diubah hingga sesi selesai")
 	ErrUserNotRegisteredHIK       = errors.New("pengguna dari mesin HIKVision tidak terdaftar di database SIGMA")
 	ErrServerAccessExportXlsxOnly = errors.New("format ekspor tidak didukung, riwayat akses ruang server hanya mendukung format berkas Excel (.xlsx)")
 )
 
-// ServerAccessItemDTO merepresentasikan satu baris riwayat / sesi akses ruang server secara netral
+// ServerAccessItemDTO merepresentasikan satu baris murni riwayat akses ruang server (GET /history)
 type ServerAccessItemDTO struct {
 	ID               uuid.UUID  `json:"id"`
 	UserID           uuid.UUID  `json:"user_id"`
@@ -40,9 +41,26 @@ type ServerAccessItemDTO struct {
 	Role             string     `json:"role"`
 	NIK              string     `json:"nik"`
 	Purpose          *string    `json:"purpose"`
-	EntryTime        time.Time  `json:"entry_time"`
+	EntryTime        *time.Time `json:"entry_time"`
 	ExitTime         *time.Time `json:"exit_time"`
 	VerificationMode string     `json:"verification_mode"`
+	Status           string     `json:"status"`
+}
+
+// ServerAccessActiveDTO merepresentasikan kondisi form Input Tujuan aktif (GET /active & POST /purpose)
+type ServerAccessActiveDTO struct {
+	ID               *uuid.UUID `json:"id"`
+	UserID           uuid.UUID  `json:"user_id"`
+	Name             string     `json:"name"`
+	Role             string     `json:"role"`
+	NIK              string     `json:"nik"`
+	Purpose          *string    `json:"purpose"`
+	EntryTime        *time.Time `json:"entry_time"`
+	ExitTime         *time.Time `json:"exit_time"`
+	ExpiresAt        *time.Time `json:"expires_at"`
+	VerificationMode string     `json:"verification_mode"`
+	Status           *string    `json:"status"`
+	CanSubmitPurpose bool       `json:"can_submit_purpose"`
 }
 
 // HikvisionEventPayload mendukung format JSON universal maupun format native ISAPI AccessControllerEvent HIKVision
@@ -243,26 +261,49 @@ func (s *ServerAccessService) ProcessHikvisionDirectEvent(identifier, fallbackNa
 	return &dto, actionType, nil
 }
 
-// GetActiveAccessForUser mengambil data akses aktif untuk ditampilkan di form Input Tujuan
-func (s *ServerAccessService) GetActiveAccessForUser(userID uuid.UUID) (*ServerAccessItemDTO, error) {
+// GetActiveAccessForUser mengambil status akses aktif atau profil awal siap-input milik pengguna yang login
+func (s *ServerAccessService) GetActiveAccessForUser(userID uuid.UUID) (*ServerAccessActiveDTO, error) {
 	if s.repo == nil {
 		return nil, nil
 	}
 
 	access, err := s.repo.GetActiveAccessByUserID(userID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil
-		}
+	if err == nil && access != nil {
+		dto := mapServerAccessToActiveDTO(access)
+		return &dto, nil
+	}
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
 
-	dto := mapServerAccessToDTO(access)
+	// Belum ada sesi 'Menunggu Masuk' atau 'Sedang Berlangsung' -> kembalikan identitas otomatis user login (siap input tujuan)
+	user, errUser := s.repo.FindUserByID(userID)
+	if errUser != nil {
+		if errors.Is(errUser, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, errUser
+	}
+
+	dto := ServerAccessActiveDTO{
+		ID:               nil,
+		UserID:           user.ID,
+		Name:             user.Nama,
+		Role:             user.Role,
+		NIK:              user.NIK,
+		Purpose:          nil,
+		EntryTime:        nil,
+		ExitTime:         nil,
+		ExpiresAt:        nil,
+		VerificationMode: "",
+		Status:           nil,
+		CanSubmitPurpose: true,
+	}
 	return &dto, nil
 }
 
-// SubmitAccessPurpose menyimpan tujuan kunjungan yang dipilih oleh pengguna
-func (s *ServerAccessService) SubmitAccessPurpose(accessIDStr string, userID uuid.UUID, userRole string, rawPurpose string) (*ServerAccessItemDTO, error) {
+// SubmitAccessPurpose menyimpan tujuan kunjungan (pra-registrasi 30 menit sebelum masuk, atau 1x kelengkapan jika sudah masuk tanpa tujuan)
+func (s *ServerAccessService) SubmitAccessPurpose(accessIDStr string, userID uuid.UUID, userRole string, rawPurpose string) (*ServerAccessActiveDTO, error) {
 	if s.repo == nil {
 		return nil, errors.New("service belum diinisialisasi")
 	}
@@ -272,25 +313,20 @@ func (s *ServerAccessService) SubmitAccessPurpose(accessIDStr string, userID uui
 		return nil, err
 	}
 
-	var accessIDPtr *uuid.UUID
-	if cleanID := strings.TrimSpace(accessIDStr); cleanID != "" {
-		parsedID, errParse := uuid.Parse(cleanID)
-		if errParse != nil {
-			return nil, errors.New("format id akses tidak valid")
-		}
-		accessIDPtr = &parsedID
+	user, err := s.repo.FindUserByID(userID)
+	if err != nil {
+		return nil, errors.New("data pengguna tidak ditemukan")
 	}
 
-	isSuperAdmin := strings.EqualFold(strings.TrimSpace(userRole), model.RoleSuperAdmin)
-	updated, err := s.repo.UpdateAccessPurpose(accessIDPtr, userID, isSuperAdmin, canonicalPurpose)
+	updated, err := s.repo.SubmitPreEntryPurpose(user, canonicalPurpose, time.Now())
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrNoActiveAccessFound
+		if errors.Is(err, repository.ErrPurposeAlreadyLocked) {
+			return nil, ErrPurposeAlreadyLocked
 		}
 		return nil, err
 	}
 
-	dto := mapServerAccessToDTO(updated)
+	dto := mapServerAccessToActiveDTO(updated)
 	return &dto, nil
 }
 
@@ -369,9 +405,49 @@ func mapServerAccessToDTO(a *model.ServerAccess) ServerAccessItemDTO {
 		Role:             role,
 		NIK:              nik,
 		Purpose:          a.Purpose,
-		EntryTime:        a.EntryTime.UTC(),
+		EntryTime:        toUTCTimePtr(a.EntryTime),
 		ExitTime:         toUTCTimePtr(a.ExitTime),
 		VerificationMode: a.VerificationMode,
+		Status:           a.Status,
+	}
+}
+
+func mapServerAccessToActiveDTO(a *model.ServerAccess) ServerAccessActiveDTO {
+	name := ""
+	role := ""
+	nik := a.NIK
+
+	if a.User != nil {
+		name = a.User.Nama
+		role = a.User.Role
+		if nik == "" {
+			nik = a.User.NIK
+		}
+	}
+
+	idCopy := a.ID
+	var statusPtr *string
+	if strings.TrimSpace(a.Status) != "" {
+		st := a.Status
+		statusPtr = &st
+	}
+
+	hasPurpose := a.Purpose != nil && strings.TrimSpace(*a.Purpose) != ""
+	canSubmit := a.Status == model.ServerAccessStatusInProgress && a.ExitTime == nil && !hasPurpose
+
+	return ServerAccessActiveDTO{
+		ID:               &idCopy,
+		UserID:           a.UserID,
+		Name:             name,
+		Role:             role,
+		NIK:              nik,
+		Purpose:          a.Purpose,
+		EntryTime:        toUTCTimePtr(a.EntryTime),
+		ExitTime:         toUTCTimePtr(a.ExitTime),
+		ExpiresAt:        toUTCTimePtr(a.ExpiresAt),
+		VerificationMode: a.VerificationMode,
+		Status:           statusPtr,
+		CanSubmitPurpose: canSubmit,
 	}
 }
 
@@ -749,9 +825,13 @@ func (s *ServerAccessService) generateServerAccessExcel(records []model.ServerAc
 				nik = "-"
 			}
 
-			entryWIB := rec.EntryTime.In(loc)
-			tanggalStr := entryWIB.Format("02/01/2006")
-			jamMasukStr := entryWIB.Format("15:04") + " WIB"
+			tanggalStr := "-"
+			jamMasukStr := "-"
+			if rec.EntryTime != nil {
+				entryWIB := rec.EntryTime.In(loc)
+				tanggalStr = entryWIB.Format("02/01/2006")
+				jamMasukStr = entryWIB.Format("15:04") + " WIB"
+			}
 			jamKeluarStr := "-"
 			hasExited := false
 

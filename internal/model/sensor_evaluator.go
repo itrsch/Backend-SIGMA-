@@ -1,6 +1,139 @@
 package model
 
-import "sort"
+import (
+	"math"
+	"sort"
+)
+
+// Evaluasi status kondisi sensor dengan hysteresis (deadband) khusus sensor analog
+// untuk mencegah flapping saat nilai berosilasi tipis di sekitar ambang batas.
+func EvaluateSensorConditionWithHysteresis(sensorType string, val float64, durSec float64, configs []SensorConfiguration, prevStatus string) (string, float64, float64) {
+	rawStatus, rawMin, rawMax := EvaluateSensorCondition(sensorType, val, durSec, configs)
+
+	// Sensor non-analog atau transisi dari Normal/Offline/kosong langsung pakai evaluasi standar (instan)
+	if (sensorType != "Suhu" && sensorType != "Kelembapan") ||
+		(prevStatus != SeverityPeringatan && prevStatus != SeverityKritis) {
+		return rawStatus, rawMin, rawMax
+	}
+
+	// Eskalasi ke Kritis selalu instan tanpa penahanan
+	if rawStatus == SeverityKritis {
+		return rawStatus, rawMin, rawMax
+	}
+
+	if sensorType == "Suhu" {
+		normMin, normMax := 0.0, 26.0
+		warnMin, warnMax := 27.0, 29.0
+		critMin, critMax := 30.0, 100.0
+		for _, c := range configs {
+			switch c.SeverityLevel {
+			case SeverityNormal:
+				normMin, normMax = c.MinThreshold, c.MaxThreshold
+			case SeverityPeringatan:
+				warnMin, warnMax = c.MinThreshold, c.MaxThreshold
+			case SeverityKritis:
+				critMin, critMax = c.MinThreshold, c.MaxThreshold
+			}
+		}
+
+		critBand := clampHysteresisBand(SensorHysteresisTemp, critMin-warnMin)
+		warnBand := clampHysteresisBand(SensorHysteresisTemp, warnMin-normMin)
+
+		if prevStatus == SeverityKritis {
+			if val > critMin-critBand {
+				return SeverityKritis, critMin, critMax
+			}
+			if rawStatus == SeverityPeringatan || val > warnMin-warnBand {
+				return SeverityPeringatan, warnMin, warnMax
+			}
+			return SeverityNormal, normMin, normMax
+		}
+
+		// prevStatus == SeverityPeringatan
+		if rawStatus == SeverityPeringatan || val > warnMin-warnBand {
+			return SeverityPeringatan, warnMin, warnMax
+		}
+		return SeverityNormal, normMin, normMax
+	}
+
+	// Sensor Kelembapan (dua sisi: batas bawah & batas atas)
+	critLow := SensorConfiguration{MinThreshold: 0, MaxThreshold: 29, SeverityLevel: SeverityKritis}
+	warnLow := SensorConfiguration{MinThreshold: 30, MaxThreshold: 39, SeverityLevel: SeverityPeringatan}
+	normCfg := SensorConfiguration{MinThreshold: 40, MaxThreshold: 60, SeverityLevel: SeverityNormal}
+	warnHigh := SensorConfiguration{MinThreshold: 61, MaxThreshold: 70, SeverityLevel: SeverityPeringatan}
+	critHigh := SensorConfiguration{MinThreshold: 71, MaxThreshold: 100, SeverityLevel: SeverityKritis}
+
+	if len(configs) > 0 {
+		sorted := make([]SensorConfiguration, len(configs))
+		copy(sorted, configs)
+		sort.Slice(sorted, func(i, j int) bool {
+			return sorted[i].MinThreshold < sorted[j].MinThreshold
+		})
+
+		var kritisList, warnList []SensorConfiguration
+		hasNorm := false
+		for _, c := range sorted {
+			switch c.SeverityLevel {
+			case SeverityKritis:
+				kritisList = append(kritisList, c)
+			case SeverityPeringatan:
+				warnList = append(warnList, c)
+			case SeverityNormal:
+				normCfg = c
+				hasNorm = true
+			}
+		}
+		if len(kritisList) >= 2 && len(warnList) >= 2 && hasNorm {
+			critLow = kritisList[0]
+			critHigh = kritisList[len(kritisList)-1]
+			warnLow = warnList[0]
+			warnHigh = warnList[len(warnList)-1]
+		}
+	}
+
+	critLowBand := clampHysteresisBand(SensorHysteresisHumidity, normCfg.MinThreshold-warnLow.MinThreshold)
+	critHighBand := clampHysteresisBand(SensorHysteresisHumidity, critHigh.MinThreshold-warnHigh.MinThreshold)
+	warnBand := clampHysteresisBand(SensorHysteresisHumidity, (warnHigh.MinThreshold-normCfg.MinThreshold)/2.0)
+
+	if prevStatus == SeverityKritis {
+		if val < warnLow.MinThreshold+critLowBand {
+			return SeverityKritis, critLow.MinThreshold, critLow.MaxThreshold
+		}
+		if val > critHigh.MinThreshold-critHighBand {
+			return SeverityKritis, critHigh.MinThreshold, critHigh.MaxThreshold
+		}
+		if rawStatus == SeverityPeringatan {
+			return rawStatus, rawMin, rawMax
+		}
+		if val < normCfg.MinThreshold+warnBand {
+			return SeverityPeringatan, warnLow.MinThreshold, warnLow.MaxThreshold
+		}
+		if val > warnHigh.MinThreshold-warnBand {
+			return SeverityPeringatan, warnHigh.MinThreshold, warnHigh.MaxThreshold
+		}
+		return SeverityNormal, normCfg.MinThreshold, normCfg.MaxThreshold
+	}
+
+	// prevStatus == SeverityPeringatan
+	if rawStatus == SeverityPeringatan {
+		return rawStatus, rawMin, rawMax
+	}
+	if val < normCfg.MinThreshold+warnBand {
+		return SeverityPeringatan, warnLow.MinThreshold, warnLow.MaxThreshold
+	}
+	if val > warnHigh.MinThreshold-warnBand {
+		return SeverityPeringatan, warnHigh.MinThreshold, warnHigh.MaxThreshold
+	}
+	return SeverityNormal, normCfg.MinThreshold, normCfg.MaxThreshold
+}
+
+// Batasi deadband agar tidak pernah melebihi setengah lebar rentang ambang batas
+func clampHysteresisBand(target, span float64) float64 {
+	if span <= 0 || target <= 0 {
+		return 0
+	}
+	return math.Min(target, span/2.0)
+}
 
 // Evaluasi status kondisi sensor berdasarkan konfigurasi database atau aturan standar
 func EvaluateSensorCondition(sensorType string, val float64, durSec float64, configs []SensorConfiguration) (string, float64, float64) {

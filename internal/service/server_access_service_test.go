@@ -152,7 +152,7 @@ func TestServerAccessExportExcelGenerationAndSignatureRule(t *testing.T) {
 			UserID:    uuid.New(),
 			NIK:       "0518.02163",
 			Purpose:   &purpose1,
-			EntryTime: entry1,
+			EntryTime: &entry1,
 			ExitTime:  &exit1, // Sesi selesai (Jam Keluar terisi -> TTD wajib disematkan)
 			User: &model.User{
 				Nama: "Rani Ekasari Pratiwi",
@@ -165,7 +165,7 @@ func TestServerAccessExportExcelGenerationAndSignatureRule(t *testing.T) {
 			UserID:    uuid.New(),
 			NIK:       "0715.02124",
 			Purpose:   &purpose2,
-			EntryTime: entry2,
+			EntryTime: &entry2,
 			ExitTime:  nil, // Sesi masih aktif (Jam Keluar kosong -> TTD belum boleh terisi, harus '-')
 			User: &model.User{
 				Nama: "Agung Sunaryo",
@@ -307,6 +307,71 @@ func TestServerAccessExportExcelGenerationAndSignatureRule(t *testing.T) {
 	pics2, _ := f.GetPictures(sheetName, "J15")
 	if len(pics2) != 0 {
 		t.Errorf("Sel J15 TIDAK BOLEH memiliki gambar TTD karena jam keluar belum terisi, didapat %d gambar", len(pics2))
+	}
+}
+
+func TestMapServerAccessToActiveDTO_CanSubmitPurposeStates(t *testing.T) {
+	now := time.Now().UTC()
+	exp := now.Add(30 * time.Minute)
+	purpose := model.PurposeMonitoringServer
+
+	// 1. Menunggu Masuk (sudah isi tujuan) -> terkunci view-only (can_submit_purpose = false)
+	pending := &model.ServerAccess{
+		ID:        uuid.New(),
+		UserID:    uuid.New(),
+		NIK:       "0432.00000",
+		Purpose:   &purpose,
+		EntryTime: nil,
+		ExpiresAt: &exp,
+		Status:    model.ServerAccessStatusPendingEntry,
+	}
+	dtoPending := mapServerAccessToActiveDTO(pending)
+	if dtoPending.CanSubmitPurpose {
+		t.Errorf("status Menunggu Masuk harus terkunci (can_submit_purpose=false)")
+	}
+	if dtoPending.EntryTime != nil {
+		t.Errorf("status Menunggu Masuk wajib memiliki entry_time=nil")
+	}
+
+	// 2. Sedang Berlangsung + sudah punya tujuan -> terkunci view-only
+	inProgLocked := &model.ServerAccess{
+		ID:        uuid.New(),
+		UserID:    uuid.New(),
+		NIK:       "0432.00000",
+		Purpose:   &purpose,
+		EntryTime: &now,
+		Status:    model.ServerAccessStatusInProgress,
+	}
+	if mapServerAccessToActiveDTO(inProgLocked).CanSubmitPurpose {
+		t.Errorf("status Sedang Berlangsung yang sudah punya tujuan harus terkunci")
+	}
+
+	// 3. Sedang Berlangsung + belum punya tujuan (Pilihan A: darurat langsung fingerprint) -> boleh isi 1x
+	inProgFallback := &model.ServerAccess{
+		ID:        uuid.New(),
+		UserID:    uuid.New(),
+		NIK:       "0432.00000",
+		Purpose:   nil,
+		EntryTime: &now,
+		Status:    model.ServerAccessStatusInProgress,
+	}
+	if !mapServerAccessToActiveDTO(inProgFallback).CanSubmitPurpose {
+		t.Errorf("Pilihan A: Sedang Berlangsung tanpa tujuan harus masih bisa isi tujuan 1x (can_submit_purpose=true)")
+	}
+
+	// 4. Selesai -> tidak boleh submit lagi
+	exit := now.Add(10 * time.Minute)
+	completed := &model.ServerAccess{
+		ID:        uuid.New(),
+		UserID:    uuid.New(),
+		NIK:       "0432.00000",
+		Purpose:   nil,
+		EntryTime: &now,
+		ExitTime:  &exit,
+		Status:    model.ServerAccessStatusCompleted,
+	}
+	if mapServerAccessToActiveDTO(completed).CanSubmitPurpose {
+		t.Errorf("status Selesai tidak boleh bisa submit tujuan")
 	}
 }
 

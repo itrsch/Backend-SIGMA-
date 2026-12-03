@@ -550,7 +550,7 @@ func (r *SensorRepository) CheckTelemetryExists(sensorID uuid.UUID, recordedAt t
 	return count > 0, err
 }
 
-// HasActiveServerAccess mengecek apakah saat ini terdapat pengguna di dalam ruang server (sudah fingerprint masuk, belum fingerprint keluar, dan belum melewati batas auto-timeout 8 jam)
+// HasActiveServerAccess mengecek apakah saat ini terdapat pengguna di dalam ruang server (sudah fingerprint masuk, belum fingerprint keluar, dan belum melewati batas auto-timeout 4 jam)
 func (r *SensorRepository) HasActiveServerAccess() bool {
 	if r == nil || r.db == nil {
 		return false
@@ -560,10 +560,13 @@ func (r *SensorRepository) HasActiveServerAccess() bool {
 	maxDuration := time.Duration(model.ServerAccessAutoTimeoutHours) * time.Hour
 	cutoff := now.Add(-maxDuration)
 
-	// Tutup otomatis sesi menggantung yang sudah melewati batas 8 jam
+	// Tutup otomatis sesi menggantung yang sudah melewati batas 4 jam
 	var expiredList []model.ServerAccess
-	if err := r.db.Where("exit_time IS NULL AND entry_time <= ?", cutoff).Find(&expiredList).Error; err == nil && len(expiredList) > 0 {
+	if err := r.db.Where("entry_time IS NOT NULL AND exit_time IS NULL AND entry_time <= ?", cutoff).Find(&expiredList).Error; err == nil && len(expiredList) > 0 {
 		for i := range expiredList {
+			if expiredList[i].EntryTime == nil {
+				continue
+			}
 			autoExit := expiredList[i].EntryTime.Add(maxDuration)
 			expiredList[i].ExitTime = &autoExit
 			expiredList[i].Status = model.ServerAccessStatusCompleted
@@ -572,7 +575,7 @@ func (r *SensorRepository) HasActiveServerAccess() bool {
 	}
 
 	var count int64
-	if err := r.db.Model(&model.ServerAccess{}).Where("exit_time IS NULL AND entry_time > ?", cutoff).Limit(1).Count(&count).Error; err != nil {
+	if err := r.db.Model(&model.ServerAccess{}).Where("entry_time IS NOT NULL AND exit_time IS NULL AND entry_time > ?", cutoff).Limit(1).Count(&count).Error; err != nil {
 		return false
 	}
 	return count > 0

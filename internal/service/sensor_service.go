@@ -145,6 +145,11 @@ func EvaluateSensorWithConfigs(sensorType string, val float64, durSec float64, c
 	return model.EvaluateSensorCondition(sensorType, val, durSec, configs)
 }
 
+// Evaluasi status sensor dengan hysteresis deadband khusus sensor analog
+func EvaluateSensorWithHysteresis(sensorType string, val float64, durSec float64, configs []model.SensorConfiguration, prevStatus string) (string, float64, float64) {
+	return model.EvaluateSensorConditionWithHysteresis(sensorType, val, durSec, configs, prevStatus)
+}
+
 // Batas toleransi ketiadaan data MQTT sebelum perangkat IoT dinyatakan Offline
 const DeviceOfflineTimeout = 30 * time.Second
 

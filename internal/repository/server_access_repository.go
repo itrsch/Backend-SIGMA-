@@ -64,26 +64,39 @@ func (r *ServerAccessRepository) FindUserByID(userID uuid.UUID) (*model.User, er
 	return &user, nil
 }
 
-// ReapExpiredSessions menutup otomatis seluruh sesi akses ruang server yang belum fingerprint keluar lebih dari 8 jam
+var ErrPurposeAlreadyLocked = errors.New("tujuan kunjungan sudah terkunci dan tidak dapat diubah hingga sesi selesai")
+
+// ReapExpiredSessions menutup otomatis pra-registrasi > 30 menit (Kedaluwarsa) dan sesi di dalam ruangan > 4 jam (Selesai)
 func (r *ServerAccessRepository) ReapExpiredSessions(now time.Time) (int64, error) {
 	if r == nil || r.db == nil {
 		return 0, nil
 	}
 
-	maxDuration := time.Duration(model.ServerAccessAutoTimeoutHours) * time.Hour
-	cutoff := now.Add(-maxDuration)
-
-	var expiredList []model.ServerAccess
-	if err := r.db.Where("exit_time IS NULL AND entry_time <= ?", cutoff).Find(&expiredList).Error; err != nil {
-		return 0, err
-	}
-	if len(expiredList) == 0 {
-		return 0, nil
-	}
-
 	var closedCount int64
+	pendingCutoff := now.Add(-time.Duration(model.ServerAccessPendingEntryTTLMinutes) * time.Minute)
+	maxDuration := time.Duration(model.ServerAccessAutoTimeoutHours) * time.Hour
+	inProgressCutoff := now.Add(-maxDuration)
+
 	err := r.db.Transaction(func(tx *gorm.DB) error {
+		// 1. Tutup pra-registrasi 'Menunggu Masuk' yang lewat 30 menit tanpa fingerprint masuk
+		resPending := tx.Model(&model.ServerAccess{}).
+			Where("status = ? AND entry_time IS NULL AND ((expires_at IS NOT NULL AND expires_at <= ?) OR (expires_at IS NULL AND created_at <= ?))",
+				model.ServerAccessStatusPendingEntry, now, pendingCutoff).
+			Update("status", model.ServerAccessStatusExpired)
+		if resPending.Error != nil {
+			return resPending.Error
+		}
+		closedCount += resPending.RowsAffected
+
+		// 2. Tutup sesi 'Sedang Berlangsung' yang lupa fingerprint keluar > 4 jam
+		var expiredList []model.ServerAccess
+		if errFind := tx.Where("entry_time IS NOT NULL AND exit_time IS NULL AND entry_time <= ?", inProgressCutoff).Find(&expiredList).Error; errFind != nil {
+			return errFind
+		}
 		for i := range expiredList {
+			if expiredList[i].EntryTime == nil {
+				continue
+			}
 			autoExit := expiredList[i].EntryTime.Add(maxDuration)
 			expiredList[i].ExitTime = &autoExit
 			expiredList[i].Status = model.ServerAccessStatusCompleted
@@ -97,7 +110,7 @@ func (r *ServerAccessRepository) ReapExpiredSessions(now time.Time) (int64, erro
 	return closedCount, err
 }
 
-// ProcessHikvisionEventTransaction menangani logika 2-fase (Autentikasi 1 = Masuk, Autentikasi 2 = Keluar) secara atomic
+// ProcessHikvisionEventTransaction menangani logika pra-registrasi -> Masuk -> Keluar secara atomic
 func (r *ServerAccessRepository) ProcessHikvisionEventTransaction(user *model.User, eventTime time.Time, verificationMode string) (*model.ServerAccess, string, error) {
 	if r == nil || r.db == nil {
 		return nil, "", errors.New("database belum diinisialisasi")
@@ -108,18 +121,20 @@ func (r *ServerAccessRepository) ProcessHikvisionEventTransaction(user *model.Us
 	}
 
 	maxDuration := time.Duration(model.ServerAccessAutoTimeoutHours) * time.Hour
+	pendingCutoff := eventTime.Add(-time.Duration(model.ServerAccessPendingEntryTTLMinutes) * time.Minute)
 	var resultAccess *model.ServerAccess
 	var actionType string
 
 	err := r.db.Transaction(func(tx *gorm.DB) error {
+		// 1. Cek apakah user sedang berada di dalam ruang server (entry_time IS NOT NULL AND exit_time IS NULL)
 		var activeAccess model.ServerAccess
 		errFind := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("user_id = ? AND exit_time IS NULL", user.ID).
+			Where("user_id = ? AND entry_time IS NOT NULL AND exit_time IS NULL", user.ID).
 			Order("entry_time DESC").
 			First(&activeAccess).Error
 
-		// Jika ditemukan sesi lama yang sudah melewati batas auto-timeout 8 jam, tutup otomatis sesi lama tersebut lalu perlakukan tap ini sebagai sesi MASUK baru
-		if errFind == nil && eventTime.Sub(activeAccess.EntryTime) >= maxDuration {
+		// Jika sesi lama sudah melewati batas auto-timeout 4 jam, tutup otomatis lalu anggap tap ini sebagai MASUK baru
+		if errFind == nil && activeAccess.EntryTime != nil && eventTime.Sub(*activeAccess.EntryTime) >= maxDuration {
 			autoExit := activeAccess.EntryTime.Add(maxDuration)
 			activeAccess.ExitTime = &autoExit
 			activeAccess.Status = model.ServerAccessStatusCompleted
@@ -130,40 +145,74 @@ func (r *ServerAccessRepository) ProcessHikvisionEventTransaction(user *model.Us
 		}
 
 		if errFind != nil {
-			if errors.Is(errFind, gorm.ErrRecordNotFound) {
-				// FASE 1 (MASUK): Belum ada sesi aktif untuk user ini
-				newAccess := model.ServerAccess{
-					ID:               uuid.New(),
-					UserID:           user.ID,
-					NIK:              user.NIK,
-					Purpose:          nil,
-					EntryTime:        eventTime,
-					ExitTime:         nil,
-					VerificationMode: verificationMode,
-					Status:           model.ServerAccessStatusInProgress,
+			if !errors.Is(errFind, gorm.ErrRecordNotFound) {
+				return errFind
+			}
+
+			// Kedaluwarsakan pra-registrasi lama milik user ini yang sudah lewat 30 menit
+			_ = tx.Model(&model.ServerAccess{}).
+				Where("user_id = ? AND status = ? AND entry_time IS NULL AND ((expires_at IS NOT NULL AND expires_at <= ?) OR (expires_at IS NULL AND created_at <= ?))",
+					user.ID, model.ServerAccessStatusPendingEntry, eventTime, pendingCutoff).
+				Update("status", model.ServerAccessStatusExpired).Error
+
+			// 2. FASE MASUK TERENCANA: cek apakah user sudah input tujuan ('Menunggu Masuk') yang masih berlaku
+			var pendingAccess model.ServerAccess
+			errPending := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("user_id = ? AND status = ? AND entry_time IS NULL AND (expires_at IS NULL OR expires_at > ?)",
+					user.ID, model.ServerAccessStatusPendingEntry, eventTime).
+				Order("created_at DESC").
+				First(&pendingAccess).Error
+
+			entryCopy := eventTime
+			if errPending == nil {
+				pendingAccess.EntryTime = &entryCopy
+				pendingAccess.ExpiresAt = nil
+				pendingAccess.VerificationMode = verificationMode
+				pendingAccess.Status = model.ServerAccessStatusInProgress
+				if errUpgrade := tx.Save(&pendingAccess).Error; errUpgrade != nil {
+					return errUpgrade
 				}
-				if errCreate := tx.Create(&newAccess).Error; errCreate != nil {
-					return errCreate
-				}
-				newAccess.User = user
-				resultAccess = &newAccess
+				pendingAccess.User = user
+				resultAccess = &pendingAccess
 				actionType = "ENTRY"
 				return nil
 			}
-			return errFind
+			if !errors.Is(errPending, gorm.ErrRecordNotFound) {
+				return errPending
+			}
+
+			// 3. FASE MASUK FALLBACK (Pilihan A): user langsung tap masuk tanpa input tujuan dulu
+			newAccess := model.ServerAccess{
+				ID:               uuid.New(),
+				UserID:           user.ID,
+				NIK:              user.NIK,
+				Purpose:          nil,
+				EntryTime:        &entryCopy,
+				ExitTime:         nil,
+				ExpiresAt:        nil,
+				VerificationMode: verificationMode,
+				Status:           model.ServerAccessStatusInProgress,
+			}
+			if errCreate := tx.Create(&newAccess).Error; errCreate != nil {
+				return errCreate
+			}
+			newAccess.User = user
+			resultAccess = &newAccess
+			actionType = "ENTRY"
+			return nil
 		}
 
 		// Proteksi Debounce: Abaikan jika mesin mengirim event ganda dalam rentang < 5 detik dari waktu masuk
-		if eventTime.Sub(activeAccess.EntryTime).Abs() < 5*time.Second {
+		if activeAccess.EntryTime != nil && eventTime.Sub(*activeAccess.EntryTime).Abs() < 5*time.Second {
 			activeAccess.User = user
 			resultAccess = &activeAccess
 			actionType = "DUPLICATE_IGNORED"
 			return nil
 		}
 
-		// FASE 2 (KELUAR): User sudah memiliki sesi aktif, maka autentikasi ke-2 ini mencatat Waktu Keluar
+		// FASE KELUAR: User sudah berada di dalam, tap ke-2 ini mencatat Waktu Keluar
 		exitTime := eventTime
-		if exitTime.Before(activeAccess.EntryTime) {
+		if activeAccess.EntryTime != nil && exitTime.Before(*activeAccess.EntryTime) {
 			exitTime = time.Now()
 		}
 		activeAccess.ExitTime = &exitTime
@@ -182,7 +231,7 @@ func (r *ServerAccessRepository) ProcessHikvisionEventTransaction(user *model.Us
 	return resultAccess, actionType, err
 }
 
-// GetActiveAccessByUserID mengambil sesi akses ruang server yang sedang aktif (belum fingerprint keluar dan belum melewati batas 8 jam)
+// GetActiveAccessByUserID mengambil sesi akses aktif milik user ('Sedang Berlangsung' atau 'Menunggu Masuk')
 func (r *ServerAccessRepository) GetActiveAccessByUserID(userID uuid.UUID) (*model.ServerAccess, error) {
 	if r == nil || r.db == nil {
 		return nil, errors.New("database belum diinisialisasi")
@@ -190,10 +239,23 @@ func (r *ServerAccessRepository) GetActiveAccessByUserID(userID uuid.UUID) (*mod
 
 	_, _ = r.ReapExpiredSessions(time.Now())
 
+	// Prioritas 1: sedang di dalam ruang server
 	var access model.ServerAccess
 	err := r.db.Preload("User").
-		Where("user_id = ? AND exit_time IS NULL", userID).
+		Where("user_id = ? AND entry_time IS NOT NULL AND exit_time IS NULL", userID).
 		Order("entry_time DESC").
+		First(&access).Error
+	if err == nil {
+		return &access, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+
+	// Prioritas 2: sudah input tujuan dan sedang menunggu fingerprint masuk (<= 30 menit)
+	err = r.db.Preload("User").
+		Where("user_id = ? AND status = ? AND entry_time IS NULL", userID, model.ServerAccessStatusPendingEntry).
+		Order("created_at DESC").
 		First(&access).Error
 	if err != nil {
 		return nil, err
@@ -202,39 +264,82 @@ func (r *ServerAccessRepository) GetActiveAccessByUserID(userID uuid.UUID) (*mod
 	return &access, nil
 }
 
-// UpdateAccessPurpose memperbarui tujuan kunjungan hanya untuk sesi akses yang masih aktif (exit_time IS NULL dan belum melewati batas 8 jam)
-func (r *ServerAccessRepository) UpdateAccessPurpose(accessID *uuid.UUID, userID uuid.UUID, isSuperAdmin bool, purpose string) (*model.ServerAccess, error) {
+// SubmitPreEntryPurpose membuat sesi 'Menunggu Masuk' baru (TTL 30 menit) atau melengkapi 1x tujuan bagi sesi darurat yang sudah masuk tanpa tujuan (Pilihan A).
+// Menolak dengan ErrPurposeAlreadyLocked apabila tujuan sudah pernah dikirim agar status view-only terkunci di sisi server.
+func (r *ServerAccessRepository) SubmitPreEntryPurpose(user *model.User, purpose string, now time.Time) (*model.ServerAccess, error) {
 	if r == nil || r.db == nil {
 		return nil, errors.New("database belum diinisialisasi")
 	}
-
-	_, _ = r.ReapExpiredSessions(time.Now())
-
-	var access model.ServerAccess
-
-	if accessID != nil && *accessID != uuid.Nil {
-		query := r.db.Preload("User").Where("id = ? AND exit_time IS NULL", *accessID)
-		if !isSuperAdmin {
-			query = query.Where("user_id = ?", userID)
-		}
-		if err := query.First(&access).Error; err != nil {
-			return nil, err
-		}
-	} else {
-		// Jika access_id tidak dikirim oleh client, cari sesi aktif terbaru milik user tersebut
-		found, err := r.GetActiveAccessByUserID(userID)
-		if err != nil {
-			return nil, err
-		}
-		access = *found
+	if user == nil || user.ID == uuid.Nil {
+		return nil, errors.New("data pengguna tidak valid")
 	}
 
-	access.Purpose = &purpose
-	if err := r.db.Save(&access).Error; err != nil {
-		return nil, err
-	}
+	_, _ = r.ReapExpiredSessions(now)
 
-	return &access, nil
+	var result *model.ServerAccess
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		// 1. Cek apakah user sedang berada di dalam ruang server
+		var inProgress model.ServerAccess
+		errIn := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("user_id = ? AND entry_time IS NOT NULL AND exit_time IS NULL", user.ID).
+			Order("entry_time DESC").
+			First(&inProgress).Error
+		if errIn == nil {
+			// Jika tujuan sudah terisi, tolak (sudah terkunci view-only)
+			if inProgress.Purpose != nil && strings.TrimSpace(*inProgress.Purpose) != "" {
+				return ErrPurposeAlreadyLocked
+			}
+			// Pilihan A: masih diberi 1x kesempatan melengkapi tujuan selama di dalam
+			pCopy := purpose
+			inProgress.Purpose = &pCopy
+			if errSave := tx.Save(&inProgress).Error; errSave != nil {
+				return errSave
+			}
+			inProgress.User = user
+			result = &inProgress
+			return nil
+		}
+		if !errors.Is(errIn, gorm.ErrRecordNotFound) {
+			return errIn
+		}
+
+		// 2. Cek apakah user sudah memiliki pra-registrasi 'Menunggu Masuk' yang masih aktif
+		var pending model.ServerAccess
+		errPending := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("user_id = ? AND status = ? AND entry_time IS NULL", user.ID, model.ServerAccessStatusPendingEntry).
+			Order("created_at DESC").
+			First(&pending).Error
+		if errPending == nil {
+			// Sudah mengirim tujuan dan sedang menunggu fingerprint -> terkunci view-only
+			return ErrPurposeAlreadyLocked
+		}
+		if !errors.Is(errPending, gorm.ErrRecordNotFound) {
+			return errPending
+		}
+
+		// 3. Kondisi awal (belum ada sesi): buat pra-registrasi baru 'Menunggu Masuk' berlaku 30 menit
+		pCopy := purpose
+		exp := now.Add(time.Duration(model.ServerAccessPendingEntryTTLMinutes) * time.Minute)
+		newAccess := model.ServerAccess{
+			ID:               uuid.New(),
+			UserID:           user.ID,
+			NIK:              user.NIK,
+			Purpose:          &pCopy,
+			EntryTime:        nil,
+			ExitTime:         nil,
+			ExpiresAt:        &exp,
+			VerificationMode: "",
+			Status:           model.ServerAccessStatusPendingEntry,
+		}
+		if errCreate := tx.Create(&newAccess).Error; errCreate != nil {
+			return errCreate
+		}
+		newAccess.User = user
+		result = &newAccess
+		return nil
+	})
+
+	return result, err
 }
 
 // GetAccessHistoryPaged mengambil daftar riwayat akses ruang server dengan paginasi & filter
@@ -257,7 +362,8 @@ func (r *ServerAccessRepository) GetAccessHistoryPaged(page, limit int, search s
 
 	query := r.db.Model(&model.ServerAccess{}).
 		Joins("LEFT JOIN users ON users.id = server_accesses.user_id").
-		Preload("User")
+		Preload("User").
+		Where("server_accesses.entry_time IS NOT NULL")
 
 	if cleanSearch := strings.TrimSpace(search); cleanSearch != "" {
 		likePattern := "%" + strings.ToLower(cleanSearch) + "%"
@@ -299,7 +405,8 @@ func (r *ServerAccessRepository) GetAllAccessHistoryForExport(search string, sta
 
 	query := r.db.Model(&model.ServerAccess{}).
 		Joins("LEFT JOIN users ON users.id = server_accesses.user_id").
-		Preload("User")
+		Preload("User").
+		Where("server_accesses.entry_time IS NOT NULL")
 
 	if cleanSearch := strings.TrimSpace(search); cleanSearch != "" {
 		likePattern := "%" + strings.ToLower(cleanSearch) + "%"

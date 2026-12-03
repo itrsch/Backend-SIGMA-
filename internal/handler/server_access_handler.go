@@ -172,6 +172,10 @@ func (h *ServerAccessHandler) SubmitPurpose(c *gin.Context) {
 			response.Error(c, http.StatusBadRequest, err.Error(), "ERR_INVALID_ACCESS_PURPOSE", "")
 			return
 		}
+		if errors.Is(err, service.ErrPurposeAlreadyLocked) {
+			response.Error(c, http.StatusConflict, err.Error(), "ERR_PURPOSE_ALREADY_LOCKED", "")
+			return
+		}
 		if errors.Is(err, service.ErrNoActiveAccessFound) {
 			response.Error(c, http.StatusNotFound, err.Error(), "ERR_NO_ACTIVE_ACCESS", "")
 			return

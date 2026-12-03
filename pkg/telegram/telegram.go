@@ -340,7 +340,7 @@ func SendContinuousSensorAlert(sensorName string, value float64, unit string, se
 func SendSensorRecoveryAlert(sensorName string, value float64, unit string) {
 	now := time.Now()
 
-	// Reset cooldown bahaya sebelumnya agar anomali baru di masa depan langsung terkirim seketika
+	// Reset cooldown bahaya sebelumnya agar anomali baru setelah pulih benar-benar stabil langsung terkirim
 	cooldownMu.Lock()
 	delete(lastSentMap, fmt.Sprintf("%s:%s", sensorName, model.SeverityKritis))
 	delete(lastSentMap, fmt.Sprintf("%s:%s", sensorName, model.SeverityPeringatan))

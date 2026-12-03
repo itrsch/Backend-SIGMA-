@@ -400,3 +400,35 @@ func TestBuildTicketFeedbackMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestSendSensorRecoveryAlert_ResetsWarningAndCriticalCooldown(t *testing.T) {
+	sensorName := "Suhu Ruang Server Test Cooldown"
+	warnKey := sensorName + ":" + model.SeverityPeringatan
+	critKey := sensorName + ":" + model.SeverityKritis
+
+	now := time.Now()
+	cooldownMu.Lock()
+	lastSentMap[warnKey] = now
+	lastSentMap[critKey] = now
+	cooldownMu.Unlock()
+	defer func() {
+		cooldownMu.Lock()
+		delete(lastSentMap, warnKey)
+		delete(lastSentMap, critKey)
+		cooldownMu.Unlock()
+	}()
+
+	SendSensorRecoveryAlert(sensorName, 25.5, "°C")
+
+	cooldownMu.Lock()
+	_, warnExists := lastSentMap[warnKey]
+	_, critExists := lastSentMap[critKey]
+	cooldownMu.Unlock()
+
+	if warnExists {
+		t.Errorf("cooldown Peringatan seharusnya di-reset setelah pemulihan sah terkonfirmasi")
+	}
+	if critExists {
+		t.Errorf("cooldown Kritis seharusnya di-reset setelah pemulihan sah terkonfirmasi")
+	}
+}

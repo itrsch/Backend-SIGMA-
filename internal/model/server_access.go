@@ -13,8 +13,9 @@ type ServerAccess struct {
 	User             *User      `gorm:"foreignKey:UserID" json:"user,omitempty"`
 	NIK              string     `gorm:"type:varchar(50);not null;index" json:"nik"`
 	Purpose          *string    `gorm:"type:varchar(150)" json:"purpose"`
-	EntryTime        time.Time  `gorm:"not null;index" json:"entry_time"`
+	EntryTime        *time.Time `gorm:"index" json:"entry_time"`
 	ExitTime         *time.Time `gorm:"index" json:"exit_time"`
+	ExpiresAt        *time.Time `gorm:"index" json:"expires_at"`
 	VerificationMode string     `gorm:"type:varchar(50);default:'HIKVision'" json:"verification_mode"`
 	Status           string     `gorm:"type:varchar(30);not null;default:'Sedang Berlangsung'" json:"status"`
 	CreatedAt        time.Time  `json:"created_at"`
