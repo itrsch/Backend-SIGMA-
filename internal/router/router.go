@@ -75,10 +75,15 @@ func SetupRouter(
 	}
 
 	r := gin.New()
-	if proxies := splitCSV(config.AppConfig.TrustedProxies); len(proxies) > 0 {
-		_ = r.SetTrustedProxies(proxies)
-	} else {
+	rawProxies := strings.TrimSpace(config.AppConfig.TrustedProxies)
+	if strings.EqualFold(rawProxies, "none") {
 		_ = r.SetTrustedProxies(nil)
+	} else {
+		proxies := splitCSV(rawProxies)
+		if len(proxies) == 0 {
+			proxies = splitCSV(config.DefaultTrustedProxies)
+		}
+		_ = r.SetTrustedProxies(proxies)
 	}
 
 	// Middleware global
@@ -107,12 +112,15 @@ func SetupRouter(
 	r.Static("/uploads", "./uploads")
 
 	exportLimiter := middleware.APIRateLimiter(15, time.Minute)
+	loginBurstLimiter := middleware.APIRateLimiter(5, time.Minute)
+	userCreateLimiter := middleware.APIRateLimiter(5, time.Minute)
+	userModifyLimiter := middleware.APIRateLimiter(15, time.Minute)
 
 	// Rute publik
 	api := r.Group("/api")
 	api.Use(middleware.APIRateLimiter(120, time.Minute))
 	{
-		api.POST("/login", middleware.LoginRateLimiter(), authHandler.Login)
+		api.POST("/login", loginBurstLimiter, middleware.LoginRateLimiter(), authHandler.Login)
 		// Kanal penerimaan event autentikasi mesin HIKVision / iVMS-4200
 		api.POST("/external/hikvision/events", middleware.HikvisionAuthMiddleware(), serverAccessHandler.ReceiveHikvisionEvent)
 	}
@@ -332,10 +340,10 @@ func SetupRouter(
 		userAdmin := secure.Group("/users")
 		userAdmin.Use(middleware.RoleMiddleware(userAdminRoles...))
 		{
-			userAdmin.POST("", userHandler.CreateUser)
-			userAdmin.PUT("/:id", userHandler.UpdateUser)
-			userAdmin.DELETE("/:id", userHandler.DeleteUser)
-			userAdmin.POST("/:id/signature", userHandler.UploadSignature)
+			userAdmin.POST("", userCreateLimiter, userHandler.CreateUser)
+			userAdmin.PUT("/:id", userModifyLimiter, userHandler.UpdateUser)
+			userAdmin.DELETE("/:id", userModifyLimiter, userHandler.DeleteUser)
+			userAdmin.POST("/:id/signature", userModifyLimiter, userHandler.UploadSignature)
 		}
 
 		// 5. Helpdesk

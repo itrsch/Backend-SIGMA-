@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -47,9 +48,11 @@ func LoginRateLimiter() gin.HandlerFunc {
 			if remainingSeconds < 1 {
 				remainingSeconds = 1
 			}
+			c.Header("Retry-After", strconv.Itoa(remainingSeconds))
 			c.JSON(http.StatusTooManyRequests, gin.H{
 				"success":             false,
-				"error":               "Terlalu banyak percobaan gagal dari IP ini. Silakan coba lagi nanti.",
+				"message":             "Terlalu banyak percobaan gagal dari IP ini. Silakan coba lagi nanti.",
+				"error_code":          "ERR_LOGIN_RATE_LIMIT",
 				"retry_after_seconds": remainingSeconds,
 			})
 			c.Abort()
@@ -126,9 +129,11 @@ func APIRateLimiter(limit int, window time.Duration) gin.HandlerFunc {
 				retryAfter = 1
 			}
 			mu.Unlock()
+			c.Header("Retry-After", strconv.Itoa(retryAfter))
 			c.JSON(http.StatusTooManyRequests, gin.H{
 				"success":             false,
-				"error":               "Terlalu banyak permintaan dari IP ini. Silakan coba lagi nanti.",
+				"message":             "Terlalu banyak permintaan dari IP ini. Silakan coba lagi nanti.",
+				"error_code":          "ERR_RATE_LIMIT_EXCEEDED",
 				"retry_after_seconds": retryAfter,
 			})
 			c.Abort()

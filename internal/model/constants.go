@@ -163,11 +163,11 @@ var UserEmployeeTypesList = []string{
 	EmployeeTypeEksternal,
 }
 
-// Status kunjungan akses ruang server dan batas auto-timeout sesi (4 jam)
+// Status kunjungan akses ruang server dan batas auto-timeout sesi (8 jam)
 const (
 	ServerAccessStatusInProgress   = "Sedang Berlangsung"
 	ServerAccessStatusCompleted    = "Selesai"
-	ServerAccessAutoTimeoutHours   = 4
+	ServerAccessAutoTimeoutHours   = 8
 )
 
 // Pilihan tujuan kunjungan resmi ruang server

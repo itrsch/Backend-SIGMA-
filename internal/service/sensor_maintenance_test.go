@@ -131,8 +131,8 @@ func TestSensorInMaintenanceAndLatchSuppression(t *testing.T) {
 }
 
 func TestServerAccessAutoTimeoutConstantAndNilSafeReaper(t *testing.T) {
-	if model.ServerAccessAutoTimeoutHours != 4 {
-		t.Errorf("ServerAccessAutoTimeoutHours diharapkan 4 jam, didapat: %d", model.ServerAccessAutoTimeoutHours)
+	if model.ServerAccessAutoTimeoutHours != 8 {
+		t.Errorf("ServerAccessAutoTimeoutHours diharapkan 8 jam, didapat: %d", model.ServerAccessAutoTimeoutHours)
 	}
 
 	accessSvc := NewServerAccessService(nil)

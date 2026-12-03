@@ -8,7 +8,10 @@ import (
 	"github.com/joho/godotenv"
 )
 
-const DefaultJWTSecret = "Rahasia_Super_Aman_Sistem_IoT_123!"
+const (
+	DefaultJWTSecret      = "Rahasia_Super_Aman_Sistem_IoT_123!"
+	DefaultTrustedProxies = "127.0.0.1,::1,172.16.0.0/12"
+)
 
 type Config struct {
 	AppPort                         string
@@ -62,7 +65,7 @@ func LoadConfig() {
 		DBPort:                          getEnv("DB_PORT", "5432"),
 		JWTSecret:                       getEnv("JWT_SECRET", DefaultJWTSecret),
 		CORSAllowedOrigins:              getEnv("CORS_ALLOWED_ORIGINS", ""),
-		TrustedProxies:                  getEnv("TRUSTED_PROXIES", ""),
+		TrustedProxies:                  getEnv("TRUSTED_PROXIES", DefaultTrustedProxies),
 		MQTTBroker:                      getEnv("MQTT_BROKER", "tcp://192.168.10.195:1883"),
 		MQTTClientID:                    getEnv("MQTT_CLIENT_ID", "sigma-backend-subscriber"),
 		MQTTUser:                        getEnv("MQTT_USER", "admin"),

@@ -1,8 +1,10 @@
 package middleware
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,6 +35,56 @@ func TestAPIRateLimiter_BlocksExcessRequests(t *testing.T) {
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusTooManyRequests {
 		t.Fatalf("3rd request expected 429, got %d", w.Code)
+	}
+	if w.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected Retry-After header on 429 response")
+	}
+
+	var body map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("gagal decode body 429: %v", err)
+	}
+	if body["error_code"] != "ERR_RATE_LIMIT_EXCEEDED" || body["message"] == "" {
+		t.Fatalf("payload 429 harus mengikuti Uniform Envelope SIGMA, didapat: %v", body)
+	}
+}
+
+func TestTrustedProxies_ReadsRealClientIPFromDockerProxyAndBlocksSpoofing(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+
+	var proxies []string
+	for _, p := range strings.Split(config.DefaultTrustedProxies, ",") {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			proxies = append(proxies, trimmed)
+		}
+	}
+	if err := r.SetTrustedProxies(proxies); err != nil {
+		t.Fatalf("gagal menyetel DefaultTrustedProxies: %v", err)
+	}
+
+	r.GET("/ip", func(c *gin.Context) {
+		c.String(http.StatusOK, c.ClientIP())
+	})
+
+	// 1. Request lewat Nginx Docker (172.21.0.5) wajib membaca IP asli user dari X-Forwarded-For
+	reqProxy := httptest.NewRequest(http.MethodGet, "/ip", nil)
+	reqProxy.RemoteAddr = "172.21.0.5:54321"
+	reqProxy.Header.Set("X-Forwarded-For", "192.168.10.45")
+	wProxy := httptest.NewRecorder()
+	r.ServeHTTP(wProxy, reqProxy)
+	if got := strings.TrimSpace(wProxy.Body.String()); got != "192.168.10.45" {
+		t.Fatalf("dari proxy Docker 172.21.0.5 diharapkan IP asli 192.168.10.45, didapat %q", got)
+	}
+
+	// 2. Request langsung dari LAN (192.168.10.45) yang memalsukan X-Forwarded-For wajib ditolak spoofing-nya
+	reqSpoof := httptest.NewRequest(http.MethodGet, "/ip", nil)
+	reqSpoof.RemoteAddr = "192.168.10.45:54321"
+	reqSpoof.Header.Set("X-Forwarded-For", "1.2.3.4")
+	wSpoof := httptest.NewRecorder()
+	r.ServeHTTP(wSpoof, reqSpoof)
+	if got := strings.TrimSpace(wSpoof.Body.String()); got != "192.168.10.45" {
+		t.Fatalf("spoofing X-Forwarded-For dari LAN wajib diabaikan (harus 192.168.10.45), didapat %q", got)
 	}
 }
 
