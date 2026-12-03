@@ -42,6 +42,14 @@ func InitDB() {
 		log.Fatalf("Gagal terhubung ke database: %v", err)
 	}
 
+	// Konfigurasi connection pool PostgreSQL agar aman menangani ratusan request paralel tanpa 'too many clients'
+	if sqlDB, err := DB.DB(); err == nil {
+		sqlDB.SetMaxOpenConns(40)
+		sqlDB.SetMaxIdleConns(15)
+		sqlDB.SetConnMaxLifetime(30 * time.Minute)
+		sqlDB.SetConnMaxIdleTime(5 * time.Minute)
+	}
+
 	// Bersihkan kolom dan tabel legacy yang sudah tidak digunakan
 	DB.Exec("ALTER TABLE IF EXISTS audit_logs DROP COLUMN IF EXISTS activity")
 	DB.Exec("ALTER TABLE IF EXISTS audit_logs DROP COLUMN IF EXISTS module")
