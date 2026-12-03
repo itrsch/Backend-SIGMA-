@@ -1,5 +1,12 @@
 package model
 
+// Parameter anti-flapping sensor analog (hysteresis deadband & durasi konfirmasi pemulihan)
+const (
+	SensorHysteresisTemp       = 0.5 // °C
+	SensorHysteresisHumidity   = 2.0 // %
+	SensorRecoveryDwellSeconds = 120 // 2 menit stabil di zona aman sebelum pulih Normal
+)
+
 // Level keparahan dan status kondisi operasional sensor
 const (
 	SeverityNormal      = "Normal"
@@ -163,11 +170,11 @@ var UserEmployeeTypesList = []string{
 	EmployeeTypeEksternal,
 }
 
-// Status kunjungan akses ruang server dan batas auto-timeout sesi (8 jam)
+// Status kunjungan akses ruang server dan batas auto-timeout sesi (4 jam)
 const (
 	ServerAccessStatusInProgress   = "Sedang Berlangsung"
 	ServerAccessStatusCompleted    = "Selesai"
-	ServerAccessAutoTimeoutHours   = 8
+	ServerAccessAutoTimeoutHours   = 4
 )
 
 // Pilihan tujuan kunjungan resmi ruang server

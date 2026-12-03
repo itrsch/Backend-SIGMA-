@@ -82,7 +82,7 @@ func (s *ServerAccessService) SetNotificationService(svc *NotificationService) {
 	s.notificationService = svc
 }
 
-// ReapExpiredAccessSessions menutup otomatis sesi akses ruang server yang belum fingerprint keluar lebih dari 8 jam
+// ReapExpiredAccessSessions menutup otomatis sesi akses ruang server yang belum fingerprint keluar lebih dari 4 jam
 func (s *ServerAccessService) ReapExpiredAccessSessions() (int64, error) {
 	if s == nil || s.repo == nil {
 		return 0, nil
