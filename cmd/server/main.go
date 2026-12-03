@@ -59,7 +59,6 @@ func main() {
 	// Jalankan seeder awal
 	database.SeedUsers()
 	database.SeedSensors()
-	database.SeedDemoOperationalData()
 
 	// 3. Inisialisasi dependency injection
 	userRepo := repository.NewUserRepository()
@@ -128,7 +127,7 @@ func main() {
 	}
 	if serverAccessService != nil {
 		if closedAccess, err := serverAccessService.ReapExpiredAccessSessions(); err == nil && closedAccess > 0 {
-			log.Printf("[SERVER ACCESS] Auto-timeout menutup sesi akses menggantung > 8 jam saat boot (closed=%d)", closedAccess)
+			log.Printf("[SERVER ACCESS] Auto-timeout menutup sesi akses menggantung > 4 jam saat boot (closed=%d)", closedAccess)
 		}
 	}
 	if notificationService != nil {
@@ -170,7 +169,7 @@ func main() {
 		}
 	}()
 
-	// 4b. Background session checker setiap 15 detik untuk memantau tab presence dan auto-timeout sesi akses ruang server (> 8 jam)
+	// 4b. Background session checker setiap 15 detik untuk memantau tab presence dan auto-timeout sesi akses ruang server (> 4 jam)
 	stopPresenceReaper := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(15 * time.Second)
@@ -185,7 +184,7 @@ func main() {
 				}
 				if serverAccessService != nil {
 					if closedAccess, err := serverAccessService.ReapExpiredAccessSessions(); err == nil && closedAccess > 0 {
-						log.Printf("[SERVER ACCESS] Auto-timeout menutup sesi akses ruang server > 8 jam (closed=%d)", closedAccess)
+						log.Printf("[SERVER ACCESS] Auto-timeout menutup sesi akses ruang server > 4 jam (closed=%d)", closedAccess)
 					}
 				}
 			case <-stopPresenceReaper:
