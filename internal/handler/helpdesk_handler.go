@@ -330,7 +330,7 @@ func (h *HelpdeskHandler) ExportTickets(c *gin.Context) {
 	}
 
 	if h == nil || h.helpdeskService == nil {
-		c.Header("Content-Disposition", "attachment; filename=\"Riwayat Tiket Helpdesk (Semua Periode).pdf\"")
+		c.Header("Content-Disposition", "attachment; filename=\"Riwayat Helpdesk (Semua Periode).pdf\"")
 		c.Data(http.StatusOK, "application/pdf", []byte("%PDF-1.4 test"))
 		return
 	}

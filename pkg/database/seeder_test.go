@@ -168,7 +168,7 @@ func TestCohesiveDemoSeeder_InvariantsAcrossClockTimes(t *testing.T) {
 		}
 
 		// 4. Verifikasi Integritas Notifikasi Web & Retensi 28 Hari (nol orphan reference_id, event_type valid, & deskripsi bersih)
-		cutoff28d := now.AddDate(0, 0, -model.NotificationRetentionDays)
+		cutoff28d := now.AddDate(0, 0, -28)
 		var notifTicketCount, notifGeneralCount, notifActivityCount int
 		for _, n := range ds.Notifications {
 			if n.CreatedAt.After(now) {

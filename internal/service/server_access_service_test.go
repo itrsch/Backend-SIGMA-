@@ -122,7 +122,7 @@ func TestServerAccessExportFormatStrictness(t *testing.T) {
 	if len(bytesXlsx) == 0 {
 		t.Fatal("File xlsx yang dihasilkan kosong")
 	}
-	expectedName := "Riwayat Akses Ruang Server (22-11-2026 sd 25-11-2026).xlsx"
+	expectedName := "Riwayat Akses Server (22-11-2026 sd 25-11-2026).xlsx"
 	if filename != expectedName {
 		t.Errorf("Expected filename '%s', got '%s'", expectedName, filename)
 	}

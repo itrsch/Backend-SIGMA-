@@ -8,6 +8,8 @@ import (
 	"github.com/joho/godotenv"
 )
 
+const DefaultJWTSecret = "Rahasia_Super_Aman_Sistem_IoT_123!"
+
 type Config struct {
 	AppPort                         string
 	DBHost                          string
@@ -16,6 +18,8 @@ type Config struct {
 	DBName                          string
 	DBPort                          string
 	JWTSecret                       string
+	CORSAllowedOrigins              string
+	TrustedProxies                  string
 	MQTTBroker                      string
 	MQTTClientID                    string
 	MQTTUser                        string
@@ -27,6 +31,8 @@ type Config struct {
 	HikvisionHost                   string
 	HikvisionUser                   string
 	HikvisionPassword               string
+	HikvisionAllowedIPs             string
+	HikvisionWebhookSecret          string
 }
 
 var AppConfig Config
@@ -54,7 +60,9 @@ func LoadConfig() {
 		DBPassword:                      getEnv("DB_PASSWORD", "123"),
 		DBName:                          getEnv("DB_NAME", "iot_server_room"),
 		DBPort:                          getEnv("DB_PORT", "5432"),
-		JWTSecret:                       getEnv("JWT_SECRET", "Rahasia_Super_Aman_Sistem_IoT_123!"),
+		JWTSecret:                       getEnv("JWT_SECRET", DefaultJWTSecret),
+		CORSAllowedOrigins:              getEnv("CORS_ALLOWED_ORIGINS", ""),
+		TrustedProxies:                  getEnv("TRUSTED_PROXIES", ""),
 		MQTTBroker:                      getEnv("MQTT_BROKER", "tcp://192.168.10.195:1883"),
 		MQTTClientID:                    getEnv("MQTT_CLIENT_ID", "sigma-backend-subscriber"),
 		MQTTUser:                        getEnv("MQTT_USER", "admin"),
@@ -66,6 +74,8 @@ func LoadConfig() {
 		HikvisionHost:                   getEnv("HIKVISION_HOST", "http://192.168.10.197"),
 		HikvisionUser:                   getEnv("HIKVISION_USER", "admin"),
 		HikvisionPassword:               getEnv("HIKVISION_PASSWORD", "teratai22"),
+		HikvisionAllowedIPs:             getEnv("HIKVISION_ALLOWED_IPS", ""),
+		HikvisionWebhookSecret:          getEnv("HIKVISION_WEBHOOK_SECRET", ""),
 	}
 }
 

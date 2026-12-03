@@ -461,14 +461,14 @@ func (s *ServerAccessService) ExportAccessHistory(startDateStr, endDateStr, sear
 			periodeFile = fmt.Sprintf("%s sd %s", sStr, eStr)
 		}
 	} else if startPtr != nil {
-		periodeFile = fmt.Sprintf("Sejak %s", startPtr.In(loc).Format("02-01-2006"))
+		periodeFile = fmt.Sprintf("Mulai %s", startPtr.In(loc).Format("02-01-2006"))
 	} else if endPtr != nil {
 		periodeFile = fmt.Sprintf("Sampai %s", endPtr.In(loc).Format("02-01-2006"))
 	} else {
 		periodeFile = "Semua Periode"
 	}
 
-	filename := fmt.Sprintf("Riwayat Akses Ruang Server (%s).xlsx", periodeFile)
+	filename := fmt.Sprintf("Riwayat Akses Server (%s).xlsx", periodeFile)
 	excelBytes, err := s.generateServerAccessExcel(records, startPtr, endPtr, time.Now().In(loc))
 	if err != nil {
 		return nil, "", err

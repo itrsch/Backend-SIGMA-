@@ -163,11 +163,11 @@ var UserEmployeeTypesList = []string{
 	EmployeeTypeEksternal,
 }
 
-// Status kunjungan akses ruang server dan batas auto-timeout sesi (8 jam)
+// Status kunjungan akses ruang server dan batas auto-timeout sesi (4 jam)
 const (
 	ServerAccessStatusInProgress   = "Sedang Berlangsung"
 	ServerAccessStatusCompleted    = "Selesai"
-	ServerAccessAutoTimeoutHours   = 8
+	ServerAccessAutoTimeoutHours   = 4
 )
 
 // Pilihan tujuan kunjungan resmi ruang server
@@ -247,7 +247,7 @@ const (
 	NotificationEventRestoreExported    = "restore_exported"
 	NotificationEventRestoreImported    = "restore_imported"
 
-	NotificationRetentionDays = 28
+	NotificationRetentionDays = 1
 )
 
 // Rentang waktu, resolusi bucket, dan retensi grafik tren lingkungan dashboard

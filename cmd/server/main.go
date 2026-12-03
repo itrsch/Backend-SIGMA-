@@ -24,6 +24,12 @@ func main() {
 	config.LoadConfig()
 
 	// 2. Inisialisasi utilitas dan database
+	if config.AppConfig.JWTSecret == "" || config.AppConfig.JWTSecret == config.DefaultJWTSecret {
+		if os.Getenv("GIN_MODE") == "release" {
+			log.Fatal("[SECURITY] JWT_SECRET wajib diisi dengan kunci acak yang kuat pada mode release")
+		}
+		log.Println("[SECURITY WARNING] JWT_SECRET masih menggunakan nilai default; segera ganti di .env sebelum produksi")
+	}
 	jwt.InitJWTSecret(config.AppConfig.JWTSecret)
 	database.InitDB()
 
@@ -193,8 +199,12 @@ func main() {
 
 	port := config.AppConfig.AppPort
 	srv := &http.Server{
-		Addr:    ":" + port,
-		Handler: r,
+		Addr:              ":" + port,
+		Handler:           r,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	// 6. Jalankan server dengan graceful shutdown

@@ -48,7 +48,7 @@ func TestReportExportFormatStrictness(t *testing.T) {
 	if errPng != nil {
 		t.Errorf("Format png harus didukung, error: %v", errPng)
 	}
-	if fnPng != "Riwayat Laporan Tiket Insiden dan Kondisi Sensor (01-11-2026 sd 20-11-2026).png" {
+	if fnPng != "Laporan SIGMA (01-11-2026 sd 20-11-2026).png" {
 		t.Errorf("Nama file tidak sesuai standar, didapat: %s", fnPng)
 	}
 
@@ -56,7 +56,7 @@ func TestReportExportFormatStrictness(t *testing.T) {
 	if errXlsx != nil {
 		t.Errorf("Format xlsx harus didukung, error: %v", errXlsx)
 	}
-	if fnXlsx != "Riwayat Laporan Tiket Insiden dan Kondisi Sensor (01-11-2026 sd 20-11-2026).xlsx" {
+	if fnXlsx != "Laporan SIGMA (01-11-2026 sd 20-11-2026).xlsx" {
 		t.Errorf("Nama file XLSX tidak sesuai standar, didapat: %s", fnXlsx)
 	}
 
@@ -118,7 +118,7 @@ func TestReportXLSXGeneration(t *testing.T) {
 		t.Fatalf("Gagal menghasilkan berkas XLSX report: %v", err)
 	}
 
-	expectedFn := "Riwayat Laporan Tiket Insiden dan Kondisi Sensor (01-11-2026 sd 20-11-2026).xlsx"
+	expectedFn := "Laporan SIGMA (01-11-2026 sd 20-11-2026).xlsx"
 	if fnXlsx != expectedFn {
 		t.Errorf("Nama berkas XLSX diharapkan '%s', didapat: '%s'", expectedFn, fnXlsx)
 	}

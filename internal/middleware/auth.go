@@ -1,9 +1,11 @@
 package middleware
 
 import (
+	"crypto/subtle"
 	"net/http"
 	"strings"
 
+	"server-room-auth/internal/config"
 	"server-room-auth/pkg/jwt"
 	"server-room-auth/pkg/response"
 
@@ -100,6 +102,43 @@ func RoleMiddleware(allowedRoles ...string) gin.HandlerFunc {
 			response.Error(c, http.StatusForbidden, "Akses ditolak: hak akses tidak mencukupi", "ERR_FORBIDDEN", "")
 			c.Abort()
 			return
+		}
+
+		c.Next()
+	}
+}
+
+// HikvisionAuthMiddleware membatasi endpoint webhook Hikvision berdasarkan IP yang diizinkan atau token rahasia (jika dikonfigurasi).
+func HikvisionAuthMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		allowedIPsRaw := strings.TrimSpace(config.AppConfig.HikvisionAllowedIPs)
+		if allowedIPsRaw != "" {
+			clientIP := c.ClientIP()
+			allowed := false
+			for _, item := range strings.Split(allowedIPsRaw, ",") {
+				if strings.TrimSpace(item) == clientIP {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				response.Error(c, http.StatusForbidden, "Akses webhook Hikvision ditolak untuk IP ini", "ERR_FORBIDDEN_IP", "")
+				c.Abort()
+				return
+			}
+		}
+
+		secret := strings.TrimSpace(config.AppConfig.HikvisionWebhookSecret)
+		if secret != "" {
+			provided := strings.TrimSpace(c.GetHeader("X-Webhook-Secret"))
+			if provided == "" {
+				provided = strings.TrimSpace(c.Query("token"))
+			}
+			if subtle.ConstantTimeCompare([]byte(provided), []byte(secret)) != 1 {
+				response.Error(c, http.StatusUnauthorized, "Token webhook Hikvision tidak valid", "ERR_INVALID_WEBHOOK_SECRET", "")
+				c.Abort()
+				return
+			}
 		}
 
 		c.Next()

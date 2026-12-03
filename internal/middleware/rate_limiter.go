@@ -26,6 +26,15 @@ func LoginRateLimiter() gin.HandlerFunc {
 		ip := c.ClientIP()
 
 		banMu.Lock()
+		// Bersihkan entri kedaluwarsa secara berkala agar memori tidak membengkak
+		if len(ipBans) > 1000 {
+			now := time.Now()
+			for k, v := range ipBans {
+				if v.FailCount == 0 && now.After(v.BannedUntil) {
+					delete(ipBans, k)
+				}
+			}
+		}
 		state, exists := ipBans[ip]
 		if !exists {
 			state = &IPBanState{}
@@ -72,5 +81,62 @@ func LoginRateLimiter() gin.HandlerFunc {
 		case http.StatusOK:
 			delete(ipBans, ip)
 		}
+	}
+}
+
+type rateWindow struct {
+	Count     int
+	ResetAt   time.Time
+}
+
+// APIRateLimiter membatasi jumlah request per IP dalam satu jendela waktu untuk mencegah DoS.
+func APIRateLimiter(limit int, window time.Duration) gin.HandlerFunc {
+	var mu sync.Mutex
+	buckets := make(map[string]*rateWindow)
+
+	return func(c *gin.Context) {
+		if limit <= 0 || window <= 0 {
+			c.Next()
+			return
+		}
+
+		ip := c.ClientIP()
+		now := time.Now()
+
+		mu.Lock()
+		if len(buckets) > 2000 {
+			for k, b := range buckets {
+				if now.After(b.ResetAt) {
+					delete(buckets, k)
+				}
+			}
+		}
+
+		bucket, exists := buckets[ip]
+		if !exists || now.After(bucket.ResetAt) {
+			buckets[ip] = &rateWindow{Count: 1, ResetAt: now.Add(window)}
+			mu.Unlock()
+			c.Next()
+			return
+		}
+
+		if bucket.Count >= limit {
+			retryAfter := int(time.Until(bucket.ResetAt).Seconds())
+			if retryAfter < 1 {
+				retryAfter = 1
+			}
+			mu.Unlock()
+			c.JSON(http.StatusTooManyRequests, gin.H{
+				"success":             false,
+				"error":               "Terlalu banyak permintaan dari IP ini. Silakan coba lagi nanti.",
+				"retry_after_seconds": retryAfter,
+			})
+			c.Abort()
+			return
+		}
+
+		bucket.Count++
+		mu.Unlock()
+		c.Next()
 	}
 }

@@ -195,25 +195,20 @@ func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateSt
 
 	now := time.Now()
 
-	// 5. Penamaan file ekspor yang deskriptif dan profesional
-	// Contoh: Riwayat SHU-02 (22-05-2026 sd 25-06-2026).pdf
+	// 5. Penamaan file ekspor yang ringkas dan seragam
+	// Contoh: Riwayat Sensor SHU-02 (22-05-2026 sd 25-06-2026).pdf
+	isAllSensors := len(selectedSensors) >= len(allSensors)
 	var baseTitle string
-	if len(selectedSensors) == 1 {
+	if isAllSensors {
+		baseTitle = "Riwayat Sensor Semua"
+	} else if len(selectedSensors) == 1 {
 		code := SensorCodeMap[selectedSensors[0].SensorName]
 		if code == "" {
 			code = selectedSensors[0].SensorName
 		}
-		baseTitle = fmt.Sprintf("Riwayat %s", code)
-	} else if len(selectedSensors) == 9 {
-		baseTitle = "Riwayat Semua Sensor"
+		baseTitle = fmt.Sprintf("Riwayat Sensor %s", code)
 	} else {
-		var codes []string
-		for _, s := range selectedSensors {
-			if c := SensorCodeMap[s.SensorName]; c != "" {
-				codes = append(codes, c)
-			}
-		}
-		baseTitle = fmt.Sprintf("Riwayat Sensor (%s)", strings.Join(codes, ", "))
+		baseTitle = fmt.Sprintf("Riwayat Sensor %d Terpilih", len(selectedSensors))
 	}
 
 	var dateSuffix string
@@ -224,9 +219,9 @@ func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateSt
 			dateSuffix = fmt.Sprintf("(%s sd %s)", startDate.Format("02-01-2006"), endDate.Format("02-01-2006"))
 		}
 	} else if startDate != nil {
-		dateSuffix = fmt.Sprintf("(mulai %s)", startDate.Format("02-01-2006"))
+		dateSuffix = fmt.Sprintf("(Mulai %s)", startDate.Format("02-01-2006"))
 	} else if endDate != nil {
-		dateSuffix = fmt.Sprintf("(sampai %s)", endDate.Format("02-01-2006"))
+		dateSuffix = fmt.Sprintf("(Sampai %s)", endDate.Format("02-01-2006"))
 	} else {
 		dateSuffix = "(Semua Periode)"
 	}
@@ -235,7 +230,7 @@ func (s *SensorService) ExportSensorHistory(sensorQuery, startDateStr, endDateSt
 
 	// 6. Generate berkas PDF resmi
 	fileName := fmt.Sprintf("%s.pdf", fileBaseName)
-	pdfBytes, err := s.generateExportPDF(allRows, selectedSensors, startDate, endDate, now)
+	pdfBytes, err := s.generateExportPDF(allRows, selectedSensors, isAllSensors, startDate, endDate, now)
 	if err != nil {
 		return nil, "", "", fmt.Errorf("gagal generate PDF: %w", err)
 	}
@@ -402,7 +397,7 @@ func getKopSuratImagePath() string {
 	return ""
 }
 
-func (s *SensorService) generateExportPDF(rows []ExportTelemetryRow, selectedSensors []model.Sensor, startDate, endDate *time.Time, now time.Time) ([]byte, error) {
+func (s *SensorService) generateExportPDF(rows []ExportTelemetryRow, selectedSensors []model.Sensor, isAllSensors bool, startDate, endDate *time.Time, now time.Time) ([]byte, error) {
 	pdf := gofpdf.New("P", "mm", "A4", "")
 	pdf.SetMargins(12, 12, 12)
 	pdf.SetAutoPageBreak(true, 18)
@@ -461,7 +456,7 @@ func (s *SensorService) generateExportPDF(rows []ExportTelemetryRow, selectedSen
 	}
 
 	var sensorInfoStr string
-	if len(selectedSensors) == 9 {
+	if isAllSensors {
 		sensorInfoStr = "Semua Sensor"
 	} else if len(selectedSensors) == 1 {
 		code := SensorCodeMap[selectedSensors[0].SensorName]
@@ -477,7 +472,13 @@ func (s *SensorService) generateExportPDF(rows []ExportTelemetryRow, selectedSen
 				codes = append(codes, c)
 			}
 		}
-		sensorInfoStr = fmt.Sprintf("%d Sensor (%s)", len(selectedSensors), strings.Join(codes, ", "))
+		if len(codes) > 3 {
+			sensorInfoStr = fmt.Sprintf("%d Sensor (%s, +%d)", len(selectedSensors), strings.Join(codes[:3], ", "), len(codes)-3)
+		} else if len(codes) > 0 {
+			sensorInfoStr = fmt.Sprintf("%d Sensor (%s)", len(selectedSensors), strings.Join(codes, ", "))
+		} else {
+			sensorInfoStr = fmt.Sprintf("%d Sensor Terpilih", len(selectedSensors))
+		}
 	}
 
 	pdf.SetFont("Times", "", 9)
@@ -497,7 +498,7 @@ func (s *SensorService) generateExportPDF(rows []ExportTelemetryRow, selectedSen
 
 	pdf.Ln(4)
 
-	// Helper function Header Tabel (Total 7+26+18+31+24+14+17+49 = 186mm)
+	// Helper function Header Tabel (Total 7+24+18+35+24+14+17+47 = 186mm)
 	printHeader := func() {
 		pdf.SetFillColor(55, 65, 81) // Dark Slate / Charcoal #374151
 		pdf.SetTextColor(255, 255, 255)
@@ -505,13 +506,13 @@ func (s *SensorService) generateExportPDF(rows []ExportTelemetryRow, selectedSen
 		pdf.SetDrawColor(156, 163, 175)
 
 		pdf.CellFormat(7, 7, "No", "1", 0, "C", true, 0, "")
-		pdf.CellFormat(26, 7, "Waktu", "1", 0, "C", true, 0, "")
+		pdf.CellFormat(24, 7, "Waktu", "1", 0, "C", true, 0, "")
 		pdf.CellFormat(18, 7, "Kode Sensor", "1", 0, "C", true, 0, "")
-		pdf.CellFormat(31, 7, "Nama Sensor", "1", 0, "C", true, 0, "")
+		pdf.CellFormat(35, 7, "Nama Sensor", "1", 0, "C", true, 0, "")
 		pdf.CellFormat(24, 7, "Nilai", "1", 0, "C", true, 0, "")
 		pdf.CellFormat(14, 7, "Status", "1", 0, "C", true, 0, "")
 		pdf.CellFormat(17, 7, "Kondisi", "1", 0, "C", true, 0, "")
-		pdf.CellFormat(49, 7, "Keterangan", "1", 1, "C", true, 0, "")
+		pdf.CellFormat(47, 7, "Keterangan", "1", 1, "C", true, 0, "")
 	}
 
 	printHeader()
@@ -534,18 +535,21 @@ func (s *SensorService) generateExportPDF(rows []ExportTelemetryRow, selectedSen
 		}
 
 		pdf.SetTextColor(55, 65, 81)
-		pdf.SetFont("Times", "", 8.0)
+		pdf.SetFont("Times", "", 7.5)
 		pdf.CellFormat(7, 6, fmt.Sprintf("%d", i+1), "1", 0, "C", true, 0, "")
-		pdf.CellFormat(26, 6, r.RecordedAt.Format("02/01/2006 15:04:05"), "1", 0, "C", true, 0, "")
+		pdf.CellFormat(24, 6, r.RecordedAt.Format("02/01/2006 15:04:05"), "1", 0, "C", true, 0, "")
+		pdf.SetFont("Times", "", 8.0)
 		pdf.CellFormat(18, 6, r.SensorCode, "1", 0, "C", true, 0, "")
 
-		// Nama Sensor dengan lebar 31mm & font auto-fit agar tidak terpotong
+		// Nama Sensor dengan lebar 35mm & font auto-fit agar tidak tumpang tindih
 		nameStr := " " + tr(r.SensorName)
-		pdf.SetFont("Times", "", 8.0)
-		if pdf.GetStringWidth(nameStr) > 29 {
-			pdf.SetFont("Times", "", 7.0)
+		for _, sz := range []float64{8.0, 7.2, 6.5, 6.0} {
+			pdf.SetFont("Times", "", sz)
+			if pdf.GetStringWidth(nameStr) <= 33 {
+				break
+			}
 		}
-		pdf.CellFormat(31, 6, nameStr, "1", 0, "L", true, 0, "")
+		pdf.CellFormat(35, 6, nameStr, "1", 0, "L", true, 0, "")
 		pdf.SetFont("Times", "", 8.0)
 
 		// Nilai
@@ -593,13 +597,13 @@ func (s *SensorService) generateExportPDF(rows []ExportTelemetryRow, selectedSen
 		pdf.SetFont("Times", "", 7.5)
 		ketStr := " " + tr(r.Keterangan)
 		// Sesuaikan ukuran font dinamis jika teks sangat panjang agar tidak terpotong
-		if pdf.GetStringWidth(ketStr) > 47 {
+		if pdf.GetStringWidth(ketStr) > 45 {
 			pdf.SetFont("Times", "", 6.8)
-			if pdf.GetStringWidth(ketStr) > 47 {
+			if pdf.GetStringWidth(ketStr) > 45 {
 				pdf.SetFont("Times", "", 6.2)
 			}
 		}
-		pdf.CellFormat(49, 6, ketStr, "1", 1, "L", true, 0, "")
+		pdf.CellFormat(47, 6, ketStr, "1", 1, "L", true, 0, "")
 		pdf.SetFont("Times", "", 8.5)
 	}
 

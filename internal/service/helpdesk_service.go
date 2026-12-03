@@ -930,7 +930,7 @@ func (s *HelpdeskService) ExportHelpdeskTickets(status, sensorFilter, search, st
 		}
 	}
 
-	filename := fmt.Sprintf("Riwayat Tiket Helpdesk (%s).pdf", periodeFile)
+	filename := fmt.Sprintf("Riwayat Helpdesk (%s).pdf", periodeFile)
 	pdfBytes, err := s.generateHelpdeskPDF(tickets, userMap, status, periodeDisplay, now, loc)
 	if err != nil {
 		return nil, "", err
@@ -1108,8 +1108,11 @@ func (s *HelpdeskService) generateHelpdeskPDF(tickets []model.HelpdeskTicket, us
 			pdf.CellFormat(18, 6, sensorCode, "1", 0, "C", true, 0, "")
 
 			nameStr := " " + tr(sensorName)
-			if pdf.GetStringWidth(nameStr) > 27 {
-				pdf.SetFont("Times", "", 7.0)
+			for _, sz := range []float64{8.0, 7.0, 6.5, 6.0} {
+				pdf.SetFont("Times", "", sz)
+				if pdf.GetStringWidth(nameStr) <= 27 {
+					break
+				}
 			}
 			pdf.CellFormat(29, 6, nameStr, "1", 0, "L", true, 0, "")
 			pdf.SetFont("Times", "", 8.0)

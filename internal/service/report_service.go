@@ -188,7 +188,7 @@ func (s *ReportService) ExportReport(format, sensorFilter, startDateStr, endDate
 	}
 
 	if fmtClean == "xlsx" {
-		filename := fmt.Sprintf("Riwayat Laporan Tiket Insiden dan Kondisi Sensor (%s).xlsx", filenamePeriode)
+		filename := fmt.Sprintf("Laporan SIGMA (%s).xlsx", filenamePeriode)
 		xlsxBytes, err := s.generateReportXLSX(stats, sensorFilter, periodeStr, now)
 		if err != nil {
 			return nil, "", err
@@ -199,7 +199,7 @@ func (s *ReportService) ExportReport(format, sensorFilter, startDateStr, endDate
 		return xlsxBytes, filename, nil
 	}
 
-	filename := fmt.Sprintf("Riwayat Laporan Tiket Insiden dan Kondisi Sensor (%s).png", filenamePeriode)
+	filename := fmt.Sprintf("Laporan SIGMA (%s).png", filenamePeriode)
 	pngBytes, err := s.generateReportPNG(stats, sensorFilter, periodeStr, now)
 	if err != nil {
 		return nil, "", err

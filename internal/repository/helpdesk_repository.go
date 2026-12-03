@@ -390,7 +390,7 @@ func (r *HelpdeskRepository) ResolveTicket(ticketID uuid.UUID, actorID uuid.UUID
 			return fmt.Errorf("hanya Super Admin atau IT Support yang berwenang menyelesaikan tiket insiden")
 		}
 
-		if updatedTicket.AssignedBy == nil || *updatedTicket.AssignedBy != actorID {
+		if actor.Role != model.RoleSuperAdmin && (updatedTicket.AssignedBy == nil || *updatedTicket.AssignedBy != actorID) {
 			return fmt.Errorf("tiket harus diselesaikan oleh petugas yang menugaskan PIC")
 		}
 		var feedbackCount int64

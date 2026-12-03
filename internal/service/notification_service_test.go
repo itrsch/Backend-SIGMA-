@@ -74,17 +74,17 @@ func TestNotification_RBACAndCategoryValidation(t *testing.T) {
 	}
 }
 
-func TestNotification_Rolling28DayCutoff(t *testing.T) {
+func TestNotification_Rolling1DayCutoff(t *testing.T) {
 	loc := time.FixedZone("WIB", 7*3600)
 	now := time.Date(2026, 11, 29, 15, 0, 0, 0, loc)
 	cutoff := GetNotificationRetentionCutoff(now)
 
-	want := time.Date(2026, 11, 1, 15, 0, 0, 0, loc)
+	want := time.Date(2026, 11, 28, 15, 0, 0, 0, loc)
 	if !cutoff.Equal(want) {
-		t.Errorf("cutoff 28 hari dari 29 Nov diharapkan %v, didapat %v", want, cutoff)
+		t.Errorf("cutoff 1 hari dari 29 Nov diharapkan %v, didapat %v", want, cutoff)
 	}
-	if model.NotificationRetentionDays != 28 {
-		t.Errorf("NotificationRetentionDays harus 28, didapat %d", model.NotificationRetentionDays)
+	if model.NotificationRetentionDays != 1 {
+		t.Errorf("NotificationRetentionDays harus 1, didapat %d", model.NotificationRetentionDays)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"server-room-auth/internal/config"
 	"server-room-auth/internal/handler"
 	"server-room-auth/internal/middleware"
 	"server-room-auth/internal/model"
@@ -74,7 +75,11 @@ func SetupRouter(
 	}
 
 	r := gin.New()
-	_ = r.SetTrustedProxies(nil)
+	if proxies := splitCSV(config.AppConfig.TrustedProxies); len(proxies) > 0 {
+		_ = r.SetTrustedProxies(proxies)
+	} else {
+		_ = r.SetTrustedProxies(nil)
+	}
 
 	// Middleware global
 	r.Use(gin.Recovery())
@@ -82,13 +87,18 @@ func SetupRouter(
 	r.Use(middleware.SecurityHeaders())
 
 	// Konfigurasi CORS
-	r.Use(cors.New(cors.Config{
-		AllowAllOrigins: true,
-		AllowMethods:    []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"},
-		AllowHeaders:    []string{"Origin", "Content-Type", "Authorization"},
-		ExposeHeaders:   []string{"Content-Length", "Content-Disposition"},
-		MaxAge:          12 * time.Hour,
-	}))
+	corsCfg := cors.Config{
+		AllowMethods:  []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"},
+		AllowHeaders:  []string{"Origin", "Content-Type", "Authorization"},
+		ExposeHeaders: []string{"Content-Length", "Content-Disposition"},
+		MaxAge:        12 * time.Hour,
+	}
+	if origins := splitCSV(config.AppConfig.CORSAllowedOrigins); len(origins) > 0 {
+		corsCfg.AllowOrigins = origins
+	} else if gin.Mode() != gin.ReleaseMode {
+		corsCfg.AllowAllOrigins = true
+	}
+	r.Use(cors.New(corsCfg))
 
 	// Batas ukuran body request (2MB)
 	r.MaxMultipartMemory = 2 << 20
@@ -96,12 +106,15 @@ func SetupRouter(
 	// Penyajian file statis publik (tanda tangan dan berkas unggahan)
 	r.Static("/uploads", "./uploads")
 
+	exportLimiter := middleware.APIRateLimiter(15, time.Minute)
+
 	// Rute publik
 	api := r.Group("/api")
+	api.Use(middleware.APIRateLimiter(120, time.Minute))
 	{
 		api.POST("/login", middleware.LoginRateLimiter(), authHandler.Login)
 		// Kanal penerimaan event autentikasi mesin HIKVision / iVMS-4200
-		api.POST("/external/hikvision/events", serverAccessHandler.ReceiveHikvisionEvent)
+		api.POST("/external/hikvision/events", middleware.HikvisionAuthMiddleware(), serverAccessHandler.ReceiveHikvisionEvent)
 	}
 
 	// Rute terproteksi JWT
@@ -228,9 +241,9 @@ func SetupRouter(
 			dashboard.GET("/trends", sensorHandler.GetDashboardTrends)
 		}
 
-		// 2. Sensor (Read: Super Admin, IT Support, Engineering, Guest)
+		// 2. Sensor (Read: Super Admin, IT Support, Engineering, Manajemen, Guest)
 		sensorReadRoles := []string{
-			model.RoleSuperAdmin, model.RoleITSupport, model.RoleEngineering, model.RoleGuest,
+			model.RoleSuperAdmin, model.RoleITSupport, model.RoleEngineering, model.RoleManajemen, model.RoleGuest,
 		}
 		sensorRead := secure.Group("/sensor")
 		sensorRead.Use(middleware.RoleMiddleware(sensorReadRoles...))
@@ -272,7 +285,7 @@ func SetupRouter(
 		sensorExport := secure.Group("/sensor")
 		sensorExport.Use(middleware.RoleMiddleware(sensorExportRoles...))
 		{
-			sensorExport.GET("/export", sensorHandler.ExportSensorHistory)
+			sensorExport.GET("/export", exportLimiter, sensorHandler.ExportSensorHistory)
 		}
 
 		// Laporan Tiket Insiden & Kondisi Sensor (Super Admin dan IT Support)
@@ -282,7 +295,7 @@ func SetupRouter(
 		{
 			report.GET("/statistics", reportHandler.GetReportStatistics)
 			report.GET("/summary", reportHandler.GetReportStatistics) // Alias fleksibel
-			report.GET("/export", reportHandler.ExportReport)
+			report.GET("/export", exportLimiter, reportHandler.ExportReport)
 		}
 
 		// 3. Alarm
@@ -355,7 +368,7 @@ func SetupRouter(
 			helpdeskManage.POST("/tickets", helpdeskHandler.CreateTicket)
 			helpdeskManage.POST("/tickets/:id/resolve", helpdeskHandler.ResolveTicket)
 			helpdeskManage.PUT("/tickets/:id/resolve", helpdeskHandler.ResolveTicket)
-			helpdeskManage.GET("/export", helpdeskHandler.ExportTickets)
+			helpdeskManage.GET("/export", exportLimiter, helpdeskHandler.ExportTickets)
 		}
 
 		// 6. Audit Log (Super Admin & IT Support - Murni Read-Only Tanpa Export/Import)
@@ -389,7 +402,7 @@ func SetupRouter(
 		serverAccessAdminGroup.Use(middleware.RoleMiddleware(serverAccessHistoryRoles...))
 		{
 			serverAccessAdminGroup.GET("/history", serverAccessHandler.GetAccessHistory)
-			serverAccessAdminGroup.GET("/export", serverAccessHandler.ExportAccessHistory)
+			serverAccessAdminGroup.GET("/export", exportLimiter, serverAccessHandler.ExportAccessHistory)
 		}
 
 		// 8. Restore Database - Khusus Super Admin (Full SQL Backup & Disaster Recovery)
@@ -397,8 +410,8 @@ func SetupRouter(
 		restoreAdminGroup.Use(middleware.RoleMiddleware(model.RoleSuperAdmin))
 		{
 			restoreAdminGroup.GET("/history", restoreHandler.GetRestoreHistory)
-			restoreAdminGroup.GET("/export", restoreHandler.ExportDatabase)
-			restoreAdminGroup.POST("/import", restoreHandler.ImportDatabase)
+			restoreAdminGroup.GET("/export", exportLimiter, restoreHandler.ExportDatabase)
+			restoreAdminGroup.POST("/import", exportLimiter, restoreHandler.ImportDatabase)
 		}
 
 		// 9. Notifikasi Web (Semua 6 role terautentikasi; visibilitas ticket vs general difilter otomatis sesuai role)
@@ -412,4 +425,14 @@ func SetupRouter(
 	}
 
 	return r
+}
+
+func splitCSV(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }

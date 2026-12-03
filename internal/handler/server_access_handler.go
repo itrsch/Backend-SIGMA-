@@ -60,6 +60,7 @@ func (h *ServerAccessHandler) ReceiveHikvisionEvent(c *gin.Context) {
 	}
 
 	if len(rawBytes) == 0 {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
 		bodyBytes, err := io.ReadAll(c.Request.Body)
 		if err != nil {
 			response.Error(c, http.StatusBadRequest, "Gagal membaca payload event mesin HIKVision", "ERR_READ_PAYLOAD_FAILED", err.Error())
@@ -237,7 +238,7 @@ func (h *ServerAccessHandler) ExportAccessHistory(c *gin.Context) {
 
 	if h.service == nil {
 		contentType := "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-		c.Header("Content-Disposition", "attachment; filename=\"Riwayat Akses Ruang Server (Semua Periode).xlsx\"")
+		c.Header("Content-Disposition", "attachment; filename=\"Riwayat Akses Server (Semua Periode).xlsx\"")
 		c.Data(http.StatusOK, contentType, []byte{})
 		return
 	}
