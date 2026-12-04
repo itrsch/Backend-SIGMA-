@@ -44,7 +44,6 @@ type ServerAccessItemDTO struct {
 	EntryTime        *time.Time `json:"entry_time"`
 	ExitTime         *time.Time `json:"exit_time"`
 	VerificationMode string     `json:"verification_mode"`
-	Status           string     `json:"status"`
 }
 
 // ServerAccessActiveDTO merepresentasikan kondisi form Input Tujuan aktif (GET /active & POST /purpose)
@@ -408,7 +407,6 @@ func mapServerAccessToDTO(a *model.ServerAccess) ServerAccessItemDTO {
 		EntryTime:        toUTCTimePtr(a.EntryTime),
 		ExitTime:         toUTCTimePtr(a.ExitTime),
 		VerificationMode: a.VerificationMode,
-		Status:           a.Status,
 	}
 }
 
