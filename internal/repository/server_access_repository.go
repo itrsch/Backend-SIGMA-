@@ -39,13 +39,13 @@ func (r *ServerAccessRepository) FindUserByNameOrNIK(identifier string) (*model.
 
 	var user model.User
 
-	// 1. Prioritas Utama: Cek kecocokan presisi eksak pada Nama Lengkap (case-insensitive & trimmed)
-	if err := r.db.Where("LOWER(TRIM(nama)) = LOWER(?)", clean).First(&user).Error; err == nil {
+	// 1. Prioritas Utama: Cek kecocokan presisi eksak pada Nama Lengkap (case-insensitive & trimmed) pada user aktif
+	if err := r.db.Where("LOWER(TRIM(nama)) = LOWER(?) AND is_active = ?", clean, true).First(&user).Error; err == nil {
 		return &user, nil
 	}
 
-	// 2. Fallback Sekunder: Cek kecocokan presisi eksak pada NIK (jika identifier berupa digit NIK dari scanner mandiri)
-	if err := r.db.Where("LOWER(TRIM(nik)) = LOWER(?)", clean).First(&user).Error; err == nil {
+	// 2. Fallback Sekunder: Cek kecocokan presisi eksak pada NIK pada user aktif
+	if err := r.db.Where("LOWER(TRIM(nik)) = LOWER(?) AND is_active = ?", clean, true).First(&user).Error; err == nil {
 		return &user, nil
 	}
 
@@ -362,7 +362,9 @@ func (r *ServerAccessRepository) GetAccessHistoryPaged(page, limit int, search s
 
 	query := r.db.Model(&model.ServerAccess{}).
 		Joins("LEFT JOIN users ON users.id = server_accesses.user_id").
-		Preload("User").
+		Preload("User", func(db *gorm.DB) *gorm.DB {
+			return db.Unscoped()
+		}).
 		Where("server_accesses.entry_time IS NOT NULL")
 
 	if cleanSearch := strings.TrimSpace(search); cleanSearch != "" {
@@ -405,7 +407,9 @@ func (r *ServerAccessRepository) GetAllAccessHistoryForExport(search string, sta
 
 	query := r.db.Model(&model.ServerAccess{}).
 		Joins("LEFT JOIN users ON users.id = server_accesses.user_id").
-		Preload("User").
+		Preload("User", func(db *gorm.DB) *gorm.DB {
+			return db.Unscoped()
+		}).
 		Where("server_accesses.entry_time IS NOT NULL")
 
 	if cleanSearch := strings.TrimSpace(search); cleanSearch != "" {

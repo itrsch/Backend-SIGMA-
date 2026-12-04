@@ -385,11 +385,11 @@ func (s *HelpdeskService) formatTicketDetail(ticket *model.HelpdeskTicket, viewe
 	// 3. Nama Pelapor / Penugas (dari DB bila sudah ditugaskan; bila belum, tampilkan nama user login berwenang)
 	pelaporName := ""
 	if ticket.AssignedBy != nil && s.userRepo != nil {
-		if u, err := s.userRepo.FindByID(ticket.AssignedBy.String()); err == nil && u != nil && u.Nama != "" {
+		if u, err := s.userRepo.FindByIDIncludingDeleted(ticket.AssignedBy.String()); err == nil && u != nil && u.Nama != "" {
 			pelaporName = u.Nama
 		}
 	} else if len(viewerUserID) > 0 && viewerUserID[0] != uuid.Nil && s.userRepo != nil {
-		if u, err := s.userRepo.FindByID(viewerUserID[0].String()); err == nil && u != nil && u.Nama != "" {
+		if u, err := s.userRepo.FindByIDIncludingDeleted(viewerUserID[0].String()); err == nil && u != nil && u.Nama != "" {
 			if u.Role == model.RoleSuperAdmin || u.Role == model.RoleITSupport {
 				pelaporName = u.Nama
 			}
@@ -399,7 +399,7 @@ func (s *HelpdeskService) formatTicketDetail(ticket *model.HelpdeskTicket, viewe
 	// 4. Nama PIC yang ditugaskan
 	picName := ""
 	if ticket.AssignedTo != nil && s.userRepo != nil {
-		if u, err := s.userRepo.FindByID(ticket.AssignedTo.String()); err == nil && u != nil && u.Nama != "" {
+		if u, err := s.userRepo.FindByIDIncludingDeleted(ticket.AssignedTo.String()); err == nil && u != nil && u.Nama != "" {
 			picName = u.Nama
 		}
 	}
@@ -920,13 +920,11 @@ func (s *HelpdeskService) ExportHelpdeskTickets(status, sensorFilter, search, st
 		}
 	}
 
-	// Buat peta nama pengguna untuk resolusi PIC secara efisien tanpa N+1 query
+	// Buat peta nama pengguna termasuk akun terhapus untuk resolusi PIC tiket lama tanpa N+1 query
 	userMap := make(map[uuid.UUID]string)
 	if s.userRepo != nil {
-		if users, _, err := s.userRepo.GetAllUsers("", "", "", 0, 0); err == nil {
-			for _, u := range users {
-				userMap[u.ID] = u.Nama
-			}
+		if names, err := s.userRepo.GetAllUserNamesIncludingDeleted(); err == nil {
+			userMap = names
 		}
 	}
 

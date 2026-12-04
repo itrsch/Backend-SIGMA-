@@ -90,10 +90,10 @@ func NewRestoreService(repo *repository.RestoreRepository, userRepo ...*reposito
 	}
 }
 
-// resolvePerformerName mencari nama lengkap Super Admin berdasarkan UUID
+// resolvePerformerName mencari nama lengkap Super Admin berdasarkan UUID (termasuk akun terhapus)
 func (s *RestoreService) resolvePerformerName(userID uuid.UUID) string {
 	if s.userRepo != nil && userID != uuid.Nil {
-		if u, err := s.userRepo.FindByID(userID.String()); err == nil && u != nil && strings.TrimSpace(u.Nama) != "" {
+		if u, err := s.userRepo.FindByIDIncludingDeleted(userID.String()); err == nil && u != nil && strings.TrimSpace(u.Nama) != "" {
 			return u.Nama
 		}
 	}

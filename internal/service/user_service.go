@@ -17,6 +17,12 @@ import (
 	"github.com/google/uuid"
 )
 
+var (
+	ErrUserNotFound     = errors.New("Pengguna tidak ditemukan")
+	ErrCannotDeleteSelf = errors.New("Anda tidak diperbolehkan menghapus akun anda sendiri")
+	ErrDeleteUserFailed = errors.New("Gagal menghapus data pengguna, silakan coba beberapa saat lagi")
+)
+
 type UserService struct {
 	userRepo            *repository.UserRepository
 	notificationService *NotificationService
@@ -544,26 +550,33 @@ func (s *UserService) UploadUserSignature(id string, fileHeader *multipart.FileH
 	return &item, nil
 }
 
-// Hapus data pengguna
+// Hapus data pengguna secara soft delete sambil menjaga riwayat audit & akses
 func (s *UserService) DeleteUser(id string, currentAdminNIK string, actorID ...uuid.UUID) error {
-	user, err := s.userRepo.FindByID(strings.TrimSpace(id))
-	if err != nil || user == nil {
-		return errors.New("Pengguna tidak ditemukan")
+	cleanID := strings.TrimSpace(id)
+	if cleanID == "" {
+		return ErrUserNotFound
 	}
 
-	// Cegah penghapusan akun yang sedang dipakai login
-	if strings.TrimSpace(user.NIK) == strings.TrimSpace(currentAdminNIK) {
-		return errors.New("Anda tidak diperbolehkan menghapus akun anda sendiri")
+	user, err := s.userRepo.FindByID(cleanID)
+	if err != nil || user == nil {
+		return ErrUserNotFound
+	}
+
+	// Cegah penghapusan akun yang sedang dipakai login (cek UUID maupun NIK)
+	actorUUID := firstActorID(actorID...)
+	if (actorUUID != uuid.Nil && user.ID == actorUUID) ||
+		(strings.TrimSpace(currentAdminNIK) != "" && strings.EqualFold(strings.TrimSpace(user.NIK), strings.TrimSpace(currentAdminNIK))) {
+		return ErrCannotDeleteSelf
 	}
 
 	deletedID := user.ID
 	deletedName := user.Nama
-	if err := s.userRepo.DeleteUser(strings.TrimSpace(id)); err != nil {
-		return err
+	if err := s.userRepo.SoftDeleteUser(user.ID, time.Now()); err != nil {
+		return ErrDeleteUserFailed
 	}
 
 	if s.notificationService != nil {
-		s.notificationService.NotifyUserDeleted(firstActorID(actorID...), deletedID, deletedName)
+		s.notificationService.NotifyUserDeleted(actorUUID, deletedID, deletedName)
 	}
 	return nil
 }

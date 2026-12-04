@@ -296,20 +296,29 @@ func (r *AuditLogRepository) FindSessionByJTI(sessionJTI string) (*model.AuditLo
 	return &log, nil
 }
 
-// IsSessionClosed memeriksa apakah sesi dengan session_jti sudah ditutup (logout_at != nil)
+// IsSessionClosed memeriksa apakah sesi dengan session_jti sudah ditutup atau pemilik akunnya sudah dihapus/dinonaktifkan
 func (r *AuditLogRepository) IsSessionClosed(sessionJTI string) (bool, error) {
 	if r == nil || r.db == nil || sessionJTI == "" {
 		return false, nil
 	}
-	var log model.AuditLog
-	err := r.db.Select("id, logout_at").Where("session_jti = ?", sessionJTI).First(&log).Error
+	var auditLog model.AuditLog
+	err := r.db.Select("id, user_id, logout_at").Where("session_jti = ?", sessionJTI).First(&auditLog).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return false, nil
 		}
 		return false, err
 	}
-	return log.LogoutAt != nil, nil
+	if auditLog.LogoutAt != nil {
+		return true, nil
+	}
+	if auditLog.UserID != nil && *auditLog.UserID != uuid.Nil {
+		var activeCount int64
+		if errUser := r.db.Model(&model.User{}).Where("id = ? AND is_active = ?", *auditLog.UserID, true).Count(&activeCount).Error; errUser == nil && activeCount == 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // UpsertTabPresence memperbarui heartbeat atau meregistrasikan tab baru untuk sesi

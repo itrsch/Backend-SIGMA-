@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -151,7 +152,14 @@ func (h *UserHandler) DeleteUser(c *gin.Context) {
 	actorID, _ := uuid.Parse(strings.TrimSpace(c.GetString("user_id")))
 
 	if err := h.userService.DeleteUser(id, currentAdminNIK, actorID); err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_DELETE_USER", "")
+		switch {
+		case errors.Is(err, service.ErrUserNotFound):
+			response.Error(c, http.StatusNotFound, err.Error(), "ERR_USER_NOT_FOUND", "")
+		case errors.Is(err, service.ErrCannotDeleteSelf):
+			response.Error(c, http.StatusBadRequest, err.Error(), "ERR_DELETE_USER", "")
+		default:
+			response.Error(c, http.StatusInternalServerError, service.ErrDeleteUserFailed.Error(), "ERR_DELETE_USER", "")
+		}
 		return
 	}
 

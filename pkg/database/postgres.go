@@ -97,6 +97,9 @@ func EnsureIndexes() {
 	DB.Exec("CREATE INDEX IF NOT EXISTS idx_server_accesses_user_status ON server_accesses (user_id, status);")
 	if DB.Dialector != nil && DB.Dialector.Name() == "postgres" {
 		DB.Exec("ALTER TABLE server_accesses ALTER COLUMN entry_time DROP NOT NULL;")
+		DB.Exec("ALTER TABLE users DROP CONSTRAINT IF EXISTS uni_users_nik;")
+		DB.Exec("DROP INDEX IF EXISTS idx_users_nik;")
+		DB.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_nik_active ON users (nik) WHERE deleted_at IS NULL;")
 	}
 }
 
@@ -272,7 +275,7 @@ func syncMasterUserSignatures() {
 
 func SeedUsers() {
 	var count int64
-	DB.Model(&model.User{}).Count(&count)
+	DB.Unscoped().Model(&model.User{}).Count(&count)
 	if count > 0 {
 		// Bersihkan data dummy mock login agar data last_login murni riil (null jika belum pernah login)
 		mockLoginTime := time.Date(2026, 10, 27, 6, 35, 0, 0, time.UTC)
