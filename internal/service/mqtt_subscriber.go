@@ -189,6 +189,10 @@ type AlertPayload struct {
 
 func (s *MQTTSubscriber) Start() {
 	cfg := config.AppConfig
+	if strings.TrimSpace(cfg.MQTTBroker) == "" {
+		log.Println("[MQTT] Subscriber nonaktif (MQTT_BROKER belum disetel)")
+		return
+	}
 
 	opts := mqtt.NewClientOptions()
 	opts.AddBroker(cfg.MQTTBroker)

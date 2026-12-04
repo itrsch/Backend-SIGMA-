@@ -24,11 +24,8 @@ func main() {
 	config.LoadConfig()
 
 	// 2. Inisialisasi utilitas dan database
-	if config.AppConfig.JWTSecret == "" || config.AppConfig.JWTSecret == config.DefaultJWTSecret {
-		if os.Getenv("GIN_MODE") == "release" {
-			log.Fatal("[SECURITY] JWT_SECRET wajib diisi dengan kunci acak yang kuat pada mode release")
-		}
-		log.Println("[SECURITY WARNING] JWT_SECRET masih menggunakan nilai default; segera ganti di .env sebelum produksi")
+	if config.AppConfig.JWTSecret == "" {
+		log.Fatal("[SECURITY] JWT_SECRET wajib diisi pada file .env")
 	}
 	jwt.InitJWTSecret(config.AppConfig.JWTSecret)
 	database.InitDB()

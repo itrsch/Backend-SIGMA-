@@ -69,21 +69,12 @@ type isapiUserInfoResp struct {
 
 func NewHikvisionWorker(serverAccessService *ServerAccessService) *HikvisionWorker {
 	host := strings.TrimRight(strings.TrimSpace(config.AppConfig.HikvisionHost), "/")
-	if host == "" {
-		host = "http://192.168.10.197"
-	}
-	if !strings.HasPrefix(host, "http://") && !strings.HasPrefix(host, "https://") {
+	if host != "" && !strings.HasPrefix(host, "http://") && !strings.HasPrefix(host, "https://") {
 		host = "http://" + host
 	}
 
 	user := strings.TrimSpace(config.AppConfig.HikvisionUser)
-	if user == "" {
-		user = "admin"
-	}
 	pass := config.AppConfig.HikvisionPassword
-	if pass == "" {
-		pass = "teratai22"
-	}
 
 	// Peta fallback awal sesuai daftar user yang terdaftar di mesin Hikvision DS-K1T804BEF
 	defaultEmpMap := map[string]string{
@@ -127,6 +118,11 @@ func NewHikvisionWorker(serverAccessService *ServerAccessService) *HikvisionWork
 
 // Start menjalankan goroutine pemantau mesin Hikvision di latar belakang
 func (w *HikvisionWorker) Start() {
+	if strings.TrimSpace(w.host) == "" {
+		log.Println("[HIKVISION] Worker nonaktif (HIKVISION_HOST belum disetel)")
+		return
+	}
+
 	go func() {
 		w.tryInitBaseline()
 

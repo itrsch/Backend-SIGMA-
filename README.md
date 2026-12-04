@@ -58,7 +58,7 @@ Dibangun menggunakan bahasa pemrograman **Golang**, framework **Gin**, ORM **GOR
 - **Telegram Bot Token** (dari `@BotFather`).
 
 ### 2. Konfigurasi Lingkungan (`.env`)
-Salin file `.env.example` menjadi `.env`, lalu sesuaikan kredensial database, broker MQTT, dan bot Telegram:
+Buat file `.env` di direktori `Backend`, lalu sesuaikan kredensial database, broker MQTT, dan bot Telegram:
 ```env
 APP_PORT=8080
 
