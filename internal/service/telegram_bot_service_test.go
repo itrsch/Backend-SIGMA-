@@ -84,6 +84,9 @@ func TestTelegramBotService_HelpdeskRBACAndMenu(t *testing.T) {
 		if !strings.Contains(menu, "/status") || !strings.Contains(menu, "/datasensor") {
 			t.Errorf("menu /start untuk role %q harus tetap menampilkan /status dan /datasensor", role)
 		}
+		if !strings.Contains(menu, "Ringkasan kondisi sensor") || strings.Contains(menu, "kesehatan sensor") {
+			t.Errorf("menu /start /status diharapkan bertuliskan 'Ringkasan kondisi sensor', hasilnya:\n%s", menu)
+		}
 	}
 
 	forbidden := buildHelpdeskForbiddenMessage()
@@ -97,11 +100,15 @@ func TestTelegramBotService_HelpdeskRBACAndMenu(t *testing.T) {
 func TestTelegramBotService_DataSensorIncludesMaintenance(t *testing.T) {
 	v31 := 31.0
 	v24 := 24.0
+	v50 := 50.0
+	v62 := 62.5
 	v0 := 0.0
 
 	data := []DashboardSensorResponse{
 		{SensorName: "Suhu Ruang Server", CurrentValue: &v31, Status: model.SeverityKritis, Unit: "°C"},
 		{SensorName: "Suhu Rak Server", CurrentValue: &v24, Status: model.SeverityNormal, Unit: "°C"},
+		{SensorName: "Kelembapan Ruang Server", CurrentValue: &v50, Status: model.SeverityNormal, Unit: "%"},
+		{SensorName: "Kelembapan Rak Server", CurrentValue: &v62, Status: model.SeverityPeringatan, Unit: "%"},
 		{SensorName: "Deteksi Gerakan", CurrentValue: &v0, Status: model.SeverityMaintenance, Unit: "Boolean"},
 		{SensorName: "Deteksi Getaran Plafon", CurrentValue: nil, Status: model.SeverityMaintenance, Unit: "Boolean"},
 		{SensorName: "Deteksi Getaran Rak", CurrentValue: nil, Status: model.SeverityMaintenance, Unit: "Boolean"},
@@ -110,10 +117,13 @@ func TestTelegramBotService_DataSensorIncludesMaintenance(t *testing.T) {
 
 	msg := buildDataSensorMessage(data)
 	for _, want := range []string{
-		"❌ Offline: 1    | ✅ Normal: 1",
-		"⚠️ Peringatan: 0 | 🚨 Kritis: 1",
+		"📈 <b>DATA PEMBACAAN SELURUH SENSOR</b>",
+		"❌ Offline: 1    | ✅ Normal: 2",
+		"⚠️ Peringatan: 1 | 🚨 Kritis: 1",
 		"🔧 Maintenance: 3",
 		"🚨 Suhu Ruang Server: 31.00 °C",
+		"✅ Kelembapan Ruang Server: 50.00%",
+		"⚠️ Kelembapan Rak Server: 62.50%",
 		"🔧 Deteksi Gerakan: Maintenance",
 		"🔧 Deteksi Getaran Plafon: Maintenance",
 		"🔧 Deteksi Getaran Rak: Maintenance",
@@ -124,7 +134,17 @@ func TestTelegramBotService_DataSensorIncludesMaintenance(t *testing.T) {
 		}
 	}
 
-	// Pastikan /status juga mengenali Maintenance
+	// Pastikan /status juga memakai judul bold dan mengenali Maintenance
+	statusMsg := buildStatusMessage(data)
+	for _, want := range []string{
+		"📊 <b>STATUS SELURUH SENSOR</b>",
+		"🔧 Deteksi Gerakan: Maintenance",
+	} {
+		if !strings.Contains(statusMsg, want) {
+			t.Errorf("pesan /status diharapkan memuat %q, hasilnya:\n%s", want, statusMsg)
+		}
+	}
+
 	icon, label := formatStatusRow("Deteksi Gerakan", model.SeverityMaintenance)
 	if icon != "🔧" || label != "Maintenance" {
 		t.Errorf("formatStatusRow Maintenance diharapkan (🔧, Maintenance), didapat (%s, %s)", icon, label)
@@ -181,5 +201,61 @@ func TestTelegramBotService_HelpdeskTicketFormatting(t *testing.T) {
 		if !strings.Contains(outProses, want) {
 			t.Errorf("format tiket diproses diharapkan memuat %q, hasilnya:\n%s", want, outProses)
 		}
+	}
+}
+
+func TestTelegramBotService_CommandRoutingAndUnknownFallback(t *testing.T) {
+	bot := NewTelegramBotService(nil, nil)
+	bot.userLookup = func(chatID string) (*model.User, error) {
+		switch chatID {
+		case "1001":
+			return &model.User{Nama: "Admin", Role: model.RoleSuperAdmin, IsActive: true}, nil
+		case "1002":
+			return &model.User{Nama: "Security", Role: model.RoleSecurity, IsActive: true}, nil
+		default:
+			return nil, nil
+		}
+	}
+
+	var sentMessages []string
+	bot.sendMessage = func(_, text string) error {
+		sentMessages = append(sentMessages, text)
+		return nil
+	}
+
+	// Pesan biasa tanpa prefix '/' diabaikan
+	bot.handleCommand("halo min", "1001")
+	if len(sentMessages) != 0 {
+		t.Fatalf("pesan non-perintah seharusnya diabaikan, namun terkirim %d pesan", len(sentMessages))
+	}
+
+	// Perintah salah ketik dan bekas alias (/suhu, /helpdeskl) diarahkan ke /help
+	for _, unknownCmd := range []string{"/statuss", "/suhu", "/helpdeskl", "/ngawur@sigma_bot"} {
+		sentMessages = nil
+		bot.handleCommand(unknownCmd, "1001")
+		if len(sentMessages) != 1 || !strings.Contains(sentMessages[0], "/help") || !strings.Contains(sentMessages[0], "Perintah tidak dikenali") {
+			t.Errorf("perintah %q seharusnya membalas arahan ke /help, didapat: %v", unknownCmd, sentMessages)
+		}
+	}
+
+	// Perintah /HELP@bot (huruf besar + mention) tetap dikenali sebagai /help
+	sentMessages = nil
+	bot.handleCommand("/HELP@sigma_bot", "1001")
+	if len(sentMessages) != 1 || !strings.Contains(sentMessages[0], "Ringkasan kondisi sensor") {
+		t.Errorf("/HELP@sigma_bot seharusnya menampilkan menu start, didapat: %v", sentMessages)
+	}
+
+	// Non-admin memanggil /helpdesk ditolak dengan pesan akses terbatas
+	sentMessages = nil
+	bot.handleCommand("/helpdesk", "1002")
+	if len(sentMessages) != 1 || !strings.Contains(sentMessages[0], "AKSES TERBATAS") {
+		t.Errorf("non-admin /helpdesk seharusnya mendapat AKSES TERBATAS, didapat: %v", sentMessages)
+	}
+
+	// User tidak terdaftar mendapat AKSES DITOLAK
+	sentMessages = nil
+	bot.handleCommand("/start", "9999")
+	if len(sentMessages) != 1 || !strings.Contains(sentMessages[0], "AKSES DITOLAK") {
+		t.Errorf("user tak terdaftar seharusnya mendapat AKSES DITOLAK, didapat: %v", sentMessages)
 	}
 }

@@ -48,7 +48,7 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         100,
 			ticketNumber:   "TKT-01",
 			isReminder:     false,
-			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Suhu Rak Server", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Suhu pada rak server mencapai 32.5 °C</b>", "#TKT-01"},
+			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Suhu Rak Server", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Suhu pada rak server mencapai 32.5 °C</b>", "#TKT-01", "Segera lakukan pengecekan dan tindak lanjut di Helpdesk."},
 			mustNotContain: []string{"Batas:", "Ambang Batas", "Judul", "Nilai"},
 		},
 		{
@@ -74,7 +74,7 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         100,
 			ticketNumber:   "TKT-02",
 			isReminder:     false,
-			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Kelembapan Rak Server", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Kelembapan pada rak server mencapai 75 %</b>", "#TKT-02"},
+			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Kelembapan Rak Server", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Kelembapan pada rak server mencapai 75 %</b>", "#TKT-02", "Segera lakukan pengecekan dan tindak lanjut di Helpdesk."},
 			mustNotContain: []string{"Batas:", "%RH", "Terlalu Lembap", "Nilai"},
 		},
 		{
@@ -87,7 +87,7 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         100,
 			ticketNumber:   "",
 			isReminder:     false,
-			mustContain:    []string{"⚠️ <b>PERINGATAN</b>", "<code>Sensor  :</code> Pintu Ruang Server", "<code>Status  :</code> <b>Peringatan</b>", "<code>Kondisi :</code> <b>Pintu pada ruang server kebuka</b>"},
+			mustContain:    []string{"⚠️ <b>PERINGATAN</b>", "<code>Sensor  :</code> Pintu Ruang Server", "<code>Status  :</code> <b>Peringatan</b>", "<code>Kondisi :</code> <b>Pintu pada ruang server terbuka</b>"},
 			mustNotContain: []string{"1.00", "Batas:", "Tiket", "terlalu lama"},
 		},
 		{
@@ -100,8 +100,8 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         1,
 			ticketNumber:   "TKT-03",
 			isReminder:     false,
-			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Deteksi Gerakan", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Terdeteksi gerakan pada ruang server</b>", "#TKT-03"},
-			mustNotContain: []string{"1.00", "Batas:", "pergerakan di"},
+			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Deteksi Gerakan", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Terdeteksi gerakan pada ruang server</b>", "#TKT-03", "Segera lakukan pengecekan dan tindak lanjut di Helpdesk."},
+			mustNotContain: []string{"1.00", "Batas:", "pergerakan di", "keamanan"},
 		},
 		{
 			name:           "Deteksi Getaran Plafon Kritis",
@@ -139,8 +139,8 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         1,
 			ticketNumber:   "TKT-05",
 			isReminder:     false,
-			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Deteksi Asap", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Terdeteksi asap pada ruang server</b>", "DARURAT!", "#TKT-05"},
-			mustNotContain: []string{"1.00", "Batas:"},
+			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Deteksi Asap", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Terdeteksi asap pada ruang server</b>", "Segera lakukan pengecekan dan tindak lanjut di Helpdesk.", "#TKT-05"},
+			mustNotContain: []string{"1.00", "Batas:", "DARURAT!"},
 		},
 		{
 			name:           "Deteksi Kebocoran Air Kritis",
@@ -152,8 +152,8 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         1,
 			ticketNumber:   "TKT-06",
 			isReminder:     false,
-			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Deteksi Kebocoran Air", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Terdeteksi kebocoran air pada ruang server</b>", "DARURAT!", "#TKT-06"},
-			mustNotContain: []string{"1.00", "Batas:"},
+			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Deteksi Kebocoran Air", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Terdeteksi kebocoran air pada ruang server</b>", "Segera lakukan pengecekan dan tindak lanjut di Helpdesk.", "#TKT-06"},
+			mustNotContain: []string{"1.00", "Batas:", "DARURAT!"},
 		},
 		{
 			name:           "Suhu Ruang Server Kritis Berlanjut 15 Menit (Tanpa Tiket Baru)",
@@ -388,7 +388,7 @@ func TestBuildTicketFeedbackMessage(t *testing.T) {
 	for _, want := range []string{
 		"💬 <b>UMPAN BALIK HELPDESK — Tiket #TKT-06</b>",
 		"<code>Sensor      :</code> Deteksi Gerakan",
-		"<code>Status      :</code> <b>Proses</b>",
+		"<code>Status      :</code> <b>Diproses</b>",
 		"<code>Kondisi     :</code> <b>Terdeteksi gerakan pada ruang server</b>",
 		"<code>Petugas PIC :</code> Suhartono",
 		"<code>Waktu       :</code> 30 Nov 2026, 15:25 WIB",
@@ -398,6 +398,20 @@ func TestBuildTicketFeedbackMessage(t *testing.T) {
 		if !strings.Contains(msg, want) {
 			t.Errorf("pesan umpan balik diharapkan memuat %q, hasilnya:\n%s", want, msg)
 		}
+	}
+
+	msgEmptyStatus := BuildTicketFeedbackMessage(TicketFeedbackAlertPayload{
+		TicketNumber: "TKT-07",
+		SensorName:   "Suhu Ruang Server",
+		Value:        31,
+		Unit:         "°C",
+		Severity:     model.SeverityKritis,
+		Status:       "",
+		PICName:      "Suhartono",
+		EventTime:    ts,
+	})
+	if !strings.Contains(msgEmptyStatus, "<code>Status      :</code> <b>Diproses</b>") {
+		t.Errorf("status umpan balik default diharapkan Diproses, hasilnya:\n%s", msgEmptyStatus)
 	}
 }
 

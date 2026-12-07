@@ -804,7 +804,6 @@ type reportFonts struct {
 	cardSub     font.Face // 11.5pt Regular
 	donutNum    font.Face // 38pt Bold
 	donutLabel  font.Face // 8.5pt Bold
-	slicePct    font.Face // 11pt Bold
 	legendItem  font.Face // 13pt Medium
 	legendVal   font.Face // 13pt Medium
 	condItem    font.Face // 15pt Medium
@@ -838,9 +837,6 @@ func (rf *reportFonts) Close() {
 	}
 	if rf.donutLabel != nil {
 		_ = rf.donutLabel.Close()
-	}
-	if rf.slicePct != nil {
-		_ = rf.slicePct.Close()
 	}
 	if rf.legendItem != nil {
 		_ = rf.legendItem.Close()
@@ -906,9 +902,6 @@ func initReportFonts() (*reportFonts, error) {
 		return nil, errFace
 	}
 	if rf.donutLabel, errFace = createFace(boldFont, 8.5); errFace != nil {
-		return nil, errFace
-	}
-	if rf.slicePct, errFace = createFace(boldFont, 11); errFace != nil {
 		return nil, errFace
 	}
 	if rf.legendItem, errFace = createFace(mediumFont, 13); errFace != nil {
@@ -1177,7 +1170,7 @@ func (s *ReportService) generateReportPNG(stats *ReportStatisticsResponse, senso
 	// Gambar Donat Kartu 2 di Sisi Kiri Kartu
 	donut2CX := cardX + 225
 	donut2CY := card2Y + 300
-	drawModernDonutChart(canvas, donut2CX, donut2CY, 125, 78, condSlices, totalRecords, "TOTAL KONDISI SENSOR", fmt.Sprintf("%d", totalRecords), fonts)
+	drawModernDonutChart(canvas, donut2CX, donut2CY, 125, 78, condSlices, totalRecords, "TOTAL KONDISI", fmt.Sprintf("%d", totalRecords), fonts)
 
 	// Gambar Legend Bersih di Sisi Kanan Kartu 2
 	legend2StartX := cardX + 430
@@ -1240,12 +1233,11 @@ func drawMicrochipIcon(img *image.RGBA, x, y int) {
 // drawModernDonutChart merender grafik donat halus dengan celah antar irisan serta teks tebal di tengah
 func drawModernDonutChart(img *image.RGBA, cx, cy int, outerR, innerR float64, slices []chartSlice, total int64, centerTopLabel, centerValLabel string, fonts *reportFonts) {
 	type angleRange struct {
-		start      float64
-		end        float64
-		r          uint8
-		g          uint8
-		b          uint8
-		percentage float64
+		start float64
+		end   float64
+		r     uint8
+		g     uint8
+		b     uint8
 	}
 
 	var ranges []angleRange
@@ -1268,12 +1260,11 @@ func drawModernDonutChart(img *image.RGBA, cx, cy int, outerR, innerR float64, s
 			span := frac * 2 * math.Pi
 			if span > gap {
 				ranges = append(ranges, angleRange{
-					start:      curr + gap/2,
-					end:        curr + span - gap/2,
-					r:          sl.Color.R,
-					g:          sl.Color.G,
-					b:          sl.Color.B,
-					percentage: sl.Percentage,
+					start: curr + gap/2,
+					end:   curr + span - gap/2,
+					r:     sl.Color.R,
+					g:     sl.Color.G,
+					b:     sl.Color.B,
 				})
 			}
 			curr += span
@@ -1344,29 +1335,6 @@ func drawModernDonutChart(img *image.RGBA, cx, cy int, outerR, innerR float64, s
 
 	// Lubang Donat Putih Murni Anti-Aliased
 	drawSmoothCircle(img, float64(cx), float64(cy), innerR-0.5, color.RGBA{255, 255, 255, 255})
-
-	// Label Angka Persentase di Setiap Irisan Donat (Jika Cukup Ruang)
-	midR := (innerR + outerR) / 2.0
-	for _, rg := range ranges {
-		span := rg.end - rg.start
-		// Tampilkan teks persentase hanya jika irisan cukup besar (persentase >= 5% atau span >= 0.28 rad) agar rapi
-		if rg.percentage >= 5.0 || (span >= 0.28 && total > 0) {
-			midAng := (rg.start + rg.end) / 2.0
-			lblX := int(math.Round(float64(cx) + midR*math.Cos(midAng)))
-			lblY := int(math.Round(float64(cy) + midR*math.Sin(midAng)))
-			pctText := fmt.Sprintf("%0.0f%%", rg.percentage)
-			if rg.percentage < 1.0 && rg.percentage > 0 {
-				pctText = fmt.Sprintf("%0.1f%%", rg.percentage)
-			}
-			// Tentukan warna teks (putih tebal, atau slate gelap jika warna irisan sangat terang)
-			lum := 0.299*float64(rg.r) + 0.587*float64(rg.g) + 0.114*float64(rg.b)
-			txtColor := color.RGBA{255, 255, 255, 255}
-			if lum > 190 {
-				txtColor = color.RGBA{15, 23, 42, 255}
-			}
-			drawCenteredText(img, pctText, lblX, lblY+4, fonts.slicePct, txtColor)
-		}
-	}
 
 	// Teks Angka Besar & Label di Tengah Donat
 	drawCenteredText(img, centerValLabel, cx, cy+4, fonts.donutNum, color.RGBA{15, 23, 42, 255})

@@ -38,7 +38,7 @@ func GenerateTelemetryMessage(sensorName, _ string, val float64, durationSec int
 		return fmt.Sprintf("Kelembapan pada rak server mencapai %s %%", formattedVal)
 
 	case "Pintu Ruang Server":
-		return "Pintu pada ruang server kebuka"
+		return "Pintu pada ruang server terbuka"
 
 	case "Deteksi Gerakan":
 		return "Terdeteksi gerakan pada ruang server"

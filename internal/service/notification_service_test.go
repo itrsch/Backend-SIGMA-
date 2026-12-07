@@ -243,8 +243,8 @@ func TestNotification_CleanTelemetryDescription(t *testing.T) {
 			want:  "Suhu pada ruang server mencapai 30 °C",
 		},
 		{
-			input: "  Pintu pada ruang server kebuka. Harap segera ditindaklanjuti.  ",
-			want:  "Pintu pada ruang server kebuka",
+			input: "  Pintu pada ruang server terbuka. Harap segera ditindaklanjuti.  ",
+			want:  "Pintu pada ruang server terbuka",
 		},
 	}
 

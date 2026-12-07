@@ -2,6 +2,8 @@ package service
 
 import (
 	"bytes"
+	"image"
+	"image/color"
 	"image/png"
 	"strings"
 	"testing"
@@ -108,6 +110,57 @@ func TestReportPNGChartGeneration(t *testing.T) {
 	bounds := img.Bounds()
 	if bounds.Dx() != 1240 || bounds.Dy() != 1754 {
 		t.Errorf("Dimensi PNG diharapkan 1240x1754 (A4 Portrait), didapat %dx%d", bounds.Dx(), bounds.Dy())
+	}
+}
+
+func TestDrawModernDonutChart_NoSlicePercentageText(t *testing.T) {
+	fonts, err := initReportFonts()
+	if err != nil {
+		t.Fatalf("gagal inisialisasi font laporan: %v", err)
+	}
+	defer fonts.Close()
+
+	img := image.NewRGBA(image.Rect(0, 0, 400, 400))
+	white := color.RGBA{255, 255, 255, 255}
+	fillRect(img, 0, 0, 400, 400, white)
+
+	sliceColor := color.RGBA{16, 185, 129, 255}
+	slices := []chartSlice{
+		{
+			Label:      "Normal",
+			Count:      100,
+			Percentage: 100.0,
+			Color:      sliceColor,
+		},
+	}
+
+	drawModernDonutChart(img, 200, 200, 125, 78, slices, 100, "TOTAL KONDISI", "100", fonts)
+
+	// Titik tengah busur bawah (angle +pi/2 => x=200, y=301) sebelumnya ditimpa teks putih "100%"
+	for py := 295; py <= 310; py++ {
+		for px := 190; px <= 210; px++ {
+			got := img.RGBAAt(px, py)
+			if got != sliceColor {
+				t.Fatalf("piksel irisan donat pada (%d,%d) seharusnya tetap solid %v tanpa teks persentase, didapat %v", px, py, sliceColor, got)
+			}
+		}
+	}
+
+	// Pastikan teks nilai dan label di tengah donat tetap dirender
+	hasCenterTextPixel := false
+	for py := 180; py <= 235; py++ {
+		for px := 165; px <= 235; px++ {
+			if img.RGBAAt(px, py) != white {
+				hasCenterTextPixel = true
+				break
+			}
+		}
+		if hasCenterTextPixel {
+			break
+		}
+	}
+	if !hasCenterTextPixel {
+		t.Error("label angka dan teks di tengah donat seharusnya tetap dirender")
 	}
 }
 

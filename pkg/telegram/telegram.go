@@ -141,6 +141,10 @@ func buildAlertActionFooter(sensorName, severity string, isReminder bool) string
 		return "Tiket masih berstatus Aktif dan belum ditugaskan ke PIC. Mohon segera lakukan penugasan di Helpdesk."
 	}
 
+	if severity == model.SeverityNormal {
+		return ""
+	}
+
 	if severity == model.SeverityPeringatan {
 		switch sensorName {
 		case "Suhu Ruang Server":
@@ -158,16 +162,7 @@ func buildAlertActionFooter(sensorName, severity string, isReminder bool) string
 		}
 	}
 
-	switch sensorName {
-	case "Deteksi Asap":
-		return "DARURAT! Segera periksa potensi kebakaran dan tindak lanjuti di Helpdesk."
-	case "Deteksi Kebocoran Air":
-		return "DARURAT! Segera periksa sumber kebocoran dan tindak lanjuti di Helpdesk."
-	case "Deteksi Gerakan":
-		return "Segera lakukan pengecekan keamanan dan tindak lanjut di Helpdesk."
-	default:
-		return "Segera lakukan pengecekan dan tindak lanjut di Helpdesk."
-	}
+	return "Segera lakukan pengecekan dan tindak lanjut di Helpdesk."
 }
 
 const telegramDividerLine = "━━━━━━━━━━━━━━━━━━━━━━\n"
@@ -516,8 +511,8 @@ func BuildTicketFeedbackMessage(payload TicketFeedbackAlertPayload) string {
 		severity = model.SeverityKritis
 	}
 	status := strings.TrimSpace(payload.Status)
-	if status == "" {
-		status = model.TicketStatusProses
+	if status == "" || status == model.TicketStatusProses || strings.EqualFold(status, "Diproses") {
+		status = "Diproses"
 	}
 	picName := strings.TrimSpace(payload.PICName)
 	if picName == "" {

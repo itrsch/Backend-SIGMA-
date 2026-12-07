@@ -34,7 +34,15 @@ type TelegramBotService struct {
 	sensorService *SensorService
 	sensorRepo    *repository.SensorRepository
 	userLookup    func(chatID string) (*model.User, error)
+	sendMessage   func(chatID, text string) error
 	stopChan      chan struct{}
+}
+
+func (s *TelegramBotService) sendText(chatID, text string) error {
+	if s.sendMessage != nil {
+		return s.sendMessage(chatID, text)
+	}
+	return telegram.SendRawMessage(chatID, text)
 }
 
 func NewTelegramBotService(sensorService *SensorService, sensorRepo *repository.SensorRepository) *TelegramBotService {
@@ -126,14 +134,6 @@ func (s *TelegramBotService) Stop() {
 	}
 }
 
-// Padding nama sensor
-func padRightSensorName(str string, length int) string {
-	if len(str) >= length {
-		return str
-	}
-	return str + strings.Repeat(" ", length-len(str))
-}
-
 // Urutan prioritas 10 sensor resmi
 func getSensorSortOrder(name string) int {
 	switch name {
@@ -217,12 +217,7 @@ func formatDataSensorRow(name string, valPtr *float64, status string, _ string) 
 		return icon, fmt.Sprintf("%.2f °C", val)
 
 	case "Kelembapan Ruang Server", "Kelembapan Rak Server":
-		valStr := fmt.Sprintf("%.2f", val)
-		valStr = strings.TrimRight(strings.TrimRight(valStr, "0"), ".")
-		if valStr == "" {
-			valStr = "0"
-		}
-		return icon, valStr + "%"
+		return icon, fmt.Sprintf("%.2f%%", val)
 
 	case "Pintu Ruang Server":
 		if status == model.SeverityPeringatan || status == model.SeverityKritis || val >= 1.0 {
@@ -241,67 +236,42 @@ func formatDataSensorRow(name string, valPtr *float64, status string, _ string) 
 	}
 }
 
-// Label dan ikon status
-func getStatusLabel(status string) string {
-	switch status {
-	case model.SeverityPeringatan:
-		return "Peringatan ⚠️"
-	case model.SeverityKritis:
-		return "Kritis 🚨"
-	case model.DeviceStatusOffline:
-		return "Offline ❌"
-	default:
-		return "Normal ✅"
-	}
-}
+// Format pesan /status ringkasan online/offline dan kondisi sensor
+func buildStatusMessage(data []DashboardSensorResponse) string {
+	sorted := make([]DashboardSensorResponse, len(data))
+	copy(sorted, data)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		return getStatusSortOrder(sorted[i].SensorName) < getStatusSortOrder(sorted[j].SensorName)
+	})
 
-// Ikon 10 sensor resmi
-func getSensorIcon(sensorName string) string {
-	switch sensorName {
-	case "Suhu Ruang Server", "Suhu Rak Server":
-		return "🌡️"
-	case "Kelembapan Ruang Server", "Kelembapan Rak Server":
-		return "💧"
-	case "Deteksi Getaran Plafon", "Deteksi Getaran Rak":
-		return "📳"
-	case "Deteksi Gerakan":
-		return "🚶"
-	case "Deteksi Kebocoran Air":
-		return "🌊"
-	case "Deteksi Asap":
-		return "💨"
-	case "Pintu Ruang Server":
-		return "🚪"
-	default:
-		return "📟"
-	}
-}
+	totalSensors := len(sorted)
+	onlineCount := 0
+	offlineCount := 0
 
-// Format nilai sensor
-func formatSensorValue(sensorName string, val float64, unit string) string {
-	switch sensorName {
-	case "Deteksi Gerakan", "Deteksi Getaran Plafon", "Deteksi Getaran Rak", "Deteksi Asap", "Deteksi Kebocoran Air":
-		if val == 0 {
-			return "Tidak Ada"
+	for _, d := range sorted {
+		if d.Status == model.DeviceStatusOffline {
+			offlineCount++
+		} else {
+			onlineCount++
 		}
-		return "Terdeteksi"
-	case "Pintu Ruang Server":
-		if val == 0 {
-			return "Tertutup"
-		}
-		return "Terbuka"
 	}
 
-	valStr := fmt.Sprintf("%.2f", val)
-	valStr = strings.TrimRight(strings.TrimRight(valStr, "0"), ".")
-	if valStr == "" {
-		valStr = "0"
+	const statusDivider = "━━━━━━━━━━━━━━━━━━━━━━"
+
+	var sb strings.Builder
+	sb.WriteString("📊 <b>STATUS SELURUH SENSOR</b>\n")
+	sb.WriteString(statusDivider + "\n")
+	sb.WriteString(fmt.Sprintf("🏥 Total: %d Sensor\n", totalSensors))
+	sb.WriteString(fmt.Sprintf("✅ Online: %d  |  ❌ Offline: %d\n", onlineCount, offlineCount))
+	sb.WriteString(statusDivider + "\n")
+
+	for _, d := range sorted {
+		icon, statusText := formatStatusRow(d.SensorName, d.Status)
+		sb.WriteString(fmt.Sprintf("%s %s: %s\n", icon, d.SensorName, statusText))
 	}
 
-	if unit == "%" || unit == "%RH" {
-		return valStr + "%"
-	}
-	return fmt.Sprintf("%s %s", valStr, unit)
+	sb.WriteString(statusDivider)
+	return sb.String()
 }
 
 // Format pesan /datasensor mencakup seluruh kondisi termasuk Maintenance
@@ -336,7 +306,7 @@ func buildDataSensorMessage(data []DashboardSensorResponse) string {
 	const dataDivider = "━━━━━━━━━━━━━━━━━━━━"
 
 	var sb strings.Builder
-	sb.WriteString("📈 DATA PEMBACAAN SELURUH SENSOR\n")
+	sb.WriteString("📈 <b>DATA PEMBACAAN SELURUH SENSOR</b>\n")
 	sb.WriteString(dataDivider + "\n")
 	sb.WriteString("Ringkasan:\n")
 	sb.WriteString(fmt.Sprintf("❌ Offline: %d    | ✅ Normal: %d\n", offlineCount, normalCount))
@@ -408,7 +378,7 @@ func buildStartMenuMessage(role string) string {
 	sb.WriteString("🤖 <b>BOT MONITORING IOT</b>\n")
 	sb.WriteString(divider + "\n")
 	sb.WriteString("Halo! Gunakan perintah berikut untuk memantau sistem:\n\n")
-	sb.WriteString("📊 <b>/status</b> — Ringkasan kondisi & kesehatan sensor\n")
+	sb.WriteString("📊 <b>/status</b> — Ringkasan kondisi sensor\n")
 	sb.WriteString("📈 <b>/datasensor</b> — Nilai pembacaan realtime seluruh sensor\n")
 	if canAccessHelpdeskCommand(role) {
 		sb.WriteString("🎫 <b>/helpdesk</b> — Tiket helpdesk yang sedang terbuka\n")
@@ -426,19 +396,28 @@ func buildHelpdeskForbiddenMessage() string {
 		divider
 }
 
+// Format pesan balasan saat perintah bot tidak dikenali
+func buildUnknownCommandMessage() string {
+	return "Perintah tidak dikenali. Silakan kirim <b>/help</b> untuk melihat daftar perintah yang tersedia."
+}
+
 func (s *TelegramBotService) handleCommand(text, chatID string) {
 	cmd := strings.TrimSpace(text)
 	if !strings.HasPrefix(cmd, "/") {
 		return
 	}
+	if fields := strings.Fields(cmd); len(fields) > 0 {
+		cmd = fields[0]
+	}
 	if idx := strings.Index(cmd, "@"); idx != -1 {
 		cmd = cmd[:idx]
 	}
+	cmd = strings.ToLower(cmd)
 
 	// Tolak perintah dari pengguna yang tidak terdaftar / tidak aktif di sistem
 	user := s.getAuthorizedUser(chatID)
 	if user == nil {
-		_ = telegram.SendRawMessage(chatID, buildUnauthorizedMessage(chatID))
+		_ = s.sendText(chatID, buildUnauthorizedMessage(chatID))
 		return
 	}
 
@@ -446,62 +425,30 @@ func (s *TelegramBotService) handleCommand(text, chatID string) {
 
 	switch cmd {
 	case "/start", "/help":
-		telegram.SendRawMessage(chatID, buildStartMenuMessage(user.Role))
+		_ = s.sendText(chatID, buildStartMenuMessage(user.Role))
 	case "/status":
 		data, err := s.sensorService.GetDashboardData()
 		if err != nil {
-			telegram.SendRawMessage(chatID, "Gagal mengambil data status sensor.")
+			_ = s.sendText(chatID, "Gagal mengambil data status sensor.")
 			return
 		}
-
-		sort.SliceStable(data, func(i, j int) bool {
-			return getStatusSortOrder(data[i].SensorName) < getStatusSortOrder(data[j].SensorName)
-		})
-
-		totalSensors := len(data)
-		onlineCount := 0
-		offlineCount := 0
-
-		for _, d := range data {
-			if d.Status == model.DeviceStatusOffline {
-				offlineCount++
-			} else {
-				onlineCount++
-			}
-		}
-
-		const statusDivider = "━━━━━━━━━━━━━━━━━━━━━━"
-
-		var sb strings.Builder
-		sb.WriteString("📊 STATUS SELURUH SENSOR\n")
-		sb.WriteString(statusDivider + "\n")
-		sb.WriteString(fmt.Sprintf("🏥 Total: %d Sensor\n", totalSensors))
-		sb.WriteString(fmt.Sprintf("✅ Online: %d  |  ❌ Offline: %d\n", onlineCount, offlineCount))
-		sb.WriteString(statusDivider + "\n")
-
-		for _, d := range data {
-			icon, statusText := formatStatusRow(d.SensorName, d.Status)
-			sb.WriteString(fmt.Sprintf("%s %s: %s\n", icon, d.SensorName, statusText))
-		}
-
-		sb.WriteString(statusDivider)
-		telegram.SendRawMessage(chatID, sb.String())
-	case "/datasensor", "/suhu":
+		_ = s.sendText(chatID, buildStatusMessage(data))
+	case "/datasensor":
 		data, err := s.sensorService.GetDashboardData()
 		if err != nil {
-			telegram.SendRawMessage(chatID, "Gagal mengambil data pembacaan sensor.")
+			_ = s.sendText(chatID, "Gagal mengambil data pembacaan sensor.")
 			return
 		}
-		telegram.SendRawMessage(chatID, buildDataSensorMessage(data))
-	case "/helpdesk", "/helpdeskl":
+		_ = s.sendText(chatID, buildDataSensorMessage(data))
+	case "/helpdesk":
 		if !canAccessHelpdeskCommand(user.Role) {
-			_ = telegram.SendRawMessage(chatID, buildHelpdeskForbiddenMessage())
+			_ = s.sendText(chatID, buildHelpdeskForbiddenMessage())
 			return
 		}
 
 		tickets, err := s.sensorRepo.GetOpenHelpdeskTickets()
 		if err != nil {
-			telegram.SendRawMessage(chatID, "Gagal mengambil data tiket helpdesk.")
+			_ = s.sendText(chatID, "Gagal mengambil data tiket helpdesk.")
 			return
 		}
 
@@ -511,7 +458,7 @@ func (s *TelegramBotService) handleCommand(text, chatID string) {
 				"✅ <b>Tidak Ada Tiket Terbuka</b>\n" +
 				"Seluruh sistem dalam kondisi aman dan normal.\n" +
 				divider
-			telegram.SendRawMessage(chatID, msg)
+			_ = s.sendText(chatID, msg)
 			return
 		}
 
@@ -538,8 +485,10 @@ func (s *TelegramBotService) handleCommand(text, chatID string) {
 			}
 		}
 		sb.WriteString(divider)
-		if err := telegram.SendRawMessage(chatID, sb.String()); err != nil {
+		if err := s.sendText(chatID, sb.String()); err != nil {
 			log.Printf("[TELEGRAM] Gagal kirim respons /helpdesk: %v", err)
 		}
+	default:
+		_ = s.sendText(chatID, buildUnknownCommandMessage())
 	}
 }
