@@ -379,10 +379,8 @@ func SetupRouter(
 			helpdeskManage.GET("/export", exportLimiter, helpdeskHandler.ExportTickets)
 		}
 
-		// 6. Audit Log (Super Admin & IT Support - Murni Read-Only Tanpa Export/Import)
-		auditLogRoles := []string{
-			model.RoleSuperAdmin, model.RoleITSupport,
-		}
+		// 6. Audit Log (Khusus Super Admin - Murni Read-Only Tanpa Export/Import)
+		auditLogRoles := []string{model.RoleSuperAdmin}
 		auditGroup := secure.Group("/audit")
 		auditGroup.Use(middleware.RoleMiddleware(auditLogRoles...))
 		{

@@ -1,360 +1,165 @@
-# SIGMA Backend - IoT Server Room Monitoring & Security
+# SIGMA Backend
 
-Backend service untuk Sistem Pemantauan & Keamanan Ruang Server On-Premise **RS Citra Husada Jember**.
-Dibangun menggunakan bahasa pemrograman **Golang**, framework **Gin**, ORM **GORM**, database **PostgreSQL**, serta protokol **MQTT (Paho MQTT)** untuk integrasi real-time perangkat IoT ESP32 dan **Telegram Bot API** untuk sistem notifikasi alarm & otomatisasi tiket helpdesk.
-
----
-
-## 🛠️ Fitur Utama
-
-1. **Autentikasi & Otorisasi Ketat (RBAC):**
-   - Autentikasi berbasis token **JWT** (`golang-jwt/jwt/v5`) dengan masa berlaku 24 jam.
-   - Keamanan hashing password menggunakan **bcrypt**.
-   - **Rate Limiter:** Mencegah brute-force dengan memblokir IP setelah 3x gagal login secara bertingkat (1m, 2m, 4m, dst).
-   - **Role-Based Access Control (RBAC):** Mendukung 6 level pengguna (*Super Admin, IT Support, Engineering, Security, Manajemen, Guest*).
-
-2. **Monitoring IoT Real-Time (ESP32 via MQTT):**
-   - Berlangganan (Subscribe) ke broker MQTT (`server_room/telemetry` & `server_room/alerts`).
-   - Pemantauan 9 sensor utama:
-     - Suhu Ruang Server & Suhu Rak Server (°C)
-     - Kelembapan Ruang Server & Kelembapan Rak Server (%)
-     - Deteksi Asap (Boolean)
-     - Pintu Ruang Server (Boolean)
-     - Deteksi Getaran (Boolean)
-     - Deteksi Kebocoran Air (Boolean)
-     - Deteksi Gerakan (Boolean)
-   - **Mekanisme Time View (Jadwal 6x4):** Telemetri rutin disimpan per interval 4 jam untuk menghemat kapasitas database.
-   - **Emergency Bypass:** Kondisi abnormal yang melanggar ambang batas (Peringatan, Kritis) otomatis langsung dicatat detik itu juga dan memicu sistem Alarm & Notifikasi.
-
-3. **Notifikasi Telegram Bot Real-Time (`@citrahusada_iot_bot`):**
-   - **Peringatan Anomali Sensor:** Mengirim notifikasi otomatis saat terjadi bahaya level `Peringatan` dan `Kritis`.
-   - **Format HTML Elegan & Estetik:** Tata letak rapi, sejajar, menggunakan ikon IoT intuitif (`📟`, `⚡`, `📊`, `🎯`, `🕒`, `🎫`) tanpa adanya informasi yang duplikat.
-   - **Perintah Interaktif Bot (Long Polling):**
-     - `/status` — Memeriksa status real-time seluruh sensor di ruang server.
-     - `/suhu` — Ringkasan cepat sensor suhu & kelembapan.
-     - `/helpdesk` — Daftar tiket helpdesk yang masih berstatus OPEN.
-   - **Anti-Spam Cooldown:** Penahanan notifikasi selama 5 menit per sensor untuk mencegah spam.
-
-4. **Otomatisasi Tiket Helpdesk:**
-   - **Auto-Ticket Generation:** Anomali level `Kritis` otomatis membuat tiket Helpdesk baru (`#HD-YYYYMMDDHHMMSS`) di PostgreSQL.
-   - **Integrasi Langsung:** Nomor tiket otomatis dicantumkan pada notifikasi Telegram tanpa keterangan status berlebih.
-   - Level `Peringatan` dikirim ke Telegram sebagai peringatan dini tanpa membuat tiket Helpdesk agar antrean helpdesk tetap efisien.
-
-5. **Database Seeder Otomatis:**
-   - Menyediakan 25 akun staf rumah sakit (berdasarkan dokumen resmi) + 1 akun Guest.
-   - Konfigurasi ambang batas (*threshold*) untuk masing-masing sensor.
-
-6. **CORS Enabled:**
-   - Dikonfigurasi dengan `AllowAllOrigins: true` untuk kelancaran integrasi frontend selama masa pengembangan.
+Backend untuk sistem pemantauan dan keamanan ruang server RS Citra Husada Jember. Layanan ini dibangun dengan Go (`Gin` + `GORM` + `PostgreSQL`), terhubung ke perangkat IoT ESP32 melalui MQTT, mesin akses pintu Hikvision, serta Bot Telegram untuk notifikasi dan pengecekan cepat.
 
 ---
 
-## 🚀 Panduan Menjalankan Server (Setup & Run)
+## Yang Dibutuhkan
 
-### 1. Prasyarat
-- **Go (Golang)** versi 1.20 ke atas.
-- **PostgreSQL** versi 13 ke atas.
-- **MQTT Broker** (misal Mosquitto pada IP `192.168.100.4` port `1883` atau localhost).
-- **Telegram Bot Token** (dari `@BotFather`).
+- **Go** (mengacu `go.mod`: Go `1.26.3`)
+- **PostgreSQL**
+- **MQTT Broker** (misalnya Mosquitto) untuk menerima data sensor ESP32
+- **Token Bot Telegram** dari `@BotFather` (opsional, jika ingin notifikasi dan bot aktif)
 
-### 2. Konfigurasi Lingkungan (`.env`)
-Buat file `.env` di direktori `Backend`, lalu sesuaikan kredensial database, broker MQTT, dan bot Telegram:
+---
+
+## Cara Menjalankan di Lokal
+
+### 1. Siapkan file `.env`
+
+Buat file `.env` di dalam folder `Backend/`. Variabel utama yang dibaca oleh aplikasi (`internal/config/config.go`):
+
 ```env
-APP_PORT=8080
+APP_PORT=8081
 
-# Konfigurasi Database
+# Database PostgreSQL
 DB_HOST=localhost
 DB_PORT=5432
-DB_USER=
-DB_PASSWORD=
+DB_USER=postgres
+DB_PASSWORD=password_db
 DB_NAME=iot_server_room
 
-# Keamanan JWT
-JWT_SECRET=super_secret_jwt_key_here
+# Wajib diisi sebelum server dijalankan
+JWT_SECRET=ganti_dengan_secret_yang_panjang_dan_acak
 
-# Konfigurasi MQTT Broker
-MQTT_BROKER=tcp://192.168.100.4:1883
+# Opsional: kosongkan saat dev, isi origin spesifik saat production (pisahkan dengan koma)
+CORS_ALLOWED_ORIGINS=
+# TRUSTED_PROXIES=127.0.0.1,::1,172.16.0.0/12
+
+# Broker MQTT
+MQTT_BROKER=tcp://localhost:1883
 MQTT_CLIENT_ID=sigma-backend-subscriber
+MQTT_USER=
+MQTT_PASSWORD=
 MQTT_TOPIC_TELEMETRY=server_room/telemetry
 MQTT_TOPIC_ALERT=server_room/alerts
 
-# Konfigurasi Telegram Bot
-TELEGRAM_BOT_TOKEN=your_telegram_bot_token_here
-TELEGRAM_DEV_MODE=true
-TELEGRAM_DEV_CHAT_ID=your_chat_id_here
+# Bot Telegram
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_REMINDER_INTERVAL_MINUTES=15
+
+# Integrasi Mesin Pintu Hikvision (opsional)
+HIKVISION_HOST=
+HIKVISION_USER=
+HIKVISION_PASSWORD=
+HIKVISION_ALLOWED_IPS=
+HIKVISION_WEBHOOK_SECRET=
 ```
 
-### 3. Menjalankan Server
-```bash
-go run cmd/server/main.go
+> Jika `JWT_SECRET` kosong, server langsung berhenti saat startup.
+
+### 2. Jalankan server
+
+Dari folder `Backend`:
+
+```powershell
+go run ./cmd/server
 ```
-*Server akan berjalan di `http://localhost:8080`. Tabel database, seeder pengguna/sensor, serta Telegram Bot Command Listener otomatis aktif.*
+
+Saat server menyala:
+- Skema tabel dan index PostgreSQL otomatis dibuat/diperbarui.
+- Data awal akun pengguna dan 10 sensor ruang server otomatis disiapkan jika masih kosong.
+- Worker MQTT, pemantau offline perangkat, pengingat tiket, listener Bot Telegram, pemantau Hikvision, dan pembersihan data kedaluwarsa berjalan otomatis di latar belakang.
+
+### 3. Build dan jalankan unit test
+
+```powershell
+go build ./...
+go test ./...
+```
 
 ---
 
-## 📱 Contoh Tampilan Notifikasi Telegram
+## Cara Kerja Utama
+
+### 1. Sensor Ruang Server (10 Sensor)
+Sistem memantau 10 sensor: `Suhu Ruang Server`, `Suhu Rak Server`, `Kelembapan Ruang Server`, `Kelembapan Rak Server`, `Pintu Ruang Server`, `Deteksi Gerakan`, `Deteksi Getaran Plafon`, `Deteksi Getaran Rak`, `Deteksi Asap`, dan `Deteksi Kebocoran Air`.
+
+- **Kondisi normal:** dicatat ke riwayat setiap 4 jam agar database tidak penuh, sedangkan data grafik tren diringkas per 10 menit WIB (`1d`, `1w`, `1m`, `3m`) dan disimpan hingga 90 hari.
+- **Kondisi anomali (`Peringatan` / `Kritis`):** langsung dicatat ke database beserta alarm; jika kondisi masih berlanjut, diperbarui setiap 15 menit.
+- **Anti-flapping:** sensor suhu dan kelembapan memakai *hysteresis* dan jeda konfirmasi pemulihan 2 menit sebelum dinyatakan kembali normal.
+- **Offline:** perangkat dianggap `Offline` jika tidak mengirim sinyal lebih dari 30 detik.
+
+### 2. Helpdesk & Notifikasi
+- Alarm berlevel `Kritis` otomatis membuka tiket Helpdesk (`TKT-XX`) jika belum ada tiket terbuka untuk sensor yang sama.
+- Alur tiket: `Aktif` -> ditugaskan ke PIC -> PIC menekan **Kerjakan** (`Proses` / tampil sebagai `Diproses`) -> PIC mengirim umpan balik -> diselesaikan oleh penugas (`Selesai`).
+- Notifikasi dikirim ke Telegram dan ke kotak notifikasi web (disimpan 28 hari).
+
+### 3. Perintah Bot Telegram
+Bot hanya merespons staf aktif yang Chat ID Telegram-nya sudah terdaftar di data user:
+- `/start` atau `/help` — menampilkan daftar perintah
+- `/status` — ringkasan status online/offline dan kondisi tiap sensor
+- `/datasensor` — nilai pembacaan terkini seluruh sensor
+- `/helpdesk` — daftar tiket terbuka terbaru (khusus `Super Admin` dan `IT Support`)
+
+### 4. Akses Ruang Server & Mode Maintenance
+- Petugas mengisi tujuan masuk terlebih dahulu di web sebelum menempelkan sidik jari pada mesin Hikvision (batas tunggu 30 menit).
+- Selama petugas tercatat berada di dalam ruangan (`Sedang Berlangsung`), sensor gerak dan getaran otomatis masuk mode `Maintenance` agar aktivitas kerja tidak memicu alarm palsu. Sesi yang lupa ditutup otomatis berakhir setelah 4 jam.
+
+### 5. Ekspor Dokumen & Backup
+- **Riwayat Sensor:** PDF (`.pdf`)
+- **Helpdesk:** PDF (`.pdf`)
+- **Report:** Infografik PNG (`.png`) dan Excel (`.xlsx`)
+- **Server Access:** Excel (`.xlsx`)
+- **Restore Database:** Ekspor dan impor `.sql` khusus `Super Admin`
+
+---
+
+## Ringkasan Endpoint & Hak Akses
+
+Semua rute di bawah `/api/secure/*` wajib menyertakan header:
 
 ```text
-🚨 NOTIFIKASI ALARM KRITIS
-🏥 RS CITRA HUSADA • RUANG SERVER
-━━━━━━━━━━━━━━━━━━━━━━━━━━
-📋 Judul          : Peringatan Suhu Melebihi Batas Normal
-📟 Perangkat      : Suhu Ruang Server
-⚡ Tingkat Bahaya : Kritis
-📊 Nilai Sensor   : 32.50 °C
-🎯 Ambang Batas   : 18.00 – 27.00 °C
-🕒 Waktu Kejadian : 06 Okt 2026, 14:28:15 WIB
-━━━━━━━━━━━━━━━━━━━━━━━━━━
-🎫 Tiket Helpdesk : #HD-20261006142815
-━━━━━━━━━━━━━━━━━━━━━━━━━━
+Authorization: Bearer <token_jwt>
 ```
 
----
+Format respons mengikuti pola seragam `{"success": true/false, "message": "...", "data": ...}` (ditambah `pagination` untuk daftar berhalaman atau `error_code` saat gagal).
 
-## 📖 Panduan API untuk Tim Frontend
-
-Base URL: `http://localhost:8080`
-
-### 1. Autentikasi (Login)
-- **Method:** `POST`
-- **Endpoint:** `/api/login`
-- **Request Body (JSON):**
-  ```json
-  {
-    "nik": "",
-    "password": ""
-  }
-  ```
-  *(Catatan: Akun Guest menggunakan `nik: "guest"` dan `password: "guest123"`)*
-- **Response Sukses (200 OK):**
-  ```json
-  {
-    "message": "Login berhasil",
-    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-    "user": {
-      "id": "c1f7b...",
-      "nik": "0715.02124",
-      "nama": "Agung Sunaryo, S.Kom",
-      "role": "Super Admin",
-      "jabatan": "Penanggung Jawab Informasi dan Teknologi",
-      "unit": "IT",
-      "id_telegram": "@"
-    }
-  }
-  ```
-
-> **Semua Endpoint Terproteksi Wajib Mengirimkan Header:**  
-> `Authorization: Bearer <token_jwt>`
+| Modul | Endpoint Utama | Role yang Diizinkan |
+| :--- | :--- | :--- |
+| **Autentikasi & Sesi** | `POST /api/login`, `POST /api/secure/logout`, `GET/POST /api/secure/ping`, `POST /api/secure/session/leave` | Login publik (rate-limited); sesi untuk semua user login |
+| **Webhook Pintu** | `POST /api/external/hikvision/events` | Mesin Hikvision (IP allowlist / webhook secret) |
+| **Dashboard** | `GET /api/secure/dashboard/sensors`, `GET /api/secure/dashboard/trends` | Semua 6 role |
+| **Sensor** | `GET /api/secure/sensor/management`, `/history`, `/threshold`<br>`POST/PUT /api/secure/sensor/threshold`<br>`GET /api/secure/sensor/export` | Baca: semua kecuali Security<br>Ubah threshold: Super Admin, IT Support<br>Export PDF: Super Admin, IT Support, Guest |
+| **Alarm** | `GET /api/secure/alarm/list`, `/history`<br>`GET/POST /api/secure/alarm/active-critical`<br>`POST /api/secure/alarm/:id/acknowledge` | List/History: semua kecuali Guest<br>Popup kritis: semua 6 role<br>Acknowledge: Super Admin, IT Support |
+| **Report** | `GET /api/secure/report/statistics`, `GET /api/secure/report/export` | Super Admin, IT Support |
+| **Manajemen User** | `GET /api/secure/users`, `GET /api/secure/users/:id`<br>`POST/PUT/DELETE /api/secure/users...`, `POST /api/secure/users/:id/signature` | Lihat: Super Admin, IT Support<br>Tambah/Ubah/Hapus/TTD: Super Admin |
+| **Helpdesk** | `GET /api/secure/helpdesk/tickets`, `/tickets/:id`, `POST/PUT .../work`, `.../feedback`<br>`POST /tickets`, `.../assign`, `.../resolve`, `GET /export` | Lihat, kerjakan, umpan balik: semua kecuali Guest<br>Buat, tugaskan, selesaikan, export PDF: Super Admin, IT Support |
+| **Audit Log** | `GET /api/secure/audit/logs` | Super Admin |
+| **Server Access** | `GET /api/secure/server-access/active`, `POST/PUT .../purpose`<br>`GET /api/secure/server-access/history`, `/export` | Input tujuan: semua kecuali Guest<br>Riwayat & Export XLSX: Super Admin |
+| **Restore Database** | `GET /api/secure/restore/history`, `/export`, `POST /import` | Super Admin |
+| **Notifikasi Web** | `GET /api/secure/notifications`, `/unread-count`, `PATCH /read-all`, `/:id/read` | Semua 6 role (isi difilter otomatis per role) |
 
 ---
 
-### 2. Dashboard Pemantauan Sensor (Real-time Snapshot)
-- **Method:** `GET`
-- **Endpoint:** `/api/secure/dashboard/sensors`
-- **Hak Akses:** Super Admin, IT Support, Engineering, Security, Manajemen, Guest
-- **Response Sukses (200 OK):**
-  ```json
-  {
-    "message": "Berhasil mengambil data dashboard",
-    "data": [
-      {
-        "sensor_id": "90ba95ba-7b7d-419b-a7eb-6c84b1220a2e",
-        "sensor_name": "Suhu Ruang Server",
-        "unit": "°C",
-        "current_value": 22.5,
-        "status": "Normal",
-        "min_threshold": 18,
-        "max_threshold": 24,
-        "last_updated": "2026-10-02T09:30:00Z"
-      }
-    ]
-  }
-  ```
+## Struktur Folder
 
----
-
-### 3. Riwayat Telemetri Sensor (Detail Status Perangkat -> Tab Riwayat)
-- **Method:** `GET`
-- **Endpoint:** `/api/secure/sensor/history`
-- **Hak Akses:** `Super Admin`, `IT Support`, `Engineering`, `Guest`
-- **Query Parameter (Opsional):**
-  - `sensor_id` : Kode sensor (`SHU-01`, `SHU-02`, `HUM-01`, `HUM-02`) atau UUID database (default: `SHU-01`)
-  - `start_date` : Filter tanggal awal (format: `YYYY-MM-DD` atau ISO 8601)
-  - `end_date` : Filter tanggal akhir (format: `YYYY-MM-DD` atau ISO 8601)
-  - `page` : Halaman data (default: `1`)
-  - `limit` : Jumlah baris per halaman (default: `8`)
-- **Format Respons JSON (Bersih & Profesional):**
-  ```json
-  {
-    "success": true,
-    "message": "Riwayat data sensor berhasil dimuat",
-    "sensor": {
-      "sensor_id": "SHU-01",
-      "sensor_name": "Suhu Ruang Server",
-      "unit": "°C",
-      "is_online": true,
-      "status": "Online"
-    },
-    "pagination": {
-      "current_page": 1,
-      "limit": 8,
-      "total_rows": 33,
-      "total_pages": 5
-    },
-    "data": [
-      {
-        "id": "01f1855a-bd66-4b7e-8401-8945b2006aa7",
-        "sensor_value": 29.39,
-        "kondisi": "Peringatan",
-        "recorded_at": "2026-10-20T15:17:05.133492+07:00"
-      }
-    ]
-  }
-  ```
-- **Logika Ingestion & Penyimpanan ke Database:**
-  - **Kondisi SELAIN Normal (Peringatan / Kritis):** Selalu disimpan ke database setiap kali paket data diterima dari perangkat IoT (real-time stream).
-  - **Transisi Pulih ke Normal (Recovery Checkpoint):** Begitu status pulih kembali Normal, langsung disimpan 1 kali seketika ke database sebagai penanda pemulihan, dan mereset titik awal 4 jam berikutnya.
-  - **Kondisi Terus-menerus Normal:** Hanya disimpan 1 kali setiap interval 4 jam (Time View 6x4) untuk efisiensi penyimpanan database.
-
----
-
-### 4. Daftar & Riwayat Alarm (Peringatan Bahaya)
-- **Method:** `GET`
-- **Endpoint:** `/api/secure/alarm/list` atau `/api/secure/alarm/history`
-- **Query Parameter (Opsional):** `status`, `limit`
-
----
-
-### 5. Riwayat Akses Pintu (Access Log Hikvision)
-- **Method:** `GET`
-- **Endpoint:** `/api/secure/audit/access-logs`
-
----
-
-### 6. Manajemen Pengguna - Melihat Data Pengguna (View All Users)
-- **Method:** `GET`
-- **Endpoint:** `/api/secure/users`
-- **Hak Akses:** `Super Admin` dan `IT Support`
-- **Query Parameter (Opsional):**
-  - `search` / `q` : Filter pencarian berdasarkan nama, username, email, NIK, atau role
-  - `role` : Filter role tertentu (`Super Admin`, `IT Support`, `Engineering`, `Security`, `Manajemen`, `Guest`)
-  - `status` : Filter status (`Aktif` / `Nonaktif`)
-  - `page` : Halaman data (default: `1`)
-  - `limit` : Jumlah data per halaman (default: `10`)
-- **Fitur Khusus:**
-  - Menyediakan `summary` 3 card KPI: `total_pengguna`, `user_aktif`, `total_role`
-  - Menyediakan `pagination` metadata
-  - Format waktu Indonesia WIB (`terakhir_login`, `created_at_text`)
-
----
-
-### 7. Manajemen Pengguna - Membuat Data Pengguna (Create User)
-- **Method:** `POST`
-- **Endpoint:** `/api/secure/users`
-- **Hak Akses:** `Super Admin` ONLY (IT Support & Role lain akan menerima HTTP `403 Forbidden`)
-- **Body JSON:**
-  ```json
-  {
-    "nama_lengkap": "Andreas Dwi Ananda",
-    "email": "andredwi@rscitrahusada.id",
-    "nik": "0715.02199",
-    "username": "andredwi",
-    "nomor_telepon": "081234567891",
-    "id_telegram": "@andredwi",
-    "role": "IT Support",
-    "status": "Aktif",
-    "password": "Password123",
-    "konfirmasi_password": "Password123"
-  }
-  ```
-
-### 8. Manajemen Pengguna - Melihat Detail Pengguna (Detail User)
-- **Method:** `GET`
-- **Endpoint:** `/api/secure/users/:id` (bisa menggunakan UUID `id` atau `nik`)
-- **Hak Akses:** `Super Admin` dan `IT Support`
-- **Response `200 OK`:** Mengembalikan data detail lengkap pengguna (nama lengkap, username, NIK, email, no_hp, role, jabatan, unit, status, tanggal dibuat, terakhir login).
-
----
-
-### 9. Manajemen Pengguna - Mengubah Data Pengguna (Update User)
-- **Method:** `PUT`
-- **Endpoint:** `/api/secure/users/:id` (bisa menggunakan UUID `id` atau `nik`)
-- **Hak Akses:** `Super Admin` ONLY (IT Support & Role lain menerima HTTP `403 Forbidden`)
-- **Body JSON:**
-  ```json
-  {
-    "nama_lengkap": "Andi Pratama",
-    "email": "andi.pratama@rs-citrahusada.id",
-    "username": "andipratama",
-    "nomor_telepon": "081234567890",
-    "id_telegram": "@jaoao",
-    "role": "IT Support",
-    "status": "Aktif",
-    "jabatan": "Staf IT",
-    "password_baru": "PasswordBaru123",
-    "konfirmasi_password": "PasswordBaru123"
-  }
-  ```
-  *(Catatan: `password_baru` bersifat opsional. Jika dikosongkan, password lama tidak akan diubah).*
-
----
-
-### 10. Manajemen Pengguna - Menghapus Pengguna (Delete User)
-- **Method:** `DELETE`
-- **Endpoint:** `/api/secure/users/:id` (bisa menggunakan UUID `id` atau `nik`)
-- **Hak Akses:** `Super Admin` ONLY (IT Support & Role lain menerima HTTP `403 Forbidden`)
-- **Fitur Keamanan:**
-  - Dilengkapi *safety guard* pencegahan hapus akun sendiri (*self-delete prevention*) bagi Super Admin yang sedang aktif login.
-  - Mencegah penghapusan satu-satunya akun Super Admin aktif di dalam sistem.
-
----
-
-### 11. Manajemen Sensor - Menampilkan Data Tabel Sensor (Sensor Management)
-- **Method:** `GET`
-- **Endpoint:** `/api/secure/sensor/management`
-- **Hak Akses:** `Super Admin`, `IT Support`, `Engineering`, `Guest` (Security & Manajemen Forbidden)
-- **Query Parameter (Opsional):**
-  - `search` / `q` : Filter pencarian (berdasarkan nama sensor, sensor ID, atau kondisi)
-  - `sensor_type` / `type` : Filter jenis sensor (`Suhu`, `Kelembapan`, `Asap`, `Pintu`, `Getaran`, `Kebocoran Air`, `Gerakan`)
-  - `status` : Filter status (`Online`, `Offline`, `Normal`, `Peringatan`, `Kritis`)
-- **Format Respons JSON:**
-  ```json
-  {
-    "success": true,
-    "message": "Data manajemen sensor berhasil dimuat",
-    "summary": {
-      "total_sensor": 9,
-      "online": 6,
-      "offline": 3
-    },
-    "data": [
-      {
-        "id": "003727fa-d85a-4eda-8eb5-67f0e1ec6297",
-        "sensor_id": "SHU-01",
-        "sensor_name": "Suhu Ruang Server",
-        "sensor_type": "Suhu",
-        "unit": "°C",
-        "kondisi": "27.5 °C",
-        "raw_value": 27.50,
-        "status": "Peringatan",
-        "is_online": true,
-        "last_update": "2026-10-23T14:20:00+07:00",
-        "threshold_saat_ini": "Normal: ≤26 °C | Peringatan: 27 - 29 °C | Kritis: ≥ 30 °C",
-        "threshold_list": [
-          { "level": "Normal", "label": "Normal: ≤26 °C" },
-          { "level": "Peringatan", "label": "Peringatan: 27 - 29 °C" },
-          { "level": "Kritis", "label": "Kritis: ≥ 30 °C" }
-        ]
-      }
-    ]
-  }
-  ```
-- **Karakteristik & Konsistensi Data:**
-  - `lokasi` telah dihapus total dari payload (sesuai arahan perbaikan desain).
-  - Teks kondisi sensor boolean 100% konsisten:
-    - Normal (0) = `"Tidak Terdeteksi"` (kecuali Pintu = `"Tertutup"`).
-    - Aktif (1) = `"Terdeteksi"` (kecuali Pintu = `"Terbuka"`).
-  - Jika sensor offline / belum mengirim data: `kondisi` = `"-"`, `last_update` = `null`.
-
----
-
+```text
+Backend/
+├── cmd/server/        # Entry point aplikasi dan wiring dependency
+├── internal/
+│   ├── config/        # Pembacaan konfigurasi .env
+│   ├── model/         # Struct tabel database & konstanta sistem
+│   ├── repository/    # Query dan transaksi PostgreSQL
+│   ├── service/       # Logika bisnis, worker MQTT, bot Telegram, generator ekspor
+│   ├── handler/       # HTTP handler Gin
+│   ├── middleware/    # JWT auth, RBAC role, rate limiter, trusted proxy, Hikvision auth
+│   └── router/        # Pengaturan rute API & CORS
+├── pkg/
+│   ├── database/      # Koneksi DB, index, dan seeder
+│   ├── jwt/           # Pembuatan & verifikasi token JWT
+│   ├── response/      # Wrapper respons JSON standar
+│   ├── telegram/      # Pengirim pesan & templat notifikasi Telegram
+│   └── utils/         # Hash password, pengolah gambar TTD, kalimat telemetri
+└── assets/            # Aset kop surat dan logo untuk dokumen PDF/PNG/XLSX
+```
