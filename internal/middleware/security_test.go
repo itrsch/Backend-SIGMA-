@@ -155,3 +155,51 @@ func TestHikvisionAuthMiddleware_IPAndSecret(t *testing.T) {
 		t.Fatalf("expected 200 for valid IP and secret, got %d", w3.Code)
 	}
 }
+
+func TestServerAccessMonitorIPMiddleware(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	origIPs := config.AppConfig.ServerAccessMonitorAllowedIPs
+	t.Cleanup(func() {
+		config.AppConfig.ServerAccessMonitorAllowedIPs = origIPs
+	})
+
+	r := gin.New()
+	r.GET("/monitor", ServerAccessMonitorIPMiddleware(), func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	// 1. Jika allowlist kosong -> izinkan akses langsung
+	config.AppConfig.ServerAccessMonitorAllowedIPs = ""
+	reqOpen := httptest.NewRequest(http.MethodGet, "/monitor", nil)
+	reqOpen.RemoteAddr = "192.168.10.99:4000"
+	wOpen := httptest.NewRecorder()
+	r.ServeHTTP(wOpen, reqOpen)
+	if wOpen.Code != http.StatusOK {
+		t.Fatalf("expected 200 when monitor allowlist is empty, got %d", wOpen.Code)
+	}
+
+	// 2. Jika allowlist diisi -> tolak IP di luar daftar (403), izinkan exact IP & CIDR (200)
+	config.AppConfig.ServerAccessMonitorAllowedIPs = "192.168.10.50, 10.20.0.0/24"
+
+	reqBadIP := httptest.NewRequest(http.MethodGet, "/monitor", nil)
+	reqBadIP.RemoteAddr = "192.168.10.99:4000"
+	wBadIP := httptest.NewRecorder()
+	r.ServeHTTP(wBadIP, reqBadIP)
+	if wBadIP.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for disallowed IP, got %d", wBadIP.Code)
+	}
+
+	reqExactOK := httptest.NewRequest(http.MethodGet, "/monitor", nil)
+	reqExactOK.RemoteAddr = "192.168.10.50:4000"
+	wExactOK := httptest.NewRecorder()
+	r.ServeHTTP(wExactOK, reqExactOK)
+	if wExactOK.Code != http.StatusOK {
+		t.Fatalf("expected 200 for exact allowed IP, got %d", wExactOK.Code)
+	}
+
+	reqCIDROK := httptest.NewRequest(http.MethodGet, "/monitor", nil)
+	reqCIDROK.RemoteAddr = "10.20.0.15:4000"
+	wCIDROK := httptest.NewRecorder()
+	r.ServeHTTP(wCIDROK, reqCIDROK)
+	if wCIDROK.Code != http.StatusOK {
+		t.Fatalf("expected 200 for CIDR allowed IP, got %d", wCIDROK.Code)
+	}
+}

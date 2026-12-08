@@ -28,6 +28,7 @@ type MQTTSubscriber struct {
 	stateMu              sync.Mutex
 	lastSavedTime        map[uuid.UUID]time.Time
 	sensorStatus         map[uuid.UUID]string
+	notifiedLevel        map[uuid.UUID]string
 	pendingRecoverySince map[uuid.UUID]time.Time
 	saveInterval         time.Duration
 	anomalyInterval      time.Duration
@@ -82,6 +83,7 @@ func NewMQTTSubscriber(sensorRepo *repository.SensorRepository, sensorService *S
 		sensorService:        sensorService,
 		lastSavedTime:        make(map[uuid.UUID]time.Time),
 		sensorStatus:         make(map[uuid.UUID]string),
+		notifiedLevel:        make(map[uuid.UUID]string),
 		pendingRecoverySince: make(map[uuid.UUID]time.Time),
 		saveInterval:         interval,
 		anomalyInterval:      anomalyInterval,
@@ -611,6 +613,45 @@ func (s *MQTTSubscriber) shouldConfirmAnalogRecovery(sensorID uuid.UUID, sensorT
 	return true
 }
 
+// Peringkat keparahan anomali untuk mencegah notifikasi ganda dalam 1 episode bahaya
+func anomalySeverityRank(status string) int {
+	switch status {
+	case model.SeverityPeringatan:
+		return 1
+	case model.SeverityKritis:
+		return 2
+	default:
+		return 0
+	}
+}
+
+// Cek dan klaim hak kirim notifikasi untuk level keparahan tertentu dalam episode anomali aktif
+func (s *MQTTSubscriber) claimAnomalyEpisodeNotification(sensorID uuid.UUID, currentStatus string) bool {
+	newRank := anomalySeverityRank(currentStatus)
+	if newRank == 0 {
+		return false
+	}
+
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+
+	if s.notifiedLevel == nil {
+		s.notifiedLevel = make(map[uuid.UUID]string)
+	}
+	if newRank <= anomalySeverityRank(s.notifiedLevel[sensorID]) {
+		return false
+	}
+	s.notifiedLevel[sensorID] = currentStatus
+	return true
+}
+
+// Reset penanda episode notifikasi setelah sensor pulih kembali ke kondisi Normal
+func (s *MQTTSubscriber) resetAnomalyEpisodeNotification(sensorID uuid.UUID) {
+	s.stateMu.Lock()
+	delete(s.notifiedLevel, sensorID)
+	s.stateMu.Unlock()
+}
+
 // Ambil satuan sensor untuk pesan alert
 func (s *MQTTSubscriber) getSensorUnit(sensor *model.Sensor) string {
 	switch sensor.SensorType {
@@ -654,6 +695,12 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 			return
 		}
 		s.sensorStatus[sensor.ID] = prevStatus
+		if anomalySeverityRank(prevStatus) > 0 {
+			if s.notifiedLevel == nil {
+				s.notifiedLevel = make(map[uuid.UUID]string)
+			}
+			s.notifiedLevel[sensor.ID] = prevStatus
+		}
 	}
 
 	lastSaved, hasSaved := s.lastSavedTime[sensor.ID]
@@ -702,24 +749,29 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 			return
 		}
 
+		shouldNotify := s.claimAnomalyEpisodeNotification(sensor.ID, currentStatus)
+
 		if currentStatus == model.SeverityKritis && !createdNewTicket && ticketNumber != "" {
 			log.Printf("[ANOMALI BERULANG] Sensor '%s' masih memiliki tiket terbuka #%s, tidak membuat tiket baru (nilai: %.2f)",
 				sensor.SensorName, ticketNumber, val)
-			// Tetap kirim notifikasi kondisi sensor (dilindungi AlertCooldown), tanpa membuat/mendaftarkan tiket baru
-			go telegram.SendSensorAlert(sensor.SensorName, val, s.getSensorUnit(sensor), alarm.AlarmLevel, minThresh, maxThresh, "")
-			if s.notificationService != nil {
-				s.notificationService.NotifySensorStatus(sensor, alarm.AlarmLevel, alarm.Message, now)
+			if shouldNotify {
+				go telegram.SendSensorAlert(sensor.SensorName, val, s.getSensorUnit(sensor), alarm.AlarmLevel, minThresh, maxThresh, "")
+				if s.notificationService != nil {
+					s.notificationService.NotifySensorStatus(sensor, alarm.AlarmLevel, alarm.Message, now)
+				}
 			}
 		} else {
 			log.Printf("[ANOMALI BARU] Sensor '%s': status berubah '%s' -> '%s' (nilai: %.2f)",
 				sensor.SensorName, prevStatus, currentStatus, val)
 
-			// Hindari spam notifikasi Telegram & Web saat kondisi membaik (Kritis -> Peringatan)
-			if !(prevStatus == model.SeverityKritis && currentStatus == model.SeverityPeringatan) {
+			// Kirim notifikasi Telegram & Web hanya 1x per level keparahan dalam 1 episode anomali hingga pulih Normal
+			if shouldNotify {
 				s.dispatchAlarmNotification(sensor, &alarm, val, s.getSensorUnit(sensor), minThresh, maxThresh, ticketNumber)
 				if s.notificationService != nil {
 					s.notificationService.NotifySensorStatus(sensor, alarm.AlarmLevel, alarm.Message, now)
 				}
+			} else if GlobalReminderService != nil && ticketNumber != "" && alarm.AlarmLevel == model.SeverityKritis {
+				GlobalReminderService.RegisterActiveTicket(ticketNumber, sensor.SensorName, val, s.getSensorUnit(sensor), alarm.AlarmLevel, minThresh, maxThresh, alarm.TriggeredAt)
 			}
 
 			// Buat notifikasi tiket baru khusus Super Admin & IT Support jika tiket baru terbentuk
@@ -771,14 +823,8 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 				return
 			}
 
-			log.Printf("[ANOMALI BERLANJUT] Sensor '%s' masih '%s' setelah 15 menit (nilai: %.2f)",
+			log.Printf("[ANOMALI BERLANJUT] Sensor '%s' masih '%s' setelah 15 menit (nilai: %.2f) — tercatat di database tanpa mengirim ulang notifikasi",
 				sensor.SensorName, currentStatus, val)
-
-			// Kirim notifikasi Telegram & Web kondisi sensor terbaru seiring pencatatan berkala 15 menit
-			go telegram.SendContinuousSensorAlert(sensor.SensorName, val, s.getSensorUnit(sensor), currentStatus, minThresh, maxThresh)
-			if s.notificationService != nil {
-				s.notificationService.NotifySensorStatus(sensor, currentStatus, repeatMsg, now)
-			}
 		}
 		return
 	}
@@ -811,6 +857,7 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 
 		s.stateMu.Lock()
 		s.sensorStatus[sensor.ID] = model.SeverityNormal
+		delete(s.notifiedLevel, sensor.ID)
 		s.lastSavedTime[sensor.ID] = now
 		s.stateMu.Unlock()
 

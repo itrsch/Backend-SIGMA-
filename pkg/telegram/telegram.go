@@ -300,35 +300,6 @@ func SendSensorAlert(sensorName string, value float64, unit string, severity str
 	}
 }
 
-// Kirim notifikasi kondisi sensor berlanjut tiap interval 15 menit seiring pencatatan database
-func SendContinuousSensorAlert(sensorName string, value float64, unit string, severity string, minVal, maxVal float64) {
-	if severity == "Normal" || severity == "" {
-		return
-	}
-
-	now := time.Now()
-	cooldownKey := fmt.Sprintf("%s:%s", sensorName, severity)
-	cooldownMu.Lock()
-	lastSentMap[cooldownKey] = now
-	cooldownMu.Unlock()
-
-	chatIDs := getActiveRecipientChatIDs()
-	if len(chatIDs) == 0 {
-		return
-	}
-	msg := BuildAlertMessage(sensorName, value, unit, severity, minVal, maxVal, "", now, false)
-
-	for _, targetChatID := range chatIDs {
-		cid := targetChatID
-		go func() {
-			err := SendRawMessage(cid, msg)
-			if err != nil {
-				log.Printf("[TELEGRAM] Gagal kirim alert berlanjut (chat_id=%s): %v", cid, err)
-			}
-		}()
-	}
-}
-
 // Kirim notifikasi pemulihan normal sensor murni (format minimalis 3 baris diapit divider)
 func SendSensorRecoveryAlert(sensorName string, value float64, unit string) {
 	now := time.Now()

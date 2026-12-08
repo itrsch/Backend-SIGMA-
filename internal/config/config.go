@@ -33,6 +33,7 @@ type Config struct {
 	HikvisionPassword               string
 	HikvisionAllowedIPs             string
 	HikvisionWebhookSecret          string
+	ServerAccessMonitorAllowedIPs   string
 }
 
 var AppConfig Config
@@ -76,6 +77,7 @@ func LoadConfig() {
 		HikvisionPassword:               getEnv("HIKVISION_PASSWORD", ""),
 		HikvisionAllowedIPs:             getEnv("HIKVISION_ALLOWED_IPS", ""),
 		HikvisionWebhookSecret:          getEnv("HIKVISION_WEBHOOK_SECRET", ""),
+		ServerAccessMonitorAllowedIPs:   getEnv("SERVER_ACCESS_MONITOR_ALLOWED_IPS", ""),
 	}
 }
 

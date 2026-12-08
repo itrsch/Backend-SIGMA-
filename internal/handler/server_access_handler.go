@@ -30,6 +30,10 @@ type SubmitPurposeRequest struct {
 	Purpose  string `json:"purpose" binding:"required"`
 }
 
+type MonitorSubmitPurposeRequest struct {
+	Purpose string `json:"purpose" binding:"required"`
+}
+
 // ReceiveHikvisionEvent menangkap event autentikasi (Masuk/Keluar) dari mesin HIKVision atau iVMS-4200
 func (h *ServerAccessHandler) ReceiveHikvisionEvent(c *gin.Context) {
 	if h.service == nil {
@@ -178,6 +182,70 @@ func (h *ServerAccessHandler) SubmitPurpose(c *gin.Context) {
 		}
 		if errors.Is(err, service.ErrNoActiveAccessFound) {
 			response.Error(c, http.StatusNotFound, err.Error(), "ERR_NO_ACTIVE_ACCESS", "")
+			return
+		}
+		response.Error(c, http.StatusBadRequest, "Gagal menyimpan tujuan kunjungan", "ERR_UPDATE_PURPOSE_FAILED", err.Error())
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Tujuan kunjungan ruang server berhasil disimpan", updated)
+}
+
+// GetMonitorPendingAccess memuat sesi masuk terbaru tanpa tujuan serta event keluar terbaru untuk monitor ruang server
+func (h *ServerAccessHandler) GetMonitorPendingAccess(c *gin.Context) {
+	if h.service == nil {
+		response.Success(c, http.StatusOK, "Menunggu autentikasi fingerprint masuk", service.ServerAccessMonitorStateDTO{})
+		return
+	}
+
+	res, err := h.service.GetMonitorPendingAccess()
+	if err != nil {
+		response.Error(c, http.StatusInternalServerError, "Gagal memuat sesi akses pada monitor ruang server", "ERR_FETCH_MONITOR_PENDING_FAILED", err.Error())
+		return
+	}
+
+	if res == nil || res.Pending == nil {
+		response.Success(c, http.StatusOK, "Menunggu autentikasi fingerprint masuk", res)
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Data sesi akses berhasil dimuat", res)
+}
+
+// SubmitMonitorPurpose menyimpan tujuan kunjungan tepat 1x untuk sesi akses aktif dari monitor ruang server
+func (h *ServerAccessHandler) SubmitMonitorPurpose(c *gin.Context) {
+	if h.service == nil {
+		response.Error(c, http.StatusInternalServerError, "Layanan akses ruang server belum diinisialisasi", "ERR_SERVICE_UNAVAILABLE", "")
+		return
+	}
+
+	accessID := strings.TrimSpace(c.Param("id"))
+	var req MonitorSubmitPurposeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, http.StatusBadRequest, "Tujuan kunjungan wajib dipilih", "ERR_INVALID_PAYLOAD", err.Error())
+		return
+	}
+
+	updated, err := h.service.SubmitMonitorPurpose(accessID, req.Purpose)
+	if err != nil {
+		if errors.Is(err, service.ErrInvalidAccessID) {
+			response.Error(c, http.StatusBadRequest, err.Error(), "ERR_INVALID_ACCESS_ID", "")
+			return
+		}
+		if errors.Is(err, service.ErrInvalidAccessPurpose) {
+			response.Error(c, http.StatusBadRequest, err.Error(), "ERR_INVALID_ACCESS_PURPOSE", "")
+			return
+		}
+		if errors.Is(err, service.ErrNoActiveAccessFound) {
+			response.Error(c, http.StatusNotFound, err.Error(), "ERR_NO_ACTIVE_ACCESS", "")
+			return
+		}
+		if errors.Is(err, service.ErrAccessSessionClosed) {
+			response.Error(c, http.StatusConflict, err.Error(), "ERR_ACCESS_SESSION_CLOSED", "")
+			return
+		}
+		if errors.Is(err, service.ErrPurposeAlreadyLocked) {
+			response.Error(c, http.StatusConflict, err.Error(), "ERR_PURPOSE_ALREADY_LOCKED", "")
 			return
 		}
 		response.Error(c, http.StatusBadRequest, "Gagal menyimpan tujuan kunjungan", "ERR_UPDATE_PURPOSE_FAILED", err.Error())

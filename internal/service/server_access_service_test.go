@@ -375,3 +375,58 @@ func TestMapServerAccessToActiveDTO_CanSubmitPurposeStates(t *testing.T) {
 	}
 }
 
+func TestServerAccessService_MonitorWatermarkAndMapping(t *testing.T) {
+	svc := NewServerAccessService(nil)
+	t1 := time.Date(2026, 12, 8, 13, 0, 0, 0, time.UTC)
+	t2 := t1.Add(5 * time.Minute)
+
+	// 1. Watermark maju secara monotonik (tidak boleh mundur ke waktu lebih lama)
+	if svc.getMonitorClearedAfter() != nil {
+		t.Fatalf("watermark awal harus nil")
+	}
+	svc.advanceMonitorClearedAfter(t2)
+	svc.advanceMonitorClearedAfter(t1)
+	wm := svc.getMonitorClearedAfter()
+	if wm == nil || !wm.Equal(t2) {
+		t.Fatalf("watermark diharapkan tetap %v, didapat %v", t2, wm)
+	}
+
+	// 2. Mapping DTO monitor bersih (id primer, user_id FK, can_submit_purpose)
+	id1 := uuid.New()
+	entry := t2
+	rec := &model.ServerAccess{
+		ID:               id1,
+		UserID:           uuid.New(),
+		NIK:              "0432.00000",
+		Purpose:          nil,
+		EntryTime:        &entry,
+		ExitTime:         nil,
+		VerificationMode: "Fingerprint",
+		Status:           model.ServerAccessStatusInProgress,
+		User: &model.User{
+			Nama: "Nabil",
+			Role: model.RoleSuperAdmin,
+			NIK:  "0432.00000",
+		},
+	}
+	dto := mapServerAccessToMonitorDTO(rec)
+	if dto.ID != id1 || dto.Name != "Nabil" || !dto.CanSubmitPurpose {
+		t.Fatalf("hasil mapServerAccessToMonitorDTO tidak sesuai: %+v", dto)
+	}
+
+	// 3. Catat event keluar asli dan pastikan terbaca dalam window 60 detik lalu kedaluwarsa setelahnya
+	exitTime := t2.Add(15 * time.Minute)
+	rec.ExitTime = &exitTime
+	svc.recordMonitorExit(rec, exitTime)
+
+	recent := svc.getRecentMonitorExit(exitTime.Add(30 * time.Second))
+	if recent == nil || recent.ID != id1 || recent.Name != "Nabil" {
+		t.Fatalf("event keluar dalam 60 detik harus terbaca, didapat: %+v", recent)
+	}
+
+	expired := svc.getRecentMonitorExit(exitTime.Add(61 * time.Second))
+	if expired != nil {
+		t.Fatalf("event keluar lewat 60 detik harus otomatis bersih (nil), didapat: %+v", expired)
+	}
+}
+

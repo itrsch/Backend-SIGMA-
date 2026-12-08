@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"crypto/subtle"
+	"net"
 	"net/http"
 	"strings"
 
@@ -139,6 +140,44 @@ func HikvisionAuthMiddleware() gin.HandlerFunc {
 				c.Abort()
 				return
 			}
+		}
+
+		c.Next()
+	}
+}
+
+// Cek apakah IP klien cocok dengan daftar IP eksak atau subnet CIDR yang diizinkan
+func isIPAllowed(clientIP, allowedRaw string) bool {
+	parsedClient := net.ParseIP(strings.TrimSpace(clientIP))
+	for _, entry := range strings.Split(allowedRaw, ",") {
+		item := strings.TrimSpace(entry)
+		if item == "" {
+			continue
+		}
+		if strings.Contains(item, "/") {
+			if _, cidr, err := net.ParseCIDR(item); err == nil && parsedClient != nil && cidr.Contains(parsedClient) {
+				return true
+			}
+			continue
+		}
+		if item == clientIP {
+			return true
+		}
+		if parsedEntry := net.ParseIP(item); parsedEntry != nil && parsedClient != nil && parsedEntry.Equal(parsedClient) {
+			return true
+		}
+	}
+	return false
+}
+
+// ServerAccessMonitorIPMiddleware membatasi akses halaman monitor depan ruang server berdasarkan IP perangkat (jika dikonfigurasi)
+func ServerAccessMonitorIPMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		allowedIPsRaw := strings.TrimSpace(config.AppConfig.ServerAccessMonitorAllowedIPs)
+		if allowedIPsRaw != "" && !isIPAllowed(c.ClientIP(), allowedIPsRaw) {
+			response.Error(c, http.StatusForbidden, "Halaman monitor akses ruang server hanya dapat diakses dari perangkat yang diizinkan", "ERR_FORBIDDEN_IP", "")
+			c.Abort()
+			return
 		}
 
 		c.Next()

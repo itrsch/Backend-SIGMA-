@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"server-room-auth/internal/model"
@@ -29,6 +30,8 @@ var (
 	ErrInvalidAccessPurpose       = errors.New("tujuan kunjungan tidak valid, pilih salah satu dari 10 opsi resmi")
 	ErrNoActiveAccessFound        = errors.New("tidak ditemukan sesi akses ruang server aktif untuk pengguna ini")
 	ErrPurposeAlreadyLocked       = errors.New("tujuan kunjungan sudah terkunci dan tidak dapat diubah hingga sesi selesai")
+	ErrAccessSessionClosed        = errors.New("sesi akses ruang server sudah ditutup")
+	ErrInvalidAccessID            = errors.New("id sesi akses tidak valid")
 	ErrUserNotRegisteredHIK       = errors.New("pengguna dari mesin HIKVision tidak terdaftar di database SIGMA")
 	ErrServerAccessExportXlsxOnly = errors.New("format ekspor tidak didukung, riwayat akses ruang server hanya mendukung format berkas Excel (.xlsx)")
 )
@@ -62,6 +65,41 @@ type ServerAccessActiveDTO struct {
 	CanSubmitPurpose bool       `json:"can_submit_purpose"`
 }
 
+// ServerAccessMonitorDTO merepresentasikan sesi masuk aktif terbaru tanpa tujuan pada monitor ruang server
+type ServerAccessMonitorDTO struct {
+	ID               uuid.UUID  `json:"id"`
+	UserID           uuid.UUID  `json:"user_id"`
+	Name             string     `json:"name"`
+	Role             string     `json:"role"`
+	NIK              string     `json:"nik"`
+	Purpose          *string    `json:"purpose"`
+	EntryTime        *time.Time `json:"entry_time"`
+	ExitTime         *time.Time `json:"exit_time"`
+	VerificationMode string     `json:"verification_mode"`
+	Status           string     `json:"status"`
+	CanSubmitPurpose bool       `json:"can_submit_purpose"`
+}
+
+// ServerAccessMonitorExitDTO merepresentasikan event fingerprint keluar terbaru untuk notifikasi toast monitor
+type ServerAccessMonitorExitDTO struct {
+	ID       uuid.UUID  `json:"id"`
+	Name     string     `json:"name"`
+	ExitTime *time.Time `json:"exit_time"`
+}
+
+// ServerAccessMonitorStateDTO membungkus status sesi masuk pending dan event keluar terbaru untuk polling monitor
+type ServerAccessMonitorStateDTO struct {
+	Pending    *ServerAccessMonitorDTO     `json:"pending"`
+	RecentExit *ServerAccessMonitorExitDTO `json:"recent_exit"`
+}
+
+type monitorExitRecord struct {
+	dto        ServerAccessMonitorExitDTO
+	recordedAt time.Time
+}
+
+const monitorExitTTL = 60 * time.Second
+
 // HikvisionEventPayload mendukung format JSON universal maupun format native ISAPI AccessControllerEvent HIKVision
 type HikvisionEventPayload struct {
 	Name             string `json:"name"`
@@ -88,6 +126,9 @@ type HikvisionEventPayload struct {
 type ServerAccessService struct {
 	repo                *repository.ServerAccessRepository
 	notificationService *NotificationService
+	monitorMu           sync.Mutex
+	monitorClearedAfter *time.Time
+	lastMonitorExit     *monitorExitRecord
 }
 
 func NewServerAccessService(repo *repository.ServerAccessRepository) *ServerAccessService {
@@ -220,6 +261,9 @@ func (s *ServerAccessService) ProcessHikvisionRawEvent(rawBytes []byte) (*Server
 	if err != nil {
 		return nil, "", err
 	}
+	if actionType == "EXIT" {
+		s.recordMonitorExit(access, time.Now())
+	}
 
 	dto := mapServerAccessToDTO(access)
 	return &dto, actionType, nil
@@ -255,9 +299,51 @@ func (s *ServerAccessService) ProcessHikvisionDirectEvent(identifier, fallbackNa
 	if err != nil {
 		return nil, "", err
 	}
+	if actionType == "EXIT" {
+		s.recordMonitorExit(access, time.Now())
+	}
 
 	dto := mapServerAccessToDTO(access)
 	return &dto, actionType, nil
+}
+
+// Simpan event fingerprint keluar asli agar monitor ruang server dapat menampilkan notifikasi berhasil
+func (s *ServerAccessService) recordMonitorExit(access *model.ServerAccess, now time.Time) {
+	if s == nil || access == nil || access.ID == uuid.Nil {
+		return
+	}
+	name := "Pengunjung"
+	if access.User != nil && strings.TrimSpace(access.User.Nama) != "" {
+		name = strings.TrimSpace(access.User.Nama)
+	}
+	s.monitorMu.Lock()
+	s.lastMonitorExit = &monitorExitRecord{
+		dto: ServerAccessMonitorExitDTO{
+			ID:       access.ID,
+			Name:     name,
+			ExitTime: toUTCTimePtr(access.ExitTime),
+		},
+		recordedAt: now,
+	}
+	s.monitorMu.Unlock()
+}
+
+// Ambil event fingerprint keluar terbaru selama masih dalam masa berlaku 60 detik
+func (s *ServerAccessService) getRecentMonitorExit(now time.Time) *ServerAccessMonitorExitDTO {
+	if s == nil {
+		return nil
+	}
+	s.monitorMu.Lock()
+	defer s.monitorMu.Unlock()
+	if s.lastMonitorExit == nil {
+		return nil
+	}
+	if now.Sub(s.lastMonitorExit.recordedAt) > monitorExitTTL {
+		s.lastMonitorExit = nil
+		return nil
+	}
+	cp := s.lastMonitorExit.dto
+	return &cp
 }
 
 // GetActiveAccessForUser mengambil status akses aktif atau profil awal siap-input milik pengguna yang login
@@ -327,6 +413,136 @@ func (s *ServerAccessService) SubmitAccessPurpose(accessIDStr string, userID uui
 
 	dto := mapServerAccessToActiveDTO(updated)
 	return &dto, nil
+}
+
+// Ambil salinan watermark created_at terakhir setelah monitor selesai mengirim tujuan
+func (s *ServerAccessService) getMonitorClearedAfter() *time.Time {
+	s.monitorMu.Lock()
+	defer s.monitorMu.Unlock()
+	if s.monitorClearedAfter == nil {
+		return nil
+	}
+	cp := *s.monitorClearedAfter
+	return &cp
+}
+
+// Perbarui watermark agar sesi lama yang ditinggalkan sebelum submit terakhir tidak muncul kembali di monitor
+func (s *ServerAccessService) advanceMonitorClearedAfter(ts time.Time) {
+	if ts.IsZero() {
+		return
+	}
+	s.monitorMu.Lock()
+	defer s.monitorMu.Unlock()
+	if s.monitorClearedAfter == nil || ts.After(*s.monitorClearedAfter) {
+		cp := ts
+		s.monitorClearedAfter = &cp
+	}
+}
+
+// GetMonitorPendingAccess memuat sesi masuk terbaru tanpa tujuan serta event keluar terbaru untuk monitor ruang server
+func (s *ServerAccessService) GetMonitorPendingAccess() (*ServerAccessMonitorStateDTO, error) {
+	return s.getMonitorPendingAccessAt(time.Now())
+}
+
+func (s *ServerAccessService) getMonitorPendingAccessAt(now time.Time) (*ServerAccessMonitorStateDTO, error) {
+	state := &ServerAccessMonitorStateDTO{
+		RecentExit: s.getRecentMonitorExit(now),
+	}
+	if s == nil || s.repo == nil {
+		return state, nil
+	}
+
+	access, err := s.repo.GetMonitorPendingAccess(now, s.getMonitorClearedAfter())
+	if err != nil {
+		return nil, err
+	}
+	if access != nil {
+		dto := mapServerAccessToMonitorDTO(access)
+		state.Pending = &dto
+	}
+
+	return state, nil
+}
+
+// SubmitMonitorPurpose menyimpan tujuan kunjungan tepat 1x untuk sesi akses aktif dari monitor ruang server
+func (s *ServerAccessService) SubmitMonitorPurpose(accessIDStr, rawPurpose string) (*ServerAccessMonitorDTO, error) {
+	return s.submitMonitorPurposeAt(accessIDStr, rawPurpose, time.Now())
+}
+
+func (s *ServerAccessService) submitMonitorPurposeAt(accessIDStr, rawPurpose string, now time.Time) (*ServerAccessMonitorDTO, error) {
+	if s == nil || s.repo == nil {
+		return nil, errors.New("service belum diinisialisasi")
+	}
+
+	accessID, err := uuid.Parse(strings.TrimSpace(accessIDStr))
+	if err != nil || accessID == uuid.Nil {
+		return nil, ErrInvalidAccessID
+	}
+
+	canonicalPurpose, err := s.ValidateAndNormalizePurpose(rawPurpose)
+	if err != nil {
+		return nil, err
+	}
+
+	updated, err := s.repo.SubmitMonitorAccessPurpose(accessID, canonicalPurpose, now)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNoActiveAccessFound
+		}
+		if errors.Is(err, repository.ErrAccessSessionClosed) {
+			return nil, ErrAccessSessionClosed
+		}
+		if errors.Is(err, repository.ErrPurposeAlreadyLocked) {
+			return nil, ErrPurposeAlreadyLocked
+		}
+		return nil, err
+	}
+
+	// Majukan watermark ke waktu pembuatan sesi ini agar layar kembali kosong dan tidak memunculkan sesi lama yang ditinggalkan
+	watermark := updated.CreatedAt
+	if watermark.IsZero() {
+		watermark = now
+	}
+	s.advanceMonitorClearedAfter(watermark)
+
+	dto := mapServerAccessToMonitorDTO(updated)
+	return &dto, nil
+}
+
+func mapServerAccessToMonitorDTO(access *model.ServerAccess) ServerAccessMonitorDTO {
+	name := "-"
+	role := "-"
+	nik := access.NIK
+
+	if access.User != nil {
+		if strings.TrimSpace(access.User.Nama) != "" {
+			name = access.User.Nama
+		}
+		if strings.TrimSpace(access.User.Role) != "" {
+			role = access.User.Role
+		}
+		if strings.TrimSpace(access.User.NIK) != "" {
+			nik = access.User.NIK
+		}
+	}
+
+	canSubmit := access.EntryTime != nil &&
+		access.ExitTime == nil &&
+		(access.Purpose == nil || strings.TrimSpace(*access.Purpose) == "")
+
+	return ServerAccessMonitorDTO{
+		ID:               access.ID,
+		UserID:           access.UserID,
+		Name:             name,
+		Role:             role,
+		NIK:              nik,
+		Purpose:          access.Purpose,
+		EntryTime:        access.EntryTime,
+		ExitTime:         access.ExitTime,
+		VerificationMode: access.VerificationMode,
+		Status:           access.Status,
+		CanSubmitPurpose: canSubmit,
+	}
 }
 
 // GetAccessHistory mengambil daftar riwayat akses dengan paginasi untuk Super Admin

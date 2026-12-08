@@ -64,7 +64,10 @@ func (r *ServerAccessRepository) FindUserByID(userID uuid.UUID) (*model.User, er
 	return &user, nil
 }
 
-var ErrPurposeAlreadyLocked = errors.New("tujuan kunjungan sudah terkunci dan tidak dapat diubah hingga sesi selesai")
+var (
+	ErrPurposeAlreadyLocked = errors.New("tujuan kunjungan sudah terkunci dan tidak dapat diubah hingga sesi selesai")
+	ErrAccessSessionClosed  = errors.New("sesi akses ruang server sudah ditutup")
+)
 
 // ReapExpiredSessions menutup otomatis pra-registrasi > 30 menit (Kedaluwarsa) dan sesi di dalam ruangan > 4 jam (Selesai)
 func (r *ServerAccessRepository) ReapExpiredSessions(now time.Time) (int64, error) {
@@ -430,5 +433,78 @@ func (r *ServerAccessRepository) GetAllAccessHistoryForExport(search string, sta
 	var list []model.ServerAccess
 	err := query.Order("server_accesses.entry_time DESC").Find(&list).Error
 	return list, err
+}
+
+// GetMonitorPendingAccess mengambil 1 sesi masuk aktif terbaru tanpa tujuan untuk monitor ruang server
+func (r *ServerAccessRepository) GetMonitorPendingAccess(now time.Time, afterCreatedAt *time.Time) (*model.ServerAccess, error) {
+	if r == nil || r.db == nil {
+		return nil, nil
+	}
+
+	_, _ = r.ReapExpiredSessions(now)
+
+	query := r.db.Model(&model.ServerAccess{}).
+		Where("entry_time IS NOT NULL AND exit_time IS NULL AND (purpose IS NULL OR TRIM(purpose) = '')")
+
+	if afterCreatedAt != nil && !afterCreatedAt.IsZero() {
+		query = query.Where("created_at > ?", *afterCreatedAt)
+	}
+
+	var access model.ServerAccess
+	err := query.Preload("User").
+		Order("created_at DESC, entry_time DESC").
+		First(&access).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+
+	return &access, nil
+}
+
+// SubmitMonitorAccessPurpose mengunci tujuan kunjungan tepat 1x untuk sesi aktif dari monitor ruang server
+func (r *ServerAccessRepository) SubmitMonitorAccessPurpose(accessID uuid.UUID, purpose string, now time.Time) (*model.ServerAccess, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("database belum diinisialisasi")
+	}
+	if accessID == uuid.Nil {
+		return nil, gorm.ErrRecordNotFound
+	}
+
+	_, _ = r.ReapExpiredSessions(now)
+
+	var result *model.ServerAccess
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		var access model.ServerAccess
+		if errFind := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&access, "id = ?", accessID).Error; errFind != nil {
+			return errFind
+		}
+
+		if access.EntryTime == nil || access.ExitTime != nil {
+			return ErrAccessSessionClosed
+		}
+		if access.Purpose != nil && strings.TrimSpace(*access.Purpose) != "" {
+			return ErrPurposeAlreadyLocked
+		}
+
+		pCopy := purpose
+		access.Purpose = &pCopy
+		if errSave := tx.Save(&access).Error; errSave != nil {
+			return errSave
+		}
+
+		var user model.User
+		if errUser := tx.First(&user, "id = ?", access.UserID).Error; errUser == nil {
+			access.User = &user
+		}
+
+		result = &access
+		return nil
+	})
+
+	return result, err
 }
 

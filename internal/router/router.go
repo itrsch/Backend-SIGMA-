@@ -123,6 +123,16 @@ func SetupRouter(
 		api.POST("/login", loginBurstLimiter, middleware.LoginRateLimiter(), authHandler.Login)
 		// Kanal penerimaan event autentikasi mesin HIKVision / iVMS-4200
 		api.POST("/external/hikvision/events", middleware.HikvisionAuthMiddleware(), serverAccessHandler.ReceiveHikvisionEvent)
+
+		// Monitor depan ruang server (akses langsung tanpa login user; opsional dikunci via IP allowlist perangkat)
+		monitorLimiter := middleware.APIRateLimiter(60, time.Minute)
+		accessMonitor := api.Group("/server-access/monitor")
+		accessMonitor.Use(monitorLimiter, middleware.ServerAccessMonitorIPMiddleware())
+		{
+			accessMonitor.GET("/options", serverAccessHandler.GetPurposeOptions)
+			accessMonitor.GET("/pending", serverAccessHandler.GetMonitorPendingAccess)
+			accessMonitor.POST("/:id/purpose", serverAccessHandler.SubmitMonitorPurpose)
+		}
 	}
 
 	// Rute terproteksi JWT
