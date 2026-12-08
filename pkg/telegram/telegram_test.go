@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -28,14 +29,14 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 		{
 			name:           "Suhu Ruang Server Peringatan",
 			sensorName:     "Suhu Ruang Server",
-			value:          28.2,
+			value:          28.25,
 			unit:           "°C",
 			severity:       model.SeverityPeringatan,
 			minVal:         27,
 			maxVal:         29,
 			ticketNumber:   "",
 			isReminder:     false,
-			mustContain:    []string{"⚠️ <b>PERINGATAN</b>", "<code>Sensor  :</code> Suhu Ruang Server", "<code>Status  :</code> <b>Peringatan</b>", "<code>Kondisi :</code> <b>Suhu pada ruang server mencapai 28.2 °C</b>", "25 Nov 2026, 11:20 WIB"},
+			mustContain:    []string{"⚠️ <b>PERINGATAN</b>", "<code>Sensor  :</code> Suhu Ruang Server", "<code>Status  :</code> <b>Peringatan</b>", "<code>Kondisi :</code> <b>Suhu pada ruang server mencapai 28.25 °C</b>", "25 Nov 2026, 11:20 WIB"},
 			mustNotContain: []string{"Batas:", "Ambang Batas", "Tiket", "Judul", "Nilai"},
 		},
 		{
@@ -48,7 +49,7 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         100,
 			ticketNumber:   "TKT-01",
 			isReminder:     false,
-			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Suhu Rak Server", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Suhu pada rak server mencapai 32.5 °C</b>", "#TKT-01", "Segera lakukan pengecekan dan tindak lanjut di Helpdesk."},
+			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Suhu Rak Server", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Suhu pada rak server mencapai 32.50 °C</b>", "#TKT-01", "Segera lakukan pengecekan dan tindak lanjut di Helpdesk."},
 			mustNotContain: []string{"Batas:", "Ambang Batas", "Judul", "Nilai"},
 		},
 		{
@@ -61,20 +62,20 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         39,
 			ticketNumber:   "",
 			isReminder:     false,
-			mustContain:    []string{"⚠️ <b>PERINGATAN</b>", "<code>Sensor  :</code> Kelembapan Ruang Server", "<code>Status  :</code> <b>Peringatan</b>", "<code>Kondisi :</code> <b>Kelembapan pada ruang server mencapai 35 %</b>"},
+			mustContain:    []string{"⚠️ <b>PERINGATAN</b>", "<code>Sensor  :</code> Kelembapan Ruang Server", "<code>Status  :</code> <b>Peringatan</b>", "<code>Kondisi :</code> <b>Kelembapan pada ruang server mencapai 35.00 %</b>"},
 			mustNotContain: []string{"Batas:", "Tiket", "Cenderung Kering", "Nilai"},
 		},
 		{
 			name:           "Kelembapan Rak Server Kritis Lembap",
 			sensorName:     "Kelembapan Rak Server",
-			value:          75,
+			value:          75.75,
 			unit:           "%",
 			severity:       model.SeverityKritis,
 			minVal:         71,
 			maxVal:         100,
 			ticketNumber:   "TKT-02",
 			isReminder:     false,
-			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Kelembapan Rak Server", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Kelembapan pada rak server mencapai 75 %</b>", "#TKT-02", "Segera lakukan pengecekan dan tindak lanjut di Helpdesk."},
+			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Kelembapan Rak Server", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Kelembapan pada rak server mencapai 75.75 %</b>", "#TKT-02", "Segera lakukan pengecekan dan tindak lanjut di Helpdesk."},
 			mustNotContain: []string{"Batas:", "%RH", "Terlalu Lembap", "Nilai"},
 		},
 		{
@@ -165,7 +166,7 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         100,
 			ticketNumber:   "",
 			isReminder:     false,
-			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Suhu Ruang Server", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Suhu pada ruang server mencapai 32 °C</b>", "25 Nov 2026, 11:20 WIB"},
+			mustContain:    []string{"🚨 <b>ALARM KRITIS</b>", "<code>Sensor  :</code> Suhu Ruang Server", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Suhu pada ruang server mencapai 32.00 °C</b>", "25 Nov 2026, 11:20 WIB"},
 			mustNotContain: []string{"Batas:", "Tiket", "PENGINGAT", "Nilai"},
 		},
 		{
@@ -178,20 +179,20 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         100,
 			ticketNumber:   "TKT-01",
 			isReminder:     true,
-			mustContain:    []string{"PENGINGAT — Tiket #TKT-01 Belum Ditugaskan", "<code>Sensor  :</code> Suhu Ruang Server", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Suhu pada ruang server mencapai 32.5 °C</b>", "belum ditugaskan ke PIC"},
+			mustContain:    []string{"PENGINGAT — Tiket #TKT-01 Belum Ditugaskan", "<code>Sensor  :</code> Suhu Ruang Server", "<code>Status  :</code> <b>Kritis</b>", "<code>Kondisi :</code> <b>Suhu pada ruang server mencapai 32.50 °C</b>", "belum ditugaskan ke PIC"},
 			mustNotContain: []string{"Batas:", "Ambang Batas", "[🔔Pengingat!]", "Nilai"},
 		},
 		{
 			name:           "Pemulihan Normal Suhu Ruang Server Minimalis",
 			sensorName:     "Suhu Ruang Server",
-			value:          23.5,
+			value:          23.54,
 			unit:           "°C",
 			severity:       model.SeverityNormal,
 			minVal:         0,
 			maxVal:         26,
 			ticketNumber:   "",
 			isReminder:     false,
-			mustContain:    []string{"✅ <b>KONDISI PULIH NORMAL</b>", "<code>Sensor  :</code> Suhu Ruang Server", "<code>Status  :</code> <b>Normal</b>", "<code>Kondisi :</code> <b>Suhu pada ruang server normal (23.5 °C)</b>", "25 Nov 2026, 11:20 WIB"},
+			mustContain:    []string{"✅ <b>KONDISI PULIH NORMAL</b>", "<code>Sensor  :</code> Suhu Ruang Server", "<code>Status  :</code> <b>Normal</b>", "<code>Kondisi :</code> <b>Suhu pada ruang server normal (23.54 °C)</b>", "25 Nov 2026, 11:20 WIB"},
 			mustNotContain: []string{"Tiket", "Kondisi fisik", "verifikasi", "Helpdesk", "ALARM", "PERINGATAN", "Nilai"},
 		},
 		{
@@ -204,7 +205,7 @@ func TestBuildAlertMessage_AllSensorsAndReminder(t *testing.T) {
 			maxVal:         0,
 			ticketNumber:   "",
 			isReminder:     false,
-			mustContain:    []string{"✅ <b>KONDISI PULIH NORMAL</b>", "<code>Sensor  :</code> Kelembapan Ruang Server", "<code>Status  :</code> <b>Normal</b>", "<code>Kondisi :</code> <b>Kelembapan pada ruang server normal (50 %)</b>", "25 Nov 2026, 11:20 WIB"},
+			mustContain:    []string{"✅ <b>KONDISI PULIH NORMAL</b>", "<code>Sensor  :</code> Kelembapan Ruang Server", "<code>Status  :</code> <b>Normal</b>", "<code>Kondisi :</code> <b>Kelembapan pada ruang server normal (50.00 %)</b>", "25 Nov 2026, 11:20 WIB"},
 			mustNotContain: []string{"Tiket", "Helpdesk", "Nilai"},
 		},
 		{
@@ -301,7 +302,7 @@ func TestBuildTicketAssignmentMessage(t *testing.T) {
 		"PENUGASAN HELPDESK — Tiket #TKT-01",
 		"<code>Sensor     :</code> Suhu Ruang Server",
 		"<code>Status     :</code> <b>Kritis</b>",
-		"<code>Kondisi    :</code> <b>Suhu pada ruang server mencapai 31 °C</b>",
+		"<code>Kondisi    :</code> <b>Suhu pada ruang server mencapai 31.00 °C</b>",
 		"Agung Sunaryo, S.Kom",
 		"27 Nov 2026, 09:02 WIB",
 		"Catatan",
@@ -444,5 +445,42 @@ func TestSendSensorRecoveryAlert_ResetsWarningAndCriticalCooldown(t *testing.T) 
 	}
 	if critExists {
 		t.Errorf("cooldown Kritis seharusnya di-reset setelah pemulihan sah terkonfirmasi")
+	}
+}
+
+func TestDeliverReminderToChatIDs_PartialSuccessAdvancesSchedule(t *testing.T) {
+	// Kasus 1: 1 penerima sukses, 1 penerima gagal -> harus tetap dianggap sukses agar jadwal 15 menit maju
+	sent, err := deliverReminderToChatIDs(
+		[]string{"5398922591", "9999999999"},
+		"TKT-21",
+		"test reminder",
+		func(chatID, text string) error {
+			if chatID == "9999999999" {
+				return errors.New("HTTP 400: Bad Request: chat not found")
+			}
+			return nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("pengiriman parsial seharusnya tidak mengembalikan error, didapat: %v", err)
+	}
+	if sent != 1 {
+		t.Fatalf("jumlah penerima sukses diharapkan 1, didapat %d", sent)
+	}
+
+	// Kasus 2: Seluruh penerima gagal -> harus mengembalikan error agar service memicu retry backoff
+	sentAllFail, errAllFail := deliverReminderToChatIDs(
+		[]string{"1111111111", "2222222222"},
+		"TKT-21",
+		"test reminder",
+		func(chatID, text string) error {
+			return errors.New("HTTP 400: Bad Request: chat not found")
+		},
+	)
+	if errAllFail == nil {
+		t.Fatalf("kegagalan ke seluruh penerima seharusnya mengembalikan error")
+	}
+	if sentAllFail != 0 {
+		t.Fatalf("jumlah penerima sukses diharapkan 0, didapat %d", sentAllFail)
 	}
 }

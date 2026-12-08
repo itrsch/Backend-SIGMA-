@@ -210,3 +210,39 @@ func TestDashboardTrends_RetentionCutoff90Days(t *testing.T) {
 		t.Errorf("cutoff retensi (%v) wajib lebih awal dari start jendela 3m (%v) sebagai grace buffer", cutoff, spec3m.startWIB.UTC())
 	}
 }
+
+func TestDashboardTrends_RoundsAverageToTwoDecimals(t *testing.T) {
+	wib := time.FixedZone("WIB", 7*3600)
+	now := time.Date(2026, 12, 8, 10, 55, 0, 0, wib)
+
+	shuID := uuid.New()
+	humID := uuid.New()
+	sensors := []model.Sensor{
+		{ID: shuID, SensorName: "Suhu Ruang Server", SensorType: "Suhu", Unit: "°C"},
+		{ID: humID, SensorName: "Kelembapan Ruang Server", SensorType: "Kelembapan", Unit: "%"},
+	}
+
+	bStart := repository.ComputeTrendBucket10MWIB(time.Date(2026, 12, 8, 10, 42, 0, 0, wib))
+	rows := []model.SensorTrendSummary{
+		// 74.022 / 3 = 24.674 -> dibulatkan 2 desimal menjadi 24.67 (bukan 24.7)
+		{ID: uuid.New(), SensorID: shuID, BucketStart: bStart, AvgValue: 24.674, SumValue: 74.022, SampleCount: 3},
+		// 164.358 / 3 = 54.786 -> dibulatkan 2 desimal menjadi 54.79
+		{ID: uuid.New(), SensorID: humID, BucketStart: bStart, AvgValue: 54.786, SumValue: 164.358, SampleCount: 3},
+	}
+
+	res := buildDashboardTrendsResponse(model.TrendRange1Day, now, sensors, rows)
+	if len(res.Series) != 2 {
+		t.Fatalf("diharapkan 2 series, didapat %d", len(res.Series))
+	}
+
+	// Slot 10:40 WIB adalah index 10*6 + 4 = 64
+	tempPt := res.Series[0].Points[64]
+	if tempPt.Avg == nil || *tempPt.Avg != 24.67 {
+		t.Errorf("avg suhu diharapkan 24.67, didapat %+v", tempPt)
+	}
+
+	humPt := res.Series[1].Points[64]
+	if humPt.Avg == nil || *humPt.Avg != 54.79 {
+		t.Errorf("avg kelembapan diharapkan 54.79, didapat %+v", humPt)
+	}
+}

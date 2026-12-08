@@ -49,9 +49,9 @@ func formatDisplaySensorValue(sensorName, sensorType, unit string, val float64, 
 	default:
 		if sensorType == "Suhu" || sensorType == "Kelembapan" {
 			if unit != "" {
-				return fmt.Sprintf("%.1f %s", val, unit)
+				return fmt.Sprintf("%.2f %s", val, unit)
 			}
-			return fmt.Sprintf("%.1f", val)
+			return fmt.Sprintf("%.2f", val)
 		}
 		if val == float64(int(val)) {
 			return fmt.Sprintf("%d", int(val))

@@ -56,3 +56,25 @@ func TestTelegramReminderService_TwoStageStateTransition(t *testing.T) {
 		t.Fatalf("seluruh tracking reminder harus bersih setelah PIC mulai mengerjakan tiket")
 	}
 }
+
+func TestTelegramReminderService_BackoffLastSent(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 15, 0, 0, time.UTC)
+
+	// Interval 15 menit: saat gagal total, retry berikutnya harus tertahan 5 menit (bukan 30 detik)
+	svc := &TelegramReminderService{interval: 15 * time.Minute}
+	ts := svc.backoffLastSent(now)
+
+	if now.Add(4*time.Minute).Sub(ts) >= svc.interval {
+		t.Fatalf("retry seharusnya masih ditahan sebelum 5 menit")
+	}
+	if now.Add(5*time.Minute).Sub(ts) < svc.interval {
+		t.Fatalf("retry seharusnya sudah boleh jalan tepat setelah 5 menit")
+	}
+
+	// Interval <= 5 menit: gunakan waktu penuh interval
+	shortSvc := &TelegramReminderService{interval: 3 * time.Minute}
+	shortTS := shortSvc.backoffLastSent(now)
+	if !shortTS.Equal(now) {
+		t.Fatalf("untuk interval <= 5 menit, backoffLastSent diharapkan sama dengan now (%v), didapat %v", now, shortTS)
+	}
+}

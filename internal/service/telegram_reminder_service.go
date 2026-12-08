@@ -14,9 +14,18 @@ import (
 var GlobalReminderService *TelegramReminderService
 
 const (
-	reminderPrefixAdmin = "admin:"
-	reminderPrefixPIC   = "pic:"
+	reminderPrefixAdmin  = "admin:"
+	reminderPrefixPIC    = "pic:"
+	reminderRetryBackoff = 5 * time.Minute
 )
+
+// Hitung timestamp backoff agar kegagalan kirim total tidak langsung diulang tiap 30 detik
+func (s *TelegramReminderService) backoffLastSent(now time.Time) time.Time {
+	if s.interval <= reminderRetryBackoff {
+		return now
+	}
+	return now.Add(-(s.interval - reminderRetryBackoff))
+}
 
 type ReminderItemDetails struct {
 	SensorName  string
@@ -219,7 +228,10 @@ func (s *TelegramReminderService) checkUnassignedAdminReminders(now time.Time) {
 
 		err = telegram.SendReminderAlert(sensorName, value, unit, severity, minVal, maxVal, t.TicketNumber, triggeredAt)
 		if err != nil {
-			log.Printf("[TELEGRAM] Gagal kirim reminder tiket Tahap 1 (tiket=%s): %v", t.TicketNumber, err)
+			s.lastSentMu.Lock()
+			s.lastSentMap[key] = s.backoffLastSent(time.Now())
+			s.lastSentMu.Unlock()
+			log.Printf("[TELEGRAM] Gagal kirim reminder tiket Tahap 1 ke seluruh penerima (tiket=%s): %v", t.TicketNumber, err)
 		} else {
 			s.lastSentMu.Lock()
 			s.lastSentMap[key] = time.Now()
@@ -306,6 +318,9 @@ func (s *TelegramReminderService) checkAssignedPICReminders(now time.Time) {
 		}
 
 		if err := telegram.SendTicketAssignmentReminder(chatID, payload); err != nil {
+			s.lastSentMu.Lock()
+			s.lastSentMap[key] = s.backoffLastSent(time.Now())
+			s.lastSentMu.Unlock()
 			log.Printf("[TELEGRAM] Gagal kirim reminder tiket Tahap 2 ke PIC (tiket=%s, pic=%q): %v", t.TicketNumber, t.PICName, err)
 		} else {
 			s.lastSentMu.Lock()

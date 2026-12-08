@@ -2,40 +2,28 @@ package utils
 
 import (
 	"fmt"
-	"math"
 )
+
+// Format nilai sensor lingkungan ke 2 angka di belakang koma
+func formatSensorDecimal(val float64) string {
+	return fmt.Sprintf("%.2f", val)
+}
 
 // GenerateTelemetryMessage menghasilkan pesan sistem telemetri yang alami (natural Indonesian)
 // sesuai format operasional ruang server dan standar sistem monitoring.
 func GenerateTelemetryMessage(sensorName, _ string, val float64, durationSec int) string {
 	switch sensorName {
 	case "Suhu Ruang Server":
-		formattedVal := fmt.Sprintf("%.1f", val)
-		if val == math.Trunc(val) {
-			formattedVal = fmt.Sprintf("%.0f", val)
-		}
-		return fmt.Sprintf("Suhu pada ruang server mencapai %s °C", formattedVal)
+		return fmt.Sprintf("Suhu pada ruang server mencapai %s °C", formatSensorDecimal(val))
 
 	case "Suhu Rak Server":
-		formattedVal := fmt.Sprintf("%.1f", val)
-		if val == math.Trunc(val) {
-			formattedVal = fmt.Sprintf("%.0f", val)
-		}
-		return fmt.Sprintf("Suhu pada rak server mencapai %s °C", formattedVal)
+		return fmt.Sprintf("Suhu pada rak server mencapai %s °C", formatSensorDecimal(val))
 
 	case "Kelembapan Ruang Server":
-		formattedVal := fmt.Sprintf("%.1f", val)
-		if val == math.Trunc(val) {
-			formattedVal = fmt.Sprintf("%.0f", val)
-		}
-		return fmt.Sprintf("Kelembapan pada ruang server mencapai %s %%", formattedVal)
+		return fmt.Sprintf("Kelembapan pada ruang server mencapai %s %%", formatSensorDecimal(val))
 
 	case "Kelembapan Rak Server":
-		formattedVal := fmt.Sprintf("%.1f", val)
-		if val == math.Trunc(val) {
-			formattedVal = fmt.Sprintf("%.0f", val)
-		}
-		return fmt.Sprintf("Kelembapan pada rak server mencapai %s %%", formattedVal)
+		return fmt.Sprintf("Kelembapan pada rak server mencapai %s %%", formatSensorDecimal(val))
 
 	case "Pintu Ruang Server":
 		return "Pintu pada ruang server terbuka"
@@ -56,7 +44,7 @@ func GenerateTelemetryMessage(sensorName, _ string, val float64, durationSec int
 		return "Terdeteksi asap pada ruang server"
 
 	default:
-		return fmt.Sprintf("Aktivitas pada %s terdeteksi (Nilai: %.1f)", sensorName, val)
+		return fmt.Sprintf("Aktivitas pada %s terdeteksi (Nilai: %s)", sensorName, formatSensorDecimal(val))
 	}
 }
 

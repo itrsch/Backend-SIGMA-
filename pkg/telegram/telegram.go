@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"html"
 	"log"
-	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -68,9 +67,16 @@ func SendRawMessage(chatID, text string) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		var errResp map[string]interface{}
+		var errResp struct {
+			Description string `json:"description"`
+		}
 		_ = json.NewDecoder(resp.Body).Decode(&errResp)
-		log.Printf("[TELEGRAM] Request gagal (status=%d)", resp.StatusCode)
+		desc := strings.TrimSpace(errResp.Description)
+		if desc != "" {
+			log.Printf("[TELEGRAM] Request gagal (status=%d, chat_id=%s): %s", resp.StatusCode, chatID, desc)
+			return fmt.Errorf("HTTP %d: %s", resp.StatusCode, desc)
+		}
+		log.Printf("[TELEGRAM] Request gagal (status=%d, chat_id=%s)", resp.StatusCode, chatID)
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 
@@ -102,17 +108,9 @@ func sanitizeTelegramError(err error, token string) error {
 	}
 }
 
-// Format angka desimal agar ringkas (misal 30.00 -> "30", 28.20 -> "28.2")
-func formatCleanFloat(val float64) string {
-	if val == math.Trunc(val) {
-		return fmt.Sprintf("%.0f", val)
-	}
-	s := fmt.Sprintf("%.1f", val)
-	s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
-	if s == "" {
-		return "0"
-	}
-	return s
+// Format angka sensor lingkungan ke 2 angka di belakang koma (misal 23.50, 50.00)
+func formatSensorDecimal(val float64) string {
+	return fmt.Sprintf("%.2f", val)
 }
 
 // Ambil kalimat kondisi sensor dari sumber tunggal (telemetry_message.go)
@@ -125,9 +123,9 @@ func formatSensorCondition(sensorName, severity string, value float64, unit stri
 			if u == "" {
 				u = "°C"
 			}
-			return fmt.Sprintf("%s (%s %s)", baseMsg, formatCleanFloat(value), u)
+			return fmt.Sprintf("%s (%s %s)", baseMsg, formatSensorDecimal(value), u)
 		case "Kelembapan Ruang Server", "Kelembapan Rak Server":
-			return fmt.Sprintf("%s (%s %%)", baseMsg, formatCleanFloat(value))
+			return fmt.Sprintf("%s (%s %%)", baseMsg, formatSensorDecimal(value))
 		default:
 			return baseMsg
 		}
@@ -358,6 +356,24 @@ func SendSensorRecoveryAlert(sensorName string, value float64, unit string) {
 	}
 }
 
+// Kirim reminder ke daftar Chat ID dan tetap menganggap siklus terkirim bila minimal 1 penerima sukses
+func deliverReminderToChatIDs(chatIDs []string, ticketNumber, msg string, sender func(chatID, text string) error) (int, error) {
+	sentCount := 0
+	var lastErr error
+	for _, targetChatID := range chatIDs {
+		if err := sender(targetChatID, msg); err != nil {
+			log.Printf("[TELEGRAM] Gagal kirim reminder tiket %s ke chat_id=%s: %v", ticketNumber, targetChatID, err)
+			lastErr = err
+			continue
+		}
+		sentCount++
+	}
+	if sentCount > 0 {
+		return sentCount, nil
+	}
+	return 0, lastErr
+}
+
 // Kirim pengingat tiket helpdesk OPEN khusus ke Super Admin dan IT Support
 func SendReminderAlert(sensorName string, value float64, unit string, severity string, minVal, maxVal float64, ticketNumber string, triggeredAt time.Time, customTitle ...string) error {
 	chatIDs := getActiveRecipientChatIDs(model.RoleSuperAdmin, model.RoleITSupport)
@@ -365,13 +381,8 @@ func SendReminderAlert(sensorName string, value float64, unit string, severity s
 		return nil
 	}
 	msg := BuildAlertMessage(sensorName, value, unit, severity, minVal, maxVal, ticketNumber, triggeredAt, true, customTitle...)
-	var lastErr error
-	for _, targetChatID := range chatIDs {
-		if err := SendRawMessage(targetChatID, msg); err != nil {
-			lastErr = err
-		}
-	}
-	return lastErr
+	_, err := deliverReminderToChatIDs(chatIDs, ticketNumber, msg, SendRawMessage)
+	return err
 }
 
 // Payload notifikasi penugasan dan pengingat tiket khusus PIC terpilih

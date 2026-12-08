@@ -112,8 +112,8 @@ func computeTrendWindowWIB(rangeKey string, now time.Time) trendWindowSpec {
 	}
 }
 
-func round1Decimal(v float64) float64 {
-	return math.Round(v*10) / 10
+func round2Decimals(v float64) float64 {
+	return math.Round(v*100) / 100
 }
 
 // Ambil data grafik tren lingkungan multi-periode untuk 4 sensor suhu & kelembapan
@@ -240,7 +240,7 @@ func buildDashboardTrendsResponse(
 				Timestamp: bStart.UTC(),
 			}
 			if accs[idx].count > 0 {
-				avgVal := round1Decimal(accs[idx].sum / float64(accs[idx].count))
+				avgVal := round2Decimals(accs[idx].sum / float64(accs[idx].count))
 				pt.Avg = &avgVal
 			}
 			points = append(points, pt)
