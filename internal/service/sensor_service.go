@@ -73,12 +73,14 @@ func IsMaintenanceTargetSensor(sensorType, sensorName string) bool {
 		strings.EqualFold(sensorName, "Deteksi Gerakan")
 }
 
-// Cek apakah sensor bergantung pada catu daya PSU 12V Panel Box (Asap & Gerakan)
+// Cek apakah sensor bergantung pada catu daya PSU 12V Panel Box (Asap, Gerakan & Kebocoran Air)
 func IsPSU12VDependentSensor(sensorType, sensorName string) bool {
 	return strings.EqualFold(sensorType, "Asap") ||
 		strings.EqualFold(sensorType, "Gerakan") ||
+		strings.EqualFold(sensorType, "Kebocoran Air") ||
 		strings.EqualFold(sensorName, "Deteksi Asap") ||
-		strings.EqualFold(sensorName, "Deteksi Gerakan")
+		strings.EqualFold(sensorName, "Deteksi Gerakan") ||
+		strings.EqualFold(sensorName, "Deteksi Kebocoran Air")
 }
 
 // Perbarui status catu daya PSU 12V dan bersihkan latch deteksi saat daya mati
@@ -92,7 +94,7 @@ func (s *SensorService) SetPSU12VLost(lost bool) {
 	if !lost || s.liveData == nil {
 		return
 	}
-	for _, name := range []string{"Deteksi Asap", "Deteksi Gerakan"} {
+	for _, name := range []string{"Deteksi Asap", "Deteksi Gerakan", "Deteksi Kebocoran Air"} {
 		if reading, exists := s.liveData[name]; exists {
 			reading.Value = 0.0
 			reading.ActiveSince = nil

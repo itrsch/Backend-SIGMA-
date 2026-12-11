@@ -28,6 +28,7 @@ func TestIsPSU12VDependentSensor(t *testing.T) {
 	}{
 		{"Asap", "Deteksi Asap", true},
 		{"Gerakan", "Deteksi Gerakan", true},
+		{"Kebocoran Air", "Deteksi Kebocoran Air", true},
 		{"Suhu", "Suhu Ruang Server", false},
 		{"Suhu", "Suhu Rak Server", false},
 		{"Kelembapan", "Kelembapan Ruang Server", false},
@@ -35,7 +36,6 @@ func TestIsPSU12VDependentSensor(t *testing.T) {
 		{"Pintu", "Pintu Ruang Server", false},
 		{"Getaran", "Deteksi Getaran Plafon", false},
 		{"Getaran", "Deteksi Getaran Rak", false},
-		{"Kebocoran Air", "Deteksi Kebocoran Air", false},
 	}
 
 	for _, tc := range cases {
@@ -49,9 +49,10 @@ func TestSensorService_PSU12VLost_ClearsLatchAndOverridesMaintenance(t *testing.
 	svc := NewSensorService(nil)
 	now := time.Now()
 
-	// Simulasikan latch aktif pada Asap & Gerakan sebelum PSU 12V mati
+	// Simulasikan latch aktif pada Asap, Gerakan & Kebocoran Air sebelum PSU 12V mati
 	svc.UpdateLiveReading("Deteksi Asap", 1.0, now)
 	svc.TriggerDetection("Deteksi Gerakan", now)
+	svc.UpdateLiveReading("Deteksi Kebocoran Air", 1.0, now)
 
 	// Simulasikan ada petugas di dalam ruangan (mode Maintenance aktif)
 	occupied := true
@@ -68,11 +69,14 @@ func TestSensorService_PSU12VLost_ClearsLatchAndOverridesMaintenance(t *testing.
 	if !svc.IsSensorPSU12VOffline("Gerakan", "Deteksi Gerakan") {
 		t.Errorf("Deteksi Gerakan harus Offline saat PSU 12V mati meski mode Maintenance aktif")
 	}
+	if !svc.IsSensorPSU12VOffline("Kebocoran Air", "Deteksi Kebocoran Air") {
+		t.Errorf("Deteksi Kebocoran Air harus Offline saat PSU 12V mati")
+	}
 	if svc.IsSensorPSU12VOffline("Getaran", "Deteksi Getaran Plafon") {
 		t.Errorf("Deteksi Getaran Plafon tidak boleh terdampak PSU 12V mati")
 	}
 
-	for _, name := range []string{"Deteksi Asap", "Deteksi Gerakan"} {
+	for _, name := range []string{"Deteksi Asap", "Deteksi Gerakan", "Deteksi Kebocoran Air"} {
 		reading, exists := svc.GetLiveReading(name)
 		if !exists {
 			t.Fatalf("reading %s harus ada di liveData", name)
@@ -87,7 +91,9 @@ func TestSensorService_PSU12VLost_ClearsLatchAndOverridesMaintenance(t *testing.
 	if svc.IsPSU12VLost() {
 		t.Fatalf("IsPSU12VLost harus false setelah SetPSU12VLost(false)")
 	}
-	if svc.IsSensorPSU12VOffline("Asap", "Deteksi Asap") || svc.IsSensorPSU12VOffline("Gerakan", "Deteksi Gerakan") {
+	if svc.IsSensorPSU12VOffline("Asap", "Deteksi Asap") ||
+		svc.IsSensorPSU12VOffline("Gerakan", "Deteksi Gerakan") ||
+		svc.IsSensorPSU12VOffline("Kebocoran Air", "Deteksi Kebocoran Air") {
 		t.Errorf("sensor tidak boleh lagi berstatus PSU 12V offline setelah pulih")
 	}
 }
@@ -109,7 +115,7 @@ func TestMQTTSubscriber_PSU12VLostAndRestored_SuppressesTelemetryAndAlerts(t *te
 		t.Fatalf("perangkat ESP32 harus tetap dianggap online saat menerima alert PSU_12V_LOST")
 	}
 
-	// 2. Telemetri rutin selama PSU_12V_LOST: sensor lain tetap terupdate, Asap & Gerakan diredam
+	// 2. Telemetri rutin selama PSU_12V_LOST: sensor lain tetap terupdate, Asap, Gerakan & Kebocoran Air diredam
 	sub.handleTelemetry(nil, mockMQTTMsg{
 		topic:   "server_room/telemetry",
 		payload: []byte(`{"RuangServer":{"temp":24.5,"hum":50.0},"smoke":"NORMAL","motion":"STANDBY","water_leak":"DRY","door":"CLOSED"}`),
@@ -128,8 +134,11 @@ func TestMQTTSubscriber_PSU12VLostAndRestored_SuppressesTelemetryAndAlerts(t *te
 	if _, exists := sensorSvc.GetLiveReading("Deteksi Gerakan"); exists {
 		t.Errorf("Deteksi Gerakan tidak boleh diupdate dari telemetri selama PSU_12V_LOST")
 	}
+	if _, exists := sensorSvc.GetLiveReading("Deteksi Kebocoran Air"); exists {
+		t.Errorf("Deteksi Kebocoran Air tidak boleh diupdate dari telemetri selama PSU_12V_LOST")
+	}
 
-	// 3. Alert SMOKE_DETECTED & MOTION_DETECTED selama PSU_12V_LOST wajib diabaikan
+	// 3. Alert SMOKE_DETECTED, MOTION_DETECTED & WATER_LEAK_DETECTED selama PSU_12V_LOST wajib diabaikan
 	sub.handleAlert(nil, mockMQTTMsg{
 		topic:   "server_room/alerts",
 		payload: []byte(`{"alert":"SMOKE_DETECTED","severity":"CRITICAL"}`),
@@ -138,6 +147,10 @@ func TestMQTTSubscriber_PSU12VLostAndRestored_SuppressesTelemetryAndAlerts(t *te
 		topic:   "server_room/alerts",
 		payload: []byte(`{"alert":"MOTION_DETECTED","severity":"CRITICAL"}`),
 	})
+	sub.handleAlert(nil, mockMQTTMsg{
+		topic:   "server_room/alerts",
+		payload: []byte(`{"alert":"WATER_LEAK_DETECTED","severity":"CRITICAL"}`),
+	})
 
 	if _, exists := sensorSvc.GetLiveReading("Deteksi Asap"); exists {
 		t.Errorf("SMOKE_DETECTED harus diabaikan selama PSU_12V_LOST")
@@ -145,8 +158,11 @@ func TestMQTTSubscriber_PSU12VLostAndRestored_SuppressesTelemetryAndAlerts(t *te
 	if _, exists := sensorSvc.GetLiveReading("Deteksi Gerakan"); exists {
 		t.Errorf("MOTION_DETECTED harus diabaikan selama PSU_12V_LOST")
 	}
+	if _, exists := sensorSvc.GetLiveReading("Deteksi Kebocoran Air"); exists {
+		t.Errorf("WATER_LEAK_DETECTED harus diabaikan selama PSU_12V_LOST")
+	}
 
-	// 4. Terima alert PSU_12V_RESTORED -> kedua sensor kembali normal
+	// 4. Terima alert PSU_12V_RESTORED -> ketiga sensor kembali normal
 	sub.handleAlert(nil, mockMQTTMsg{
 		topic:   "server_room/alerts",
 		payload: []byte(`{"alert":"PSU_12V_RESTORED","severity":"INFO"}`),
@@ -163,8 +179,12 @@ func TestMQTTSubscriber_PSU12VLostAndRestored_SuppressesTelemetryAndAlerts(t *te
 	if !ok || motionReading.Value != 0.0 {
 		t.Errorf("Deteksi Gerakan harus kembali bernilai 0.0 setelah PSU_12V_RESTORED, didapat: %+v (ok=%v)", motionReading, ok)
 	}
+	waterReading, ok := sensorSvc.GetLiveReading("Deteksi Kebocoran Air")
+	if !ok || waterReading.Value != 0.0 {
+		t.Errorf("Deteksi Kebocoran Air harus kembali bernilai 0.0 setelah PSU_12V_RESTORED, didapat: %+v (ok=%v)", waterReading, ok)
+	}
 
-	// 5. Setelah pulih, SMOKE_DETECTED harus kembali berfungsi normal
+	// 5. Setelah pulih, SMOKE_DETECTED & WATER_LEAK_DETECTED harus kembali berfungsi normal
 	sub.handleAlert(nil, mockMQTTMsg{
 		topic:   "server_room/alerts",
 		payload: []byte(`{"alert":"SMOKE_DETECTED","severity":"CRITICAL"}`),
@@ -172,6 +192,14 @@ func TestMQTTSubscriber_PSU12VLostAndRestored_SuppressesTelemetryAndAlerts(t *te
 	smokeAfterRestore, ok := sensorSvc.GetLiveReading("Deteksi Asap")
 	if !ok || smokeAfterRestore.Value != 1.0 || smokeAfterRestore.LatchedStatus != model.SeverityKritis {
 		t.Errorf("Deteksi Asap harus kembali mendeteksi Kritis setelah PSU pulih, didapat: %+v (ok=%v)", smokeAfterRestore, ok)
+	}
+	sub.handleAlert(nil, mockMQTTMsg{
+		topic:   "server_room/alerts",
+		payload: []byte(`{"alert":"WATER_LEAK_DETECTED","severity":"CRITICAL"}`),
+	})
+	waterAfterRestore, ok := sensorSvc.GetLiveReading("Deteksi Kebocoran Air")
+	if !ok || waterAfterRestore.Value != 1.0 || waterAfterRestore.LatchedStatus != model.SeverityKritis {
+		t.Errorf("Deteksi Kebocoran Air harus kembali mendeteksi Kritis setelah PSU pulih, didapat: %+v (ok=%v)", waterAfterRestore, ok)
 	}
 }
 

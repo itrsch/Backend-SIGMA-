@@ -127,6 +127,7 @@ var vibrationSensorNames = []string{
 var psu12vDependentSensorNames = []string{
 	"Deteksi Asap",
 	"Deteksi Gerakan",
+	"Deteksi Kebocoran Air",
 }
 
 // Petakan payload alert getaran ESP32-S3 berdasarkan location atau sensor_pin
@@ -561,16 +562,18 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 		}
 	}
 
-	// Deteksi Kebocoran Air
-	waterVal := payload.WaterLeak
-	if waterVal == nil {
-		waterVal = payload.Water
-	}
-	if v, ok := parseBinarySensorValue(waterVal); ok {
-		if s.sensorService != nil {
-			s.sensorService.UpdateLiveReading("Deteksi Kebocoran Air", v, now)
+	// Deteksi Kebocoran Air (diredam selama PSU 12V mati agar tetap Offline)
+	if !psu12vLost {
+		waterVal := payload.WaterLeak
+		if waterVal == nil {
+			waterVal = payload.Water
 		}
-		s.processSensorReading("Deteksi Kebocoran Air", v, 0, now)
+		if v, ok := parseBinarySensorValue(waterVal); ok {
+			if s.sensorService != nil {
+				s.sensorService.UpdateLiveReading("Deteksi Kebocoran Air", v, now)
+			}
+			s.processSensorReading("Deteksi Kebocoran Air", v, 0, now)
+		}
 	}
 
 	// Deteksi Asap (diredam selama PSU 12V mati agar tetap Offline)
@@ -690,7 +693,7 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 		return
 	}
 
-	// Abaikan pembacaan sensor Asap & Gerakan selama PSU 12V mati
+	// Abaikan pembacaan sensor Asap, Gerakan & Kebocoran Air selama PSU 12V mati
 	if s.sensorService != nil && s.sensorService.IsSensorPSU12VOffline(sensor.SensorType, sensor.SensorName) {
 		s.sensorService.ClearSensorDetectionLatch(sensor.SensorName)
 		return
@@ -929,7 +932,7 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 	}
 }
 
-// Catat sensor Asap & Gerakan sebagai Offline saat PSU 12V panel box mati
+// Catat sensor Asap, Gerakan & Kebocoran Air sebagai Offline saat PSU 12V panel box mati
 func (s *MQTTSubscriber) handlePSU12VLost(now time.Time) {
 	if s.sensorService != nil {
 		s.sensorService.SetPSU12VLost(true)
@@ -948,14 +951,15 @@ func (s *MQTTSubscriber) handlePSU12VLost(now time.Time) {
 			}
 		}
 	}
-	log.Printf("[ALERT MQTT] PSU 12V Panel Box mati (PSU_12V_LOST), sensor Asap & Gerakan offline (recorded=%d)", recorded)
+	log.Printf("[ALERT MQTT] PSU 12V Panel Box mati (PSU_12V_LOST), sensor Asap, Gerakan & Kebocoran Air offline (recorded=%d)", recorded)
 }
 
-// Pulihkan sensor Asap & Gerakan saat PSU 12V panel box kembali normal
+// Pulihkan sensor Asap, Gerakan & Kebocoran Air saat PSU 12V panel box kembali normal
 func (s *MQTTSubscriber) handlePSU12VRestored(now time.Time) {
 	if s.sensorService != nil {
 		s.sensorService.SetPSU12VLost(false)
 		s.sensorService.UpdateLiveReading("Deteksi Asap", 0.0, now)
+		s.sensorService.UpdateLiveReading("Deteksi Kebocoran Air", 0.0, now)
 		if s.sensorService.IsSensorInMaintenance("Gerakan", "Deteksi Gerakan") {
 			s.sensorService.SuppressMaintenanceSensor("Deteksi Gerakan", now)
 		} else {
@@ -1089,6 +1093,9 @@ func (s *MQTTSubscriber) handleAlert(client mqtt.Client, msg mqtt.Message) {
 		s.processSensorReading("Deteksi Asap", 0.0, 0, now)
 
 	case "WATER_LEAK", "WATER_LEAK_DETECTED", "WATER_DETECTED", "LEAK_DETECTED":
+		if s.sensorService != nil && s.sensorService.IsPSU12VLost() {
+			return
+		}
 		log.Printf("[ALERT MQTT] Kebocoran air terdeteksi di ruang server")
 		if s.sensorService != nil {
 			s.sensorService.UpdateLiveReading("Deteksi Kebocoran Air", 1.0, now)
@@ -1096,6 +1103,9 @@ func (s *MQTTSubscriber) handleAlert(client mqtt.Client, msg mqtt.Message) {
 		s.processSensorReading("Deteksi Kebocoran Air", 1.0, 0, now)
 
 	case "WATER_NORMAL", "WATER_SAFE", "WATER_CLEARED", "WATER_LEAK_CLEARED", "LEAK_CLEARED":
+		if s.sensorService != nil && s.sensorService.IsPSU12VLost() {
+			return
+		}
 		log.Printf("[ALERT MQTT] Kebocoran air teratasi / kembali kering")
 		if s.sensorService != nil {
 			s.sensorService.UpdateLiveReading("Deteksi Kebocoran Air", 0.0, now)
