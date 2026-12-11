@@ -123,6 +123,12 @@ var vibrationSensorNames = []string{
 	"Deteksi Getaran Rak",
 }
 
+// Daftar sensor yang catu dayanya bergantung pada PSU 12V Panel Box
+var psu12vDependentSensorNames = []string{
+	"Deteksi Asap",
+	"Deteksi Gerakan",
+}
+
 // Petakan payload alert getaran ESP32-S3 berdasarkan location atau sensor_pin
 func resolveVibrationSensorName(location string, sensorPin int) string {
 	loc := strings.ToLower(strings.TrimSpace(location))
@@ -271,6 +277,9 @@ func (s *MQTTSubscriber) markDeviceOnline(now time.Time) {
 	s.offlineRecorded = false
 	s.stateMu.Unlock()
 	if wasOffline {
+		if s.sensorService != nil {
+			s.sensorService.SetPSU12VLost(false)
+		}
 		log.Printf("[MQTT] Perangkat IoT kembali online")
 	}
 }
@@ -457,29 +466,36 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 		s.processSensorReading("Kelembapan Rak Server", *sht2.Hum, 0, now)
 	}
 
-	// Deteksi Gerakan
-	motionStr := strings.TrimSpace(strings.ToUpper(payload.Motion))
-	s.stateMu.Lock()
-	if motionStr != "STANDBY" && motionStr != "" {
-		s.lastMotionState = motionStr
-	} else {
+	// Deteksi Gerakan (diredam selama PSU 12V mati agar tetap Offline)
+	psu12vLost := s.sensorService != nil && s.sensorService.IsPSU12VLost()
+	if psu12vLost {
+		s.stateMu.Lock()
 		s.lastMotionState = "STANDBY"
-	}
-	s.stateMu.Unlock()
-
-	if s.sensorService != nil && s.sensorService.IsSensorInMaintenance("Gerakan", "Deteksi Gerakan") {
-		s.sensorService.SuppressMaintenanceSensor("Deteksi Gerakan", now)
-		s.processSensorReading("Deteksi Gerakan", 0.0, 0, now)
-	} else if motionStr == "MOTION_ACTIVE" || motionStr == "MOTION_DETECTED" || motionStr == "ACTIVE" || motionStr == "1" || strings.Contains(motionStr, "MOTION") {
-		if s.sensorService != nil {
-			s.sensorService.TriggerDetection("Deteksi Gerakan", now)
-			dur := s.sensorService.GetActiveDuration("Deteksi Gerakan", now)
-			s.processSensorReading("Deteksi Gerakan", 1.0, dur, now)
+		s.stateMu.Unlock()
+	} else {
+		motionStr := strings.TrimSpace(strings.ToUpper(payload.Motion))
+		s.stateMu.Lock()
+		if motionStr != "STANDBY" && motionStr != "" {
+			s.lastMotionState = motionStr
+		} else {
+			s.lastMotionState = "STANDBY"
 		}
-	} else if motionStr == "STANDBY" || motionStr == "0" || motionStr == "NORMAL" || motionStr == "" {
-		if s.sensorService != nil {
-			s.sensorService.EndDetection("Deteksi Gerakan", now)
+		s.stateMu.Unlock()
+
+		if s.sensorService != nil && s.sensorService.IsSensorInMaintenance("Gerakan", "Deteksi Gerakan") {
+			s.sensorService.SuppressMaintenanceSensor("Deteksi Gerakan", now)
 			s.processSensorReading("Deteksi Gerakan", 0.0, 0, now)
+		} else if motionStr == "MOTION_ACTIVE" || motionStr == "MOTION_DETECTED" || motionStr == "ACTIVE" || motionStr == "1" || strings.Contains(motionStr, "MOTION") {
+			if s.sensorService != nil {
+				s.sensorService.TriggerDetection("Deteksi Gerakan", now)
+				dur := s.sensorService.GetActiveDuration("Deteksi Gerakan", now)
+				s.processSensorReading("Deteksi Gerakan", 1.0, dur, now)
+			}
+		} else if motionStr == "STANDBY" || motionStr == "0" || motionStr == "NORMAL" || motionStr == "" {
+			if s.sensorService != nil {
+				s.sensorService.EndDetection("Deteksi Gerakan", now)
+				s.processSensorReading("Deteksi Gerakan", 0.0, 0, now)
+			}
 		}
 	}
 
@@ -557,8 +573,8 @@ func (s *MQTTSubscriber) handleTelemetry(client mqtt.Client, msg mqtt.Message) {
 		s.processSensorReading("Deteksi Kebocoran Air", v, 0, now)
 	}
 
-	// Deteksi Asap
-	if payload.Smoke != nil {
+	// Deteksi Asap (diredam selama PSU 12V mati agar tetap Offline)
+	if !psu12vLost && payload.Smoke != nil {
 		if v, ok := parseBinarySensorValue(payload.Smoke); ok {
 			if s.sensorService != nil {
 				s.sensorService.UpdateLiveReading("Deteksi Asap", v, now)
@@ -666,8 +682,17 @@ func (s *MQTTSubscriber) getSensorUnit(sensor *model.Sensor) string {
 
 // Proses pembacaan sensor sesuai aturan penyimpanan telemetri
 func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, dur float64, now time.Time) {
+	if s.sensorRepo == nil {
+		return
+	}
 	sensor, err := s.sensorRepo.GetSensorByName(sensorName)
 	if err != nil || sensor == nil {
+		return
+	}
+
+	// Abaikan pembacaan sensor Asap & Gerakan selama PSU 12V mati
+	if s.sensorService != nil && s.sensorService.IsSensorPSU12VOffline(sensor.SensorType, sensor.SensorName) {
+		s.sensorService.ClearSensorDetectionLatch(sensor.SensorName)
 		return
 	}
 
@@ -904,6 +929,51 @@ func (s *MQTTSubscriber) processSensorReading(sensorName string, val float64, du
 	}
 }
 
+// Catat sensor Asap & Gerakan sebagai Offline saat PSU 12V panel box mati
+func (s *MQTTSubscriber) handlePSU12VLost(now time.Time) {
+	if s.sensorService != nil {
+		s.sensorService.SetPSU12VLost(true)
+	}
+	s.stateMu.Lock()
+	s.lastMotionState = "STANDBY"
+	s.stateMu.Unlock()
+
+	recorded := 0
+	if s.sensorRepo != nil {
+		for _, name := range psu12vDependentSensorNames {
+			if sensor, err := s.sensorRepo.GetSensorByName(name); err == nil && sensor != nil {
+				if s.persistSingleSensorOffline(*sensor, now) {
+					recorded++
+				}
+			}
+		}
+	}
+	log.Printf("[ALERT MQTT] PSU 12V Panel Box mati (PSU_12V_LOST), sensor Asap & Gerakan offline (recorded=%d)", recorded)
+}
+
+// Pulihkan sensor Asap & Gerakan saat PSU 12V panel box kembali normal
+func (s *MQTTSubscriber) handlePSU12VRestored(now time.Time) {
+	if s.sensorService != nil {
+		s.sensorService.SetPSU12VLost(false)
+		s.sensorService.UpdateLiveReading("Deteksi Asap", 0.0, now)
+		if s.sensorService.IsSensorInMaintenance("Gerakan", "Deteksi Gerakan") {
+			s.sensorService.SuppressMaintenanceSensor("Deteksi Gerakan", now)
+		} else {
+			s.sensorService.EndDetection("Deteksi Gerakan", now)
+		}
+	}
+	s.stateMu.Lock()
+	s.lastMotionState = "STANDBY"
+	s.stateMu.Unlock()
+
+	if s.sensorRepo != nil {
+		for _, name := range psu12vDependentSensorNames {
+			s.processSensorReading(name, 0.0, 0, now)
+		}
+	}
+	log.Printf("[ALERT MQTT] PSU 12V Panel Box kembali normal (PSU_12V_RESTORED)")
+}
+
 // Handler alert event sensor
 func (s *MQTTSubscriber) handleAlert(client mqtt.Client, msg mqtt.Message) {
 	var alert AlertPayload
@@ -934,7 +1004,15 @@ func (s *MQTTSubscriber) handleAlert(client mqtt.Client, msg mqtt.Message) {
 		return
 	}
 
-	switch alert.Alert {
+	switch strings.ToUpper(strings.TrimSpace(alert.Alert)) {
+	case "PSU_12V_LOST":
+		s.handlePSU12VLost(now)
+		return
+
+	case "PSU_12V_RESTORED":
+		s.handlePSU12VRestored(now)
+		return
+
 	case "VIBRATION_DETECTED":
 		if s.sensorService != nil {
 			targetName := resolveVibrationSensorName(alert.Location, alert.SensorPin)
@@ -965,6 +1043,9 @@ func (s *MQTTSubscriber) handleAlert(client mqtt.Client, msg mqtt.Message) {
 
 	case "MOTION_DETECTED":
 		if s.sensorService != nil {
+			if s.sensorService.IsPSU12VLost() {
+				return
+			}
 			if s.sensorService.IsSensorInMaintenance("Gerakan", "Deteksi Gerakan") {
 				s.sensorService.SuppressMaintenanceSensor("Deteksi Gerakan", now)
 				s.processSensorReading("Deteksi Gerakan", 0.0, 0, now)
@@ -976,6 +1057,9 @@ func (s *MQTTSubscriber) handleAlert(client mqtt.Client, msg mqtt.Message) {
 		}
 	case "MOTION_STANDBY", "MOTION_STOPPED", "MOTION_NORMAL":
 		if s.sensorService != nil {
+			if s.sensorService.IsPSU12VLost() {
+				return
+			}
 			if s.sensorService.IsSensorInMaintenance("Gerakan", "Deteksi Gerakan") {
 				s.sensorService.SuppressMaintenanceSensor("Deteksi Gerakan", now)
 			} else {
@@ -985,6 +1069,9 @@ func (s *MQTTSubscriber) handleAlert(client mqtt.Client, msg mqtt.Message) {
 		}
 
 	case "SMOKE_DETECTED":
+		if s.sensorService != nil && s.sensorService.IsPSU12VLost() {
+			return
+		}
 		log.Printf("[ALERT MQTT] Asap terdeteksi di ruang server")
 		if s.sensorService != nil {
 			s.sensorService.UpdateLiveReading("Deteksi Asap", 1.0, now)
@@ -992,6 +1079,9 @@ func (s *MQTTSubscriber) handleAlert(client mqtt.Client, msg mqtt.Message) {
 		s.processSensorReading("Deteksi Asap", 1.0, 0, now)
 
 	case "SMOKE_SAFE", "SMOKE_NORMAL", "SMOKE_CLEARED":
+		if s.sensorService != nil && s.sensorService.IsPSU12VLost() {
+			return
+		}
 		log.Printf("[ALERT MQTT] Asap teratasi / kembali normal")
 		if s.sensorService != nil {
 			s.sensorService.UpdateLiveReading("Deteksi Asap", 0.0, now)

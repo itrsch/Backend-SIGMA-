@@ -49,6 +49,7 @@ type SensorService struct {
 	liveData            map[string]LiveSensorReading
 	lastDeviceHeartbeat time.Time
 	occupiedOverride    *bool
+	psu12vLost          bool
 }
 
 func NewSensorService(repo *repository.SensorRepository) *SensorService {
@@ -70,6 +71,53 @@ func IsMaintenanceTargetSensor(sensorType, sensorName string) bool {
 		strings.EqualFold(sensorName, "Deteksi Getaran Plafon") ||
 		strings.EqualFold(sensorName, "Deteksi Getaran Rak") ||
 		strings.EqualFold(sensorName, "Deteksi Gerakan")
+}
+
+// Cek apakah sensor bergantung pada catu daya PSU 12V Panel Box (Asap & Gerakan)
+func IsPSU12VDependentSensor(sensorType, sensorName string) bool {
+	return strings.EqualFold(sensorType, "Asap") ||
+		strings.EqualFold(sensorType, "Gerakan") ||
+		strings.EqualFold(sensorName, "Deteksi Asap") ||
+		strings.EqualFold(sensorName, "Deteksi Gerakan")
+}
+
+// Perbarui status catu daya PSU 12V dan bersihkan latch deteksi saat daya mati
+func (s *SensorService) SetPSU12VLost(lost bool) {
+	if s == nil {
+		return
+	}
+	s.liveMu.Lock()
+	defer s.liveMu.Unlock()
+	s.psu12vLost = lost
+	if !lost || s.liveData == nil {
+		return
+	}
+	for _, name := range []string{"Deteksi Asap", "Deteksi Gerakan"} {
+		if reading, exists := s.liveData[name]; exists {
+			reading.Value = 0.0
+			reading.ActiveSince = nil
+			reading.ActiveDuration = 0.0
+			reading.LatchedValue = 0.0
+			reading.LatchedStatus = ""
+			reading.LatchedUntil = time.Time{}
+			s.liveData[name] = reading
+		}
+	}
+}
+
+// Cek apakah catu daya PSU 12V sedang mati
+func (s *SensorService) IsPSU12VLost() bool {
+	if s == nil {
+		return false
+	}
+	s.liveMu.RLock()
+	defer s.liveMu.RUnlock()
+	return s.psu12vLost
+}
+
+// Cek apakah sensor harus berstatus Offline akibat PSU 12V mati
+func (s *SensorService) IsSensorPSU12VOffline(sensorType, sensorName string) bool {
+	return s.IsPSU12VLost() && IsPSU12VDependentSensor(sensorType, sensorName)
 }
 
 // IsServerRoomOccupied mengecek apakah saat ini ada pengguna yang sudah fingerprint masuk dan belum fingerprint keluar (exit_time IS NULL)
@@ -557,7 +605,7 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 				lastUpdate = live.UpdatedAt
 				hasData = true
 			} else if deviceOnline {
-				lastUpdate = s.lastDeviceHeartbeat
+				lastUpdate = s.LastDeviceHeartbeat()
 				hasData = true
 			} else if telemetry, _ := s.sensorRepo.GetLatestTelemetry(sensorIDStr); telemetry != nil {
 				lastUpdate = telemetry.RecordedAt
@@ -571,7 +619,7 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 				lastUpdate = live.UpdatedAt
 				hasData = true
 			} else if deviceOnline {
-				lastUpdate = s.lastDeviceHeartbeat
+				lastUpdate = s.LastDeviceHeartbeat()
 				hasData = true
 			} else if telemetry, _ := s.sensorRepo.GetLatestTelemetry(sensorIDStr); telemetry != nil {
 				lastUpdate = telemetry.RecordedAt
@@ -604,7 +652,7 @@ func (s *SensorService) GetDashboardData() ([]DashboardSensorResponse, error) {
 		}
 
 		isOffline := false
-		if !deviceOnline || !hasData || now.Sub(lastUpdate) > DeviceOfflineTimeout {
+		if !deviceOnline || !hasData || now.Sub(lastUpdate) > DeviceOfflineTimeout || s.IsSensorPSU12VOffline(sensor.SensorType, sensor.SensorName) {
 			isOffline = true
 		}
 
@@ -800,6 +848,9 @@ func (s *SensorService) GetSensorHistoryData(sensorIDQuery string, startDateStr,
 
 	now := time.Now()
 	isOnline := s.IsDeviceOnline(now)
+	if isOnline && s.IsSensorPSU12VOffline(targetSensor.SensorType, targetSensor.SensorName) {
+		isOnline = false
+	}
 	if isOnline && !isEventOnlySensorType(targetSensor.SensorType) {
 		if live, exists := s.GetLiveReading(targetSensor.SensorName); !exists || now.Sub(live.UpdatedAt) > DeviceOfflineTimeout {
 			isOnline = false
@@ -1122,7 +1173,7 @@ func (s *SensorService) GetSensorThreshold(sensorQuery string) (*SensorThreshold
 	}
 
 	onlineStatus := model.DeviceStatusOnline
-	if !deviceOnline || !hasData || now.Sub(lastUpdate) > DeviceOfflineTimeout {
+	if !deviceOnline || !hasData || now.Sub(lastUpdate) > DeviceOfflineTimeout || s.IsSensorPSU12VOffline(targetSensor.SensorType, targetSensor.SensorName) {
 		onlineStatus = model.DeviceStatusOffline
 	}
 
@@ -1770,7 +1821,7 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 				lastUpdate = live.UpdatedAt
 				hasData = true
 			} else if deviceOnline {
-				lastUpdate = s.lastDeviceHeartbeat
+				lastUpdate = s.LastDeviceHeartbeat()
 				hasData = true
 			} else if telemetry, _ := s.sensorRepo.GetLatestTelemetry(sensorIDStr); telemetry != nil {
 				lastUpdate = telemetry.RecordedAt
@@ -1784,7 +1835,7 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 				lastUpdate = live.UpdatedAt
 				hasData = true
 			} else if deviceOnline {
-				lastUpdate = s.lastDeviceHeartbeat
+				lastUpdate = s.LastDeviceHeartbeat()
 				hasData = true
 			} else if telemetry, _ := s.sensorRepo.GetLatestTelemetry(sensorIDStr); telemetry != nil {
 				lastUpdate = telemetry.RecordedAt
@@ -1817,7 +1868,7 @@ func (s *SensorService) GetSensorManagementData(search, sensorTypeFilter, status
 		}
 
 		isOffline := false
-		if !deviceOnline || !hasData || now.Sub(lastUpdate) > DeviceOfflineTimeout {
+		if !deviceOnline || !hasData || now.Sub(lastUpdate) > DeviceOfflineTimeout || s.IsSensorPSU12VOffline(sensor.SensorType, sensor.SensorName) {
 			isOffline = true
 			offlineCount++
 		} else {
