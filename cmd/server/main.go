@@ -124,17 +124,17 @@ func main() {
 	}
 	if serverAccessService != nil {
 		if closedAccess, err := serverAccessService.ReapExpiredAccessSessions(); err == nil && closedAccess > 0 {
-			log.Printf("[SERVER ACCESS] Auto-timeout menutup sesi akses menggantung > 4 jam saat boot (closed=%d)", closedAccess)
+			log.Printf("[SERVER ACCESS] Auto-timeout menutup sesi akses menggantung > %d jam saat boot (closed=%d)", model.ServerAccessAutoTimeoutHours, closedAccess)
 		}
 	}
 	if notificationService != nil {
 		if purged, err := notificationService.PurgeExpiredNotifications(); err == nil && purged > 0 {
-			log.Printf("[NOTIFICATION] Pembersihan notifikasi > 28 hari saat boot (purged=%d)", purged)
+			log.Printf("[NOTIFICATION] Pembersihan notifikasi > %d hari saat boot (purged=%d)", model.NotificationRetentionDays, purged)
 		}
 	}
 	if sensorService != nil {
 		if purged, err := sensorService.PurgeExpiredTrendSummaries(); err == nil && purged > 0 {
-			log.Printf("[TREND] Pembersihan ringkasan tren > 90 hari saat boot (purged=%d)", purged)
+			log.Printf("[TREND] Pembersihan ringkasan tren > %d hari saat boot (purged=%d)", model.TrendSummaryRetentionDays, purged)
 		}
 	}
 
@@ -152,12 +152,12 @@ func main() {
 				}
 				if notificationService != nil {
 					if purged, err := notificationService.PurgeExpiredNotifications(); err == nil && purged > 0 {
-						log.Printf("[NOTIFICATION] Pembersihan berkala notifikasi > 28 hari (purged=%d)", purged)
+						log.Printf("[NOTIFICATION] Pembersihan berkala notifikasi > %d hari (purged=%d)", model.NotificationRetentionDays, purged)
 					}
 				}
 				if sensorService != nil {
 					if purged, err := sensorService.PurgeExpiredTrendSummaries(); err == nil && purged > 0 {
-						log.Printf("[TREND] Pembersihan berkala ringkasan tren > 90 hari (purged=%d)", purged)
+						log.Printf("[TREND] Pembersihan berkala ringkasan tren > %d hari (purged=%d)", model.TrendSummaryRetentionDays, purged)
 					}
 				}
 			case <-stopReaper:
@@ -181,7 +181,7 @@ func main() {
 				}
 				if serverAccessService != nil {
 					if closedAccess, err := serverAccessService.ReapExpiredAccessSessions(); err == nil && closedAccess > 0 {
-						log.Printf("[SERVER ACCESS] Auto-timeout menutup sesi akses ruang server > 4 jam (closed=%d)", closedAccess)
+						log.Printf("[SERVER ACCESS] Auto-timeout menutup sesi akses ruang server > %d jam (closed=%d)", model.ServerAccessAutoTimeoutHours, closedAccess)
 					}
 				}
 			case <-stopPresenceReaper:

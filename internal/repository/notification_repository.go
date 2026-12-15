@@ -34,7 +34,7 @@ type NotificationWithReadRow struct {
 	ReadAt       *time.Time `gorm:"column:read_at"`
 }
 
-// Ringkasan jumlah notifikasi dalam jendela 28 hari terakhir
+// Ringkasan jumlah notifikasi dalam jendela retensi aktif
 type NotificationCountsRow struct {
 	TotalAll           int64 `gorm:"column:total_all"`
 	TotalTicket        int64 `gorm:"column:total_ticket"`
@@ -58,7 +58,7 @@ func (r *NotificationRepository) Create(notif *model.Notification) error {
 	return r.db.Create(notif).Error
 }
 
-// Bangun filter visibilitas berdasarkan role dan retensi 28 hari
+// Bangun filter visibilitas berdasarkan role dan retensi aktif
 func (r *NotificationRepository) applyVisibilityFilter(q *gorm.DB, userID uuid.UUID, isAdmin bool, cutoff time.Time) *gorm.DB {
 	q = q.Where("n.created_at >= ?", cutoff)
 	if isAdmin {
@@ -92,7 +92,7 @@ func (r *NotificationRepository) GetSummaryCounts(userID uuid.UUID, isAdmin bool
 	return counts, err
 }
 
-// Ambil daftar notifikasi dalam retensi 28 hari terakhir beserta status baca per user (limit <= 0 memuat seluruh data)
+// Ambil daftar notifikasi dalam retensi aktif beserta status baca per user (limit <= 0 memuat seluruh data)
 func (r *NotificationRepository) GetUserNotifications(
 	userID uuid.UUID,
 	isAdmin bool,
@@ -148,7 +148,7 @@ func (r *NotificationRepository) GetUserNotifications(
 	return rows, counts, nil
 }
 
-// Cek apakah notifikasi ada dalam jendela 28 hari dan boleh diakses oleh user
+// Cek apakah notifikasi ada dalam jendela retensi aktif dan boleh diakses oleh user
 func (r *NotificationRepository) CanUserAccessNotification(userID uuid.UUID, isAdmin bool, notifID uuid.UUID, cutoff time.Time) (bool, error) {
 	if r == nil || r.db == nil {
 		return false, nil
@@ -173,7 +173,7 @@ func (r *NotificationRepository) MarkAsRead(userID, notifID uuid.UUID, readAt ti
 	return r.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&rec).Error
 }
 
-// Tandai semua notifikasi dalam jendela 28 hari sebagai sudah dibaca dalam 1 query batch atomik
+// Tandai semua notifikasi dalam jendela retensi aktif sebagai sudah dibaca dalam 1 query batch atomik
 func (r *NotificationRepository) MarkAllAsRead(userID uuid.UUID, isAdmin bool, category string, cutoff time.Time, readAt time.Time) (int64, error) {
 	if r == nil || r.db == nil {
 		return 0, nil
@@ -214,7 +214,7 @@ func (r *NotificationRepository) MarkAllAsRead(userID uuid.UUID, isAdmin bool, c
 	return res.RowsAffected, res.Error
 }
 
-// Hapus permanen notifikasi yang melewati batas retensi 28 hari (notification_reads ikut terhapus via CASCADE)
+// Hapus permanen notifikasi yang melewati batas retensi aktif (notification_reads ikut terhapus via CASCADE)
 func (r *NotificationRepository) PurgeOlderThan(cutoff time.Time) (int64, error) {
 	if r == nil || r.db == nil {
 		return 0, nil

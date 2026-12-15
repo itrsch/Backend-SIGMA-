@@ -91,7 +91,7 @@ func NormalizeNotificationCategory(raw string) (string, error) {
 	return "", ErrInvalidNotificationCategory
 }
 
-// Hitung batas retensi rolling 28 hari terakhir
+// Hitung batas retensi notifikasi aktif
 func GetNotificationRetentionCutoff(now time.Time) time.Time {
 	return now.AddDate(0, 0, -model.NotificationRetentionDays)
 }
@@ -464,7 +464,7 @@ func (s *NotificationService) NotifyImportSuccess(actorID uuid.UUID, eventType, 
 	}
 }
 
-// Normalisasi batas jumlah item (0 = tampilkan seluruh retensi 28 hari, > 0 dibatasi maksimal 500)
+// Normalisasi batas jumlah item (0 = tampilkan seluruh retensi aktif, > 0 dibatasi maksimal 500)
 func NormalizeNotificationLimit(limit int) int {
 	if limit <= 0 {
 		return 0
@@ -475,7 +475,7 @@ func NormalizeNotificationLimit(limit int) int {
 	return limit
 }
 
-// Ambil daftar notifikasi dalam retensi 28 hari terakhir (tanpa pagination; limit=0 memuat semua untuk scroll penuh)
+// Ambil daftar notifikasi dalam retensi aktif (tanpa pagination; limit=0 memuat semua untuk scroll penuh)
 func (s *NotificationService) GetNotifications(
 	userID uuid.UUID,
 	role string,
@@ -587,7 +587,7 @@ func (s *NotificationService) MarkAsRead(userID uuid.UUID, role string, notifID 
 	}, nil
 }
 
-// Tandai seluruh notifikasi dalam 28 hari terakhir milik user sebagai dibaca
+// Tandai seluruh notifikasi dalam retensi aktif milik user sebagai dibaca
 func (s *NotificationService) MarkAllAsRead(userID uuid.UUID, role string, rawCategory string) (MarkAllReadResultDTO, error) {
 	category, err := NormalizeNotificationCategory(rawCategory)
 	if err != nil {
@@ -614,7 +614,7 @@ func (s *NotificationService) MarkAllAsRead(userID uuid.UUID, role string, rawCa
 	}, nil
 }
 
-// Hapus notifikasi kadaluarsa (> 28 hari) dari database
+// Hapus notifikasi kadaluarsa dari database sesuai batas retensi aktif
 func (s *NotificationService) PurgeExpiredNotifications() (int64, error) {
 	if s == nil || s.repo == nil {
 		return 0, nil

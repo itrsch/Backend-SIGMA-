@@ -93,7 +93,7 @@ Sistem memantau 10 sensor: `Suhu Ruang Server`, `Suhu Rak Server`, `Kelembapan R
 ### 2. Helpdesk & Notifikasi
 - Alarm berlevel `Kritis` otomatis membuka tiket Helpdesk (`TKT-XX`) jika belum ada tiket terbuka untuk sensor yang sama.
 - Alur tiket: `Aktif` -> ditugaskan ke PIC -> PIC menekan **Kerjakan** (`Proses` / tampil sebagai `Diproses`) -> PIC mengirim umpan balik -> diselesaikan oleh penugas (`Selesai`).
-- Notifikasi dikirim ke Telegram dan ke kotak notifikasi web (disimpan 28 hari).
+- Notifikasi dikirim ke Telegram dan ke kotak notifikasi web (disimpan 1 hari).
 
 ### 3. Perintah Bot Telegram
 Bot hanya merespons staf aktif yang Chat ID Telegram-nya sudah terdaftar di data user:

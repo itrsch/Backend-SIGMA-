@@ -164,7 +164,7 @@ func TestNotification_BuildPayloadsMatchMockup(t *testing.T) {
 }
 
 func TestNotification_LimitNormalization(t *testing.T) {
-	// Verifikasi batas jumlah item: 0/negatif -> tampil semua (scroll 28 hari), 6 -> popover, >500 -> cap 500
+	// Verifikasi batas jumlah item: 0/negatif -> tampil semua dalam retensi aktif, 6 -> popover, >500 -> cap 500
 	cases := []struct {
 		in   int
 		want int
