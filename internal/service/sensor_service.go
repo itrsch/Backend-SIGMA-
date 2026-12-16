@@ -15,21 +15,7 @@ import (
 	"server-room-auth/pkg/utils"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
-
-var ErrCriticalAlarmNotFound = errors.New("alarm kritis tidak ditemukan")
-
-func (s *SensorService) AcknowledgeCriticalAlarm(id uuid.UUID) error {
-	if s == nil || s.sensorRepo == nil {
-		return errors.New("layanan alarm belum tersedia")
-	}
-	err := s.sensorRepo.AcknowledgeCriticalAlarm(id)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return ErrCriticalAlarmNotFound
-	}
-	return err
-}
 
 type LiveSensorReading struct {
 	Value          float64

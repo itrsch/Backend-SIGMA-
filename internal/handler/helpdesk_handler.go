@@ -290,37 +290,6 @@ func (h *HelpdeskHandler) ResolveTicket(c *gin.Context) {
 	response.Success(c, http.StatusOK, "Tiket insiden berhasil diselesaikan dan status alarm telah ditutup", ticket)
 }
 
-// Buat tiket helpdesk baru
-func (h *HelpdeskHandler) CreateTicket(c *gin.Context) {
-	if h == nil || h.helpdeskService == nil {
-		response.Success(c, http.StatusCreated, "Tiket insiden baru berhasil dibuat", gin.H{})
-		return
-	}
-
-	var req service.CreateTicketInput
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Error(c, http.StatusBadRequest, "Format request tidak valid (judul tiket wajib diisi)", "ERR_INVALID_PAYLOAD", "")
-		return
-	}
-
-	var creatorID *uuid.UUID
-	if uidStr, exists := c.Get("user_id"); exists {
-		if str, ok := uidStr.(string); ok {
-			if parsed, err := uuid.Parse(str); err == nil {
-				creatorID = &parsed
-			}
-		}
-	}
-
-	ticket, err := h.helpdeskService.CreateTicket(req, creatorID)
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error(), "ERR_CREATE_TICKET", "")
-		return
-	}
-
-	response.Success(c, http.StatusCreated, "Tiket insiden baru berhasil dibuat", ticket)
-}
-
 // ExportTickets mengekspor laporan rekapitulasi tiket helpdesk ke berkas PDF (.pdf) resmi
 func (h *HelpdeskHandler) ExportTickets(c *gin.Context) {
 	format := strings.ToLower(strings.TrimSpace(c.DefaultQuery("format", "pdf")))
@@ -367,22 +336,4 @@ func (h *HelpdeskHandler) ExportTickets(c *gin.Context) {
 	c.Header("Content-Type", "application/pdf")
 	c.Header("Content-Length", strconv.Itoa(len(fileBytes)))
 	c.Data(http.StatusOK, "application/pdf", fileBytes)
-}
-
-func (h *HelpdeskHandler) GetMyTicketFeedback(c *gin.Context) {
-	if h == nil || h.helpdeskService == nil {
-		response.Success(c, http.StatusOK, "Umpan balik berhasil dimuat", []any{})
-		return
-	}
-	userID, err := uuid.Parse(c.GetString("user_id"))
-	if err != nil {
-		response.Error(c, http.StatusUnauthorized, "Pengguna tidak terautentikasi", "ERR_UNAUTHORIZED", "")
-		return
-	}
-	feedback, err := h.helpdeskService.GetFeedbackForAssigner(userID)
-	if err != nil {
-		response.Error(c, http.StatusInternalServerError, "Gagal memuat umpan balik", "ERR_FETCH_FEEDBACK", "")
-		return
-	}
-	response.Success(c, http.StatusOK, "Umpan balik berhasil dimuat", feedback)
 }

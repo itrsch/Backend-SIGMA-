@@ -23,27 +23,6 @@ func NewSensorHandler(service *service.SensorService) *SensorHandler {
 	return &SensorHandler{sensorService: service}
 }
 
-func (h *SensorHandler) AcknowledgeCriticalAlarm(c *gin.Context) {
-	id, err := uuid.Parse(c.Param("id"))
-	if err != nil || id == uuid.Nil {
-		response.Error(c, http.StatusBadRequest, "ID alarm tidak valid", "ERR_INVALID_ALARM_ID", "")
-		return
-	}
-	if h == nil || h.sensorService == nil {
-		response.Error(c, http.StatusServiceUnavailable, "Layanan alarm belum tersedia", "ERR_SERVICE_UNAVAILABLE", "")
-		return
-	}
-	if err := h.sensorService.AcknowledgeCriticalAlarm(id); err != nil {
-		if errors.Is(err, service.ErrCriticalAlarmNotFound) {
-			response.Error(c, http.StatusNotFound, err.Error(), "ERR_ALARM_NOT_FOUND", "")
-			return
-		}
-		response.Error(c, http.StatusInternalServerError, "Gagal mengakui alarm", "ERR_ACKNOWLEDGE_ALARM", "")
-		return
-	}
-	response.Success(c, http.StatusOK, "Alarm telah diakui untuk ditangani", gin.H{"id": id})
-}
-
 // Ambil data sensor dashboard
 func (h *SensorHandler) GetDashboardSensors(c *gin.Context) {
 	if h.sensorService == nil {
@@ -130,37 +109,6 @@ func (h *SensorHandler) GetSensorHistory(c *gin.Context) {
 		"pagination": res.Pagination,
 		"data":       res.Data,
 	})
-}
-
-// Ambil konfigurasi ambang batas sensor saat ini
-func (h *SensorHandler) GetSensorThreshold(c *gin.Context) {
-	if h.sensorService == nil {
-		response.Success(c, http.StatusOK, "Data konfigurasi threshold sensor berhasil dimuat", nil)
-		return
-	}
-
-	sensorQuery := c.Param("id")
-	if sensorQuery == "" {
-		sensorQuery = c.Query("sensor_id")
-	}
-	if sensorQuery == "" {
-		sensorQuery = c.Query("sensor_code")
-	}
-	if sensorQuery == "" {
-		sensorQuery = c.Query("sensor_name")
-	}
-	if strings.TrimSpace(sensorQuery) == "" {
-		response.Error(c, http.StatusBadRequest, "Parameter sensor_id atau sensor_code wajib diisi", "ERR_MISSING_SENSOR_ID", "")
-		return
-	}
-
-	res, err := h.sensorService.GetSensorThreshold(sensorQuery)
-	if err != nil {
-		response.Error(c, http.StatusNotFound, err.Error(), "ERR_SENSOR_NOT_FOUND", "")
-		return
-	}
-
-	response.Success(c, http.StatusOK, "Data konfigurasi threshold sensor berhasil dimuat", res)
 }
 
 // Perbarui konfigurasi ambang batas sensor

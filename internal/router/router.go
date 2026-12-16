@@ -206,7 +206,6 @@ func SetupRouter(
 			}
 			response.Success(c, http.StatusOK, "pong", gin.H{"timestamp": time.Now().Unix()})
 		}
-		secure.GET("/ping", handlePing)
 		secure.POST("/ping", handlePing)
 
 		// Session Leave (Menandai tab telah ditutup sebelum window unload)
@@ -255,7 +254,6 @@ func SetupRouter(
 				response.Success(c, http.StatusOK, msg, nil)
 			})
 			dashboard.GET("/sensors", sensorHandler.GetDashboardSensors)
-			dashboard.GET("/kpi", sensorHandler.GetDashboardSensors)
 			dashboard.GET("/trends", sensorHandler.GetDashboardTrends)
 		}
 
@@ -268,15 +266,6 @@ func SetupRouter(
 		{
 			sensorRead.GET("/management", sensorHandler.GetSensorManagement)
 			sensorRead.GET("/history", sensorHandler.GetSensorHistory)
-			sensorRead.GET("/status", sensorHandler.GetDashboardSensors)
-			sensorRead.GET("/threshold", sensorHandler.GetSensorThreshold)
-			sensorRead.GET("/:id/threshold", sensorHandler.GetSensorThreshold)
-		}
-
-		monitor := secure.Group("/monitoring")
-		monitor.Use(middleware.RoleMiddleware(sensorReadRoles...))
-		{
-			monitor.GET("/sensor/data", sensorHandler.GetDashboardSensors)
 		}
 
 		// Konfigurasi sensor (Super Admin & IT Support)
@@ -286,14 +275,7 @@ func SetupRouter(
 		sensorAdmin := secure.Group("/sensor")
 		sensorAdmin.Use(middleware.RoleMiddleware(sensorAdminRoles...))
 		{
-			sensorAdmin.POST("/config", sensorHandler.UpdateSensorThreshold)
 			sensorAdmin.POST("/threshold", sensorHandler.UpdateSensorThreshold)
-			sensorAdmin.PUT("/threshold", sensorHandler.UpdateSensorThreshold)
-			sensorAdmin.POST("/:id/threshold", sensorHandler.UpdateSensorThreshold)
-			sensorAdmin.PUT("/:id/threshold", sensorHandler.UpdateSensorThreshold)
-			sensorAdmin.POST("/telegram-config", func(c *gin.Context) {
-				response.Success(c, http.StatusOK, "Pengaturan bot Telegram berhasil disimpan", nil)
-			})
 		}
 
 		// Export riwayat sensor ke PDF (Super Admin, IT Support, Guest)
@@ -312,17 +294,12 @@ func SetupRouter(
 		report.Use(middleware.RoleMiddleware(reportRoles...))
 		{
 			report.GET("/statistics", reportHandler.GetReportStatistics)
-			report.GET("/summary", reportHandler.GetReportStatistics) // Alias fleksibel
 			report.GET("/export", exportLimiter, reportHandler.ExportReport)
 		}
 
 		// 3. Alarm
-		// Endpoint popup alarm kritis aktif (dapat diakses seluruh role yang terautentikasi, mendukung GET & POST)
+		// Endpoint popup alarm kritis aktif (dapat diakses seluruh role yang terautentikasi)
 		secure.GET("/alarm/active-critical", sensorHandler.GetActiveCriticalAlarm)
-		secure.POST("/alarm/active-critical", sensorHandler.GetActiveCriticalAlarm)
-		secure.GET("/alarm/popup", sensorHandler.GetActiveCriticalAlarm)
-		secure.POST("/alarm/popup", sensorHandler.GetActiveCriticalAlarm)
-		secure.POST("/alarm/:id/acknowledge", middleware.RoleMiddleware(model.RoleSuperAdmin, model.RoleITSupport), sensorHandler.AcknowledgeCriticalAlarm)
 
 		alarmRoles := []string{
 			model.RoleSuperAdmin, model.RoleITSupport, model.RoleSecurity,
@@ -332,7 +309,6 @@ func SetupRouter(
 		alarmGroup.Use(middleware.RoleMiddleware(alarmRoles...))
 		{
 			alarmGroup.GET("/list", sensorHandler.GetAlarms)
-			alarmGroup.GET("/status", sensorHandler.GetAlarms)
 			alarmGroup.GET("/history", sensorHandler.GetAlarms)
 		}
 
@@ -369,9 +345,7 @@ func SetupRouter(
 			helpdesk.GET("/tickets", helpdeskHandler.GetTickets)
 			helpdesk.GET("/tickets/:id", helpdeskHandler.GetTicketDetail)
 			helpdesk.POST("/tickets/:id/work", helpdeskHandler.StartWorkingTicket)
-			helpdesk.PUT("/tickets/:id/work", helpdeskHandler.StartWorkingTicket)
 			helpdesk.POST("/tickets/:id/feedback", helpdeskHandler.SubmitFeedback)
-			helpdesk.PUT("/tickets/:id/feedback", helpdeskHandler.SubmitFeedback)
 		}
 
 		helpdeskManageRoles := []string{
@@ -380,12 +354,8 @@ func SetupRouter(
 		helpdeskManage := secure.Group("/helpdesk")
 		helpdeskManage.Use(middleware.RoleMiddleware(helpdeskManageRoles...))
 		{
-			helpdeskManage.GET("/my-ticket-feedback", helpdeskHandler.GetMyTicketFeedback)
 			helpdeskManage.POST("/tickets/:id/assign", helpdeskHandler.AssignTicket)
-			helpdeskManage.PUT("/tickets/:id/assign", helpdeskHandler.AssignTicket)
-			helpdeskManage.POST("/tickets", helpdeskHandler.CreateTicket)
 			helpdeskManage.POST("/tickets/:id/resolve", helpdeskHandler.ResolveTicket)
-			helpdeskManage.PUT("/tickets/:id/resolve", helpdeskHandler.ResolveTicket)
 			helpdeskManage.GET("/export", exportLimiter, helpdeskHandler.ExportTickets)
 		}
 
@@ -408,8 +378,6 @@ func SetupRouter(
 			serverAccessGroup.GET("/options", serverAccessHandler.GetPurposeOptions)
 			serverAccessGroup.GET("/active", serverAccessHandler.GetActiveAccess)
 			serverAccessGroup.POST("/purpose", serverAccessHandler.SubmitPurpose)
-			serverAccessGroup.PUT("/purpose", serverAccessHandler.SubmitPurpose)
-			serverAccessGroup.PUT("/:id/purpose", serverAccessHandler.SubmitPurpose)
 		}
 
 		// Khusus Super Admin: Riwayat Akses Ruang Server

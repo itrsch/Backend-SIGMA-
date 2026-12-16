@@ -23,17 +23,6 @@ func NewSensorRepository(db *gorm.DB) *SensorRepository {
 	return &SensorRepository{db: db}
 }
 
-// AcknowledgeCriticalAlarm is idempotent and never reopens a resolved alarm.
-func (r *SensorRepository) AcknowledgeCriticalAlarm(id uuid.UUID) error {
-	var alarm model.Alarm
-	if err := r.db.Where("id = ? AND alarm_level = ?", id, model.SeverityKritis).First(&alarm).Error; err != nil {
-		return err
-	}
-	return r.db.Model(&model.Alarm{}).
-		Where("id = ? AND status = ?", id, model.AlarmStatusAktif).
-		Update("status", model.AlarmStatusDiakui).Error
-}
-
 // Ambil semua sensor
 func (r *SensorRepository) GetAllSensorsWithConfig() ([]model.Sensor, error) {
 	var sensors []model.Sensor

@@ -127,16 +127,17 @@ Format respons mengikuti pola seragam `{"success": true/false, "message": "...",
 
 | Modul | Endpoint Utama | Role yang Diizinkan |
 | :--- | :--- | :--- |
-| **Autentikasi & Sesi** | `POST /api/login`, `POST /api/secure/logout`, `GET/POST /api/secure/ping`, `POST /api/secure/session/leave` | Login publik (rate-limited); sesi untuk semua user login |
+| **Autentikasi & Sesi** | `POST /api/login`, `POST /api/secure/logout`, `POST /api/secure/ping`, `POST /api/secure/session/leave` | Login publik (rate-limited); sesi untuk semua user login |
 | **Webhook Pintu** | `POST /api/external/hikvision/events` | Mesin Hikvision (IP allowlist / webhook secret) |
-| **Dashboard** | `GET /api/secure/dashboard/sensors`, `GET /api/secure/dashboard/trends` | Semua 6 role |
-| **Sensor** | `GET /api/secure/sensor/management`, `/history`, `/threshold`<br>`POST/PUT /api/secure/sensor/threshold`<br>`GET /api/secure/sensor/export` | Baca: semua kecuali Security<br>Ubah threshold: Super Admin, IT Support<br>Export PDF: Super Admin, IT Support, Guest |
-| **Alarm** | `GET /api/secure/alarm/list`, `/history`<br>`GET/POST /api/secure/alarm/active-critical`<br>`POST /api/secure/alarm/:id/acknowledge` | List/History: semua kecuali Guest<br>Popup kritis: semua 6 role<br>Acknowledge: Super Admin, IT Support |
+| **Monitor Pintu** | `GET /api/server-access/monitor/options`, `/pending`<br>`POST /api/server-access/monitor/:id/purpose` | Perangkat monitor depan ruang server (IP allowlist opsional) |
+| **Dashboard** | `GET /api/secure/dashboard/status`, `/sensors`, `/trends` | Semua 6 role |
+| **Sensor** | `GET /api/secure/sensor/management`, `/history`<br>`POST /api/secure/sensor/threshold`<br>`GET /api/secure/sensor/export` | Baca: semua kecuali Security<br>Ubah threshold: Super Admin, IT Support<br>Export PDF: Super Admin, IT Support, Guest |
+| **Alarm** | `GET /api/secure/alarm/list`, `/history`<br>`GET /api/secure/alarm/active-critical` | List/History: semua kecuali Guest<br>Popup kritis: semua 6 role |
 | **Report** | `GET /api/secure/report/statistics`, `GET /api/secure/report/export` | Super Admin, IT Support |
-| **Manajemen User** | `GET /api/secure/users`, `GET /api/secure/users/:id`<br>`POST/PUT/DELETE /api/secure/users...`, `POST /api/secure/users/:id/signature` | Lihat: Super Admin, IT Support<br>Tambah/Ubah/Hapus/TTD: Super Admin |
-| **Helpdesk** | `GET /api/secure/helpdesk/tickets`, `/tickets/:id`, `POST/PUT .../work`, `.../feedback`<br>`POST /tickets`, `.../assign`, `.../resolve`, `GET /export` | Lihat, kerjakan, umpan balik: semua kecuali Guest<br>Buat, tugaskan, selesaikan, export PDF: Super Admin, IT Support |
+| **Manajemen User** | `GET /api/secure/users`, `/options`, `/:id`<br>`POST /api/secure/users`, `PUT/DELETE /api/secure/users/:id`, `POST /api/secure/users/:id/signature` | Lihat: Super Admin, IT Support<br>Tambah/Ubah/Hapus/TTD: Super Admin |
+| **Helpdesk** | `GET /api/secure/helpdesk/pic-options`, `/my-pending-assignment`, `/tickets`, `/tickets/:id`<br>`POST .../work`, `.../feedback`<br>`POST .../assign`, `.../resolve`, `GET /export` | Lihat, kerjakan, umpan balik: semua kecuali Guest<br>Tugaskan, selesaikan, export PDF: Super Admin, IT Support |
 | **Audit Log** | `GET /api/secure/audit/logs` | Super Admin |
-| **Server Access** | `GET /api/secure/server-access/active`, `POST/PUT .../purpose`<br>`GET /api/secure/server-access/history`, `/export` | Input tujuan: semua kecuali Guest<br>Riwayat & Export XLSX: Super Admin |
+| **Server Access** | `GET /api/secure/server-access/options`, `/active`, `POST .../purpose`<br>`GET /api/secure/server-access/history`, `/export` | Input tujuan: semua kecuali Guest<br>Riwayat & Export XLSX: Super Admin |
 | **Restore Database** | `GET /api/secure/restore/history`, `/export`, `POST /import` | Super Admin |
 | **Notifikasi Web** | `GET /api/secure/notifications`, `/unread-count`, `PATCH /read-all`, `/:id/read` | Semua 6 role (isi difilter otomatis per role) |
 

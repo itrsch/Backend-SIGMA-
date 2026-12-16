@@ -9,16 +9,16 @@ import (
 
 type User struct {
 	ID                uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
-	NIK               string         `gorm:"not null" json:"nik"`
-	Nama              string         `gorm:"not null" json:"name"`
-	Jabatan           string         `gorm:"default:''" json:"position"`
-	Unit              string         `gorm:"default:''" json:"unit"`
-	TipePegawai       string         `gorm:"default:'Internal'" json:"employee_type"`
-	NoHP              string         `gorm:"default:''" json:"phone_number"`
-	IDTelegram        string         `gorm:"default:''" json:"id_telegram"`
+	NIK               string         `gorm:"type:varchar(50);not null" json:"nik"`
+	Nama              string         `gorm:"type:varchar(150);not null" json:"name"`
+	Jabatan           string         `gorm:"type:varchar(100);default:''" json:"position"`
+	Unit              string         `gorm:"type:varchar(100);default:''" json:"unit"`
+	TipePegawai       string         `gorm:"type:varchar(20);default:'Internal'" json:"employee_type"`
+	NoHP              string         `gorm:"type:varchar(30);default:''" json:"phone_number"`
+	IDTelegram        string         `gorm:"type:varchar(50);default:''" json:"id_telegram"`
 	IsTelegramEnabled bool           `gorm:"default:false" json:"is_telegram_enabled"`
-	PasswordHash      string         `gorm:"not null" json:"-"`
-	Role              string         `gorm:"not null" json:"role"`
+	PasswordHash      string         `gorm:"type:varchar(255);not null" json:"-"`
+	Role              string         `gorm:"type:varchar(50);not null" json:"role"`
 	SignatureURL      string         `gorm:"type:varchar(255);default:''" json:"signature_url"`
 	IsActive          bool           `gorm:"default:true" json:"is_active"`
 	LastLogin         *time.Time     `json:"last_login"`

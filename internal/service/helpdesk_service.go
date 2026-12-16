@@ -129,14 +129,6 @@ type HelpdeskDetailResponse struct {
 	Timeline     []TicketHistoryItem `json:"timeline"`
 }
 
-type CreateTicketInput struct {
-	Title       string     `json:"title" binding:"required"`
-	Description string     `json:"description"`
-	Severity    string     `json:"severity"`
-	AlarmID     *uuid.UUID `json:"alarm_id"`
-	AssignedTo  *uuid.UUID `json:"assigned_to"`
-}
-
 type TicketFeedbackRequest struct {
 	Feedback string `json:"feedback" binding:"required"`
 }
@@ -802,63 +794,6 @@ func (s *HelpdeskService) GetPICCandidates() ([]PICOpsionItem, error) {
 	return result, nil
 }
 
-// Buat tiket helpdesk baru
-func (s *HelpdeskService) CreateTicket(input CreateTicketInput, creatorUserID *uuid.UUID) (*model.HelpdeskTicket, error) {
-	if strings.TrimSpace(input.Title) == "" {
-		return nil, errors.New("judul tiket wajib diisi")
-	}
-
-	severity := input.Severity
-	if severity == "" {
-		severity = model.SeverityKritis
-	}
-
-	ticketNumber, err := s.repo.GenerateNextTicketNumber()
-	if err != nil || ticketNumber == "" {
-		randomSuffix := strings.ToUpper(uuid.New().String()[:4])
-		ticketNumber = fmt.Sprintf("HD-%s-%s", time.Now().Format("20060102150405"), randomSuffix)
-	}
-
-	var alarmID uuid.UUID
-	if input.AlarmID != nil {
-		alarmID = *input.AlarmID
-	} else {
-		alarmID = uuid.Nil
-	}
-
-	now := time.Now()
-	ticket := &model.HelpdeskTicket{
-		ID:           uuid.New(),
-		TicketNumber: ticketNumber,
-		AlarmID:      alarmID,
-		Severity:     severity,
-		Title:        input.Title,
-		Description:  input.Description,
-		Status:       model.TicketStatusAktif,
-		AssignedBy:   creatorUserID,
-		AssignedTo:   input.AssignedTo,
-		CreatedAt:    now,
-	}
-
-	if err := s.repo.CreateTicket(ticket); err != nil {
-		return nil, fmt.Errorf("gagal membuat tiket di database: %w", err)
-	}
-
-	// Catat notifikasi web tiket Dibuat untuk Super Admin & IT Support
-	if s.notificationService != nil {
-		sensorName, desc := resolveTicketNotificationMeta(ticket)
-		tID := ticket.ID
-		s.notificationService.NotifyTicketEvent(&tID, ticket.TicketNumber, "Dibuat", model.TicketStatusAktif, sensorName, desc, now)
-
-		// Apabila tiket langsung ditugaskan ke PIC saat pembuatan, catat notifikasi untuk PIC
-		if ticket.AssignedTo != nil && *ticket.AssignedTo != uuid.Nil {
-			s.notificationService.NotifyTicketAssignmentToPIC(&tID, ticket.TicketNumber, *ticket.AssignedTo, sensorName, desc, now)
-		}
-	}
-
-	return ticket, nil
-}
-
 // ExportHelpdeskTickets mengekspor daftar tiket helpdesk ke berkas PDF resmi rumah sakit
 func (s *HelpdeskService) ExportHelpdeskTickets(status, sensorFilter, search, startDateStr, endDateStr, format string, actorID ...uuid.UUID) ([]byte, string, error) {
 	cleanFormat := strings.ToLower(strings.TrimSpace(format))
@@ -1165,8 +1100,4 @@ func (s *HelpdeskService) generateHelpdeskPDF(tickets []model.HelpdeskTicket, us
 		return nil, err
 	}
 	return buf.Bytes(), nil
-}
-
-func (s *HelpdeskService) GetFeedbackForAssigner(userID uuid.UUID) ([]model.HelpdeskTicketHistory, error) {
-	return s.repo.GetFeedbackForAssigner(userID)
 }

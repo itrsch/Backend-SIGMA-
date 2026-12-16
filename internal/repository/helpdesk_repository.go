@@ -170,15 +170,6 @@ func (r *HelpdeskRepository) GetTicketSummaryCounts(assignedTo *uuid.UUID) (int6
 	return total, aktif, proses, selesai, nil
 }
 
-// GenerateNextTicketNumber menghasilkan nomor tiket berikutnya dengan format resmi TKT-XX
-func (r *HelpdeskRepository) GenerateNextTicketNumber() (string, error) {
-	var count int64
-	if err := r.db.Model(&model.HelpdeskTicket{}).Count(&count).Error; err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("TKT-%02d", count+1), nil
-}
-
 // GetTicketByID mengambil detail tiket berdasarkan UUID
 func (r *HelpdeskRepository) GetTicketByID(id uuid.UUID) (*model.HelpdeskTicket, error) {
 	var ticket model.HelpdeskTicket
@@ -200,15 +191,6 @@ func (r *HelpdeskRepository) GetPendingAssignmentByUserID(userID uuid.UUID) (*mo
 		return nil, err
 	}
 	return &ticket, nil
-}
-
-func (r *HelpdeskRepository) GetFeedbackForAssigner(userID uuid.UUID) ([]model.HelpdeskTicketHistory, error) {
-	var feedback []model.HelpdeskTicketHistory
-	err := r.db.Joins("JOIN helpdesk_tickets ON helpdesk_tickets.id = helpdesk_ticket_histories.ticket_id").
-		Where("helpdesk_tickets.assigned_by = ? AND helpdesk_tickets.status IN ? AND helpdesk_ticket_histories.action = ?",
-			userID, []string{model.TicketStatusProses, "Diproses"}, "Umpan balik").
-		Order("helpdesk_ticket_histories.created_at DESC").Find(&feedback).Error
-	return feedback, err
 }
 
 // StartWorkingTicket memproses pengerjaan tiket oleh PIC dan mencatat riwayat 'Sedang dikerjakan' dalam transaksi ACID
@@ -560,9 +542,4 @@ func (r *HelpdeskRepository) AssignTicket(ticketID uuid.UUID, picID uuid.UUID, a
 	}
 
 	return &updatedTicket, &newHistory, nil
-}
-
-// CreateTicket menyimpan tiket baru
-func (r *HelpdeskRepository) CreateTicket(ticket *model.HelpdeskTicket) error {
-	return r.db.Create(ticket).Error
 }
