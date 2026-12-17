@@ -258,12 +258,12 @@ func (h *ServerAccessHandler) SubmitMonitorPurpose(c *gin.Context) {
 // GetAccessHistory mengambil riwayat akses ruang server (Khusus Super Admin)
 func (h *ServerAccessHandler) GetAccessHistory(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "8"))
 	if page < 1 {
 		page = 1
 	}
 	if limit < 1 {
-		limit = 10
+		limit = 8
 	}
 
 	if h.service == nil {

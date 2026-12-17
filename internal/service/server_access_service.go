@@ -551,7 +551,7 @@ func (s *ServerAccessService) GetAccessHistory(page, limit int, search, startDat
 		page = 1
 	}
 	if limit < 1 {
-		limit = 10
+		limit = 8
 	}
 
 	if s.repo == nil {

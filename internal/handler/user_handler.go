@@ -31,7 +31,7 @@ func (h *UserHandler) GetUsers(c *gin.Context) {
 			"summary": gin.H{"total_users": 0, "active_users": 0, "roles_count": 0},
 			"pagination": response.PaginationMeta{
 				CurrentPage:  1,
-				PerPage:      10,
+				PerPage:      8,
 				TotalRecords: 0,
 				TotalPages:   0,
 			},
@@ -48,7 +48,13 @@ func (h *UserHandler) GetUsers(c *gin.Context) {
 	status := c.Query("status")
 
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "8"))
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 {
+		limit = 8
+	}
 
 	res, err := h.userService.GetAllUsers(search, role, status, page, limit)
 	if err != nil {

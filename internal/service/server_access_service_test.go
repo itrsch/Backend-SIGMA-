@@ -295,14 +295,20 @@ func TestServerAccessExportExcelGenerationAndSignatureRule(t *testing.T) {
 		t.Errorf("Sel J14 seharusnya memiliki gambar tanda tangan karena jam keluar sudah terisi, err=%v, len=%d", errPic1, len(pics1))
 	}
 
-	// Verifikasi Baris 2 (Row 15 - Agung Sunaryo, belum keluar / ExitTime == nil)
-	valH15, _ := f.GetCellValue(sheetName, "H15")
-	if valH15 != "-" {
-		t.Errorf("Sel H15 (Jam Keluar belum ada) diharapkan '-', didapat '%s'", valH15)
+	// Verifikasi Baris 2 (Row 15 - Agung Sunaryo, jam masuk lebih baru & belum keluar / ExitTime == nil)
+	row2Checks := map[string]string{
+		"A15": "2",
+		"B15": "Agung Sunaryo",
+		"F15": "25/11/2026",
+		"G15": "16:00 WIB",
+		"H15": "-",
+		"J15": "-",
 	}
-	valJ15, _ := f.GetCellValue(sheetName, "J15")
-	if valJ15 != "-" {
-		t.Errorf("Sel J15 (TTD saat belum keluar) diharapkan '-', didapat '%s'", valJ15)
+	for cell, expected := range row2Checks {
+		val, _ := f.GetCellValue(sheetName, cell)
+		if val != expected {
+			t.Errorf("Sel %s diharapkan '%s', didapat '%s'", cell, expected, val)
+		}
 	}
 	pics2, _ := f.GetPictures(sheetName, "J15")
 	if len(pics2) != 0 {

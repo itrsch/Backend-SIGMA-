@@ -357,7 +357,7 @@ func (r *ServerAccessRepository) GetAccessHistoryPaged(page, limit int, search s
 		page = 1
 	}
 	if limit < 1 {
-		limit = 10
+		limit = 8
 	}
 	if limit > 100 {
 		limit = 100
@@ -400,7 +400,7 @@ func (r *ServerAccessRepository) GetAccessHistoryPaged(page, limit int, search s
 	return list, total, err
 }
 
-// GetAllAccessHistoryForExport mengambil seluruh daftar riwayat akses ruang server sesuai filter untuk ekspor berkas
+// GetAllAccessHistoryForExport mengambil seluruh daftar riwayat akses ruang server secara kronologis (terlama ke terbaru) untuk ekspor XLSX
 func (r *ServerAccessRepository) GetAllAccessHistoryForExport(search string, startDate, endDate *time.Time) ([]model.ServerAccess, error) {
 	if r == nil || r.db == nil {
 		return []model.ServerAccess{}, nil
@@ -431,7 +431,7 @@ func (r *ServerAccessRepository) GetAllAccessHistoryForExport(search string, sta
 	}
 
 	var list []model.ServerAccess
-	err := query.Order("server_accesses.entry_time DESC").Find(&list).Error
+	err := query.Order("server_accesses.entry_time ASC, server_accesses.created_at ASC, server_accesses.id ASC").Find(&list).Error
 	return list, err
 }
 

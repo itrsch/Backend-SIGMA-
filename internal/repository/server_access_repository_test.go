@@ -243,3 +243,106 @@ func TestServerAccess_MonitorLatestTapWinsAndWatermark(t *testing.T) {
 		t.Fatalf("submit untuk sesi yang sudah keluar wajib ErrAccessSessionClosed, didapat %v", err)
 	}
 }
+
+func TestServerAccess_ExportChronologicalOrderOldestFirst(t *testing.T) {
+	db := openTestPostgresDB(t)
+	if err := db.AutoMigrate(&model.ServerAccess{}); err != nil {
+		t.Fatalf("gagal AutoMigrate server_accesses: %v", err)
+	}
+
+	repo := NewServerAccessRepository(db)
+
+	testUser := model.User{
+		ID:           uuid.New(),
+		NIK:          "SORT-" + uuid.NewString()[:8],
+		Nama:         "Pengguna Uji Urutan " + uuid.NewString()[:5],
+		Role:         model.RoleITSupport,
+		PasswordHash: "hashed",
+		IsActive:     true,
+	}
+	if err := db.Create(&testUser).Error; err != nil {
+		t.Fatalf("gagal insert user uji: %v", err)
+	}
+	t.Cleanup(func() {
+		db.Where("user_id = ?", testUser.ID).Delete(&model.ServerAccess{})
+		db.Where("id = ?", testUser.ID).Delete(&model.User{})
+	})
+
+	base := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	tOldest := base
+	tMiddle := base.Add(2 * time.Hour)
+	tNewest := base.Add(4 * time.Hour)
+
+	exitOldest := tOldest.Add(15 * time.Minute)
+	exitMiddle := tMiddle.Add(15 * time.Minute)
+	exitNewest := tNewest.Add(15 * time.Minute)
+
+	p1 := model.PurposeMonitoringServer
+	p2 := model.PurposeMaintenanceServer
+	p3 := model.PurposeTroubleshooting
+
+	// Sengaja sisipkan tidak berurutan (tengah, terbaru, terlama) untuk memastikan ORDER BY SQL bekerja
+	seed := []model.ServerAccess{
+		{
+			ID:               uuid.New(),
+			UserID:           testUser.ID,
+			NIK:              testUser.NIK,
+			Purpose:          &p2,
+			EntryTime:        &tMiddle,
+			ExitTime:         &exitMiddle,
+			VerificationMode: "Fingerprint",
+			Status:           model.ServerAccessStatusCompleted,
+		},
+		{
+			ID:               uuid.New(),
+			UserID:           testUser.ID,
+			NIK:              testUser.NIK,
+			Purpose:          &p3,
+			EntryTime:        &tNewest,
+			ExitTime:         &exitNewest,
+			VerificationMode: "Fingerprint",
+			Status:           model.ServerAccessStatusCompleted,
+		},
+		{
+			ID:               uuid.New(),
+			UserID:           testUser.ID,
+			NIK:              testUser.NIK,
+			Purpose:          &p1,
+			EntryTime:        &tOldest,
+			ExitTime:         &exitOldest,
+			VerificationMode: "Fingerprint",
+			Status:           model.ServerAccessStatusCompleted,
+		},
+	}
+	for i := range seed {
+		if err := db.Create(&seed[i]).Error; err != nil {
+			t.Fatalf("gagal insert data uji ke-%d: %v", i, err)
+		}
+	}
+
+	// 1. Ekspor XLSX wajib mengurutkan dari paling lama ke paling baru (ASC)
+	exportList, err := repo.GetAllAccessHistoryForExport(testUser.NIK, nil, nil)
+	if err != nil {
+		t.Fatalf("GetAllAccessHistoryForExport gagal: %v", err)
+	}
+	if len(exportList) != 3 {
+		t.Fatalf("diharapkan 3 baris ekspor, didapat %d", len(exportList))
+	}
+	if !exportList[0].EntryTime.Equal(tOldest) || !exportList[1].EntryTime.Equal(tMiddle) || !exportList[2].EntryTime.Equal(tNewest) {
+		t.Fatalf("urutan ekspor wajib terlama->terbaru (ASC), didapat: [%v, %v, %v]",
+			exportList[0].EntryTime, exportList[1].EntryTime, exportList[2].EntryTime)
+	}
+
+	// 2. Tabel UI paginasi wajib tetap terbaru ke terlama (DESC)
+	pagedList, total, err := repo.GetAccessHistoryPaged(1, 10, testUser.NIK, nil, nil)
+	if err != nil {
+		t.Fatalf("GetAccessHistoryPaged gagal: %v", err)
+	}
+	if total != 3 || len(pagedList) != 3 {
+		t.Fatalf("diharapkan 3 baris paginasi, didapat total=%d len=%d", total, len(pagedList))
+	}
+	if !pagedList[0].EntryTime.Equal(tNewest) || !pagedList[1].EntryTime.Equal(tMiddle) || !pagedList[2].EntryTime.Equal(tOldest) {
+		t.Fatalf("urutan tabel UI wajib tetap terbaru->terlama (DESC), didapat: [%v, %v, %v]",
+			pagedList[0].EntryTime, pagedList[1].EntryTime, pagedList[2].EntryTime)
+	}
+}
