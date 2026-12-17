@@ -376,6 +376,28 @@ func isValidTelegramChatID(chatID string) bool {
 	return target != "" && target != "-" && !strings.HasPrefix(target, "@")
 }
 
+// Gabungkan daftar Chat ID yang valid tanpa duplikasi dengan mempertahankan urutan
+func mergeUniqueChatIDs(groups ...[]string) []string {
+	seen := make(map[string]bool)
+	var result []string
+	for _, group := range groups {
+		for _, raw := range group {
+			cid := strings.TrimSpace(raw)
+			if isValidTelegramChatID(cid) && !seen[cid] {
+				seen[cid] = true
+				result = append(result, cid)
+			}
+		}
+	}
+	return result
+}
+
+// Gabungkan Chat ID seluruh Super Admin aktif dengan petugas penugas tanpa duplikasi
+func ResolveFeedbackRecipientChatIDs(assignerChatID string) []string {
+	superAdmins := getActiveRecipientChatIDs(model.RoleSuperAdmin)
+	return mergeUniqueChatIDs(superAdmins, []string{assignerChatID})
+}
+
 // Format pesan penugasan tiket dan pengingat 15 menit khusus PIC terpilih (HTML)
 func BuildTicketAssignmentMessage(payload TicketAssignmentAlertPayload, isReminder bool) string {
 	loc, _ := time.LoadLocation("Asia/Jakarta")
@@ -457,7 +479,7 @@ func SendTicketAssignmentReminder(chatID string, payload TicketAssignmentAlertPa
 	return SendRawMessage(target, msg)
 }
 
-// Payload notifikasi umpan balik tiket dari PIC khusus ke petugas penugas (AssignedBy)
+// Payload notifikasi umpan balik tiket dari PIC ke Super Admin dan petugas penugas
 type TicketFeedbackAlertPayload struct {
 	TicketNumber string
 	SensorName   string
@@ -470,8 +492,8 @@ type TicketFeedbackAlertPayload struct {
 	EventTime    time.Time
 }
 
-// Format pesan umpan balik penanganan tiket dari PIC untuk petugas penugas (HTML)
-func BuildTicketFeedbackMessage(payload TicketFeedbackAlertPayload) string {
+// Format pesan umpan balik instan dan pengingat 15 menit tiket yang belum diselesaikan (HTML)
+func BuildTicketFeedbackMessage(payload TicketFeedbackAlertPayload, isReminder bool) string {
 	loc, _ := time.LoadLocation("Asia/Jakarta")
 	if loc == nil {
 		loc = time.FixedZone("WIB", 7*3600)
@@ -505,7 +527,11 @@ func BuildTicketFeedbackMessage(payload TicketFeedbackAlertPayload) string {
 	conditionText := formatSensorCondition(sensorName, severity, payload.Value, payload.Unit)
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("💬 <b>UMPAN BALIK HELPDESK — Tiket #%s</b>\n", html.EscapeString(payload.TicketNumber)))
+	if isReminder {
+		sb.WriteString(fmt.Sprintf("🔔 <b>PENGINGAT — Tiket #%s Belum Diselesaikan</b>\n", html.EscapeString(payload.TicketNumber)))
+	} else {
+		sb.WriteString(fmt.Sprintf("💬 <b>UMPAN BALIK HELPDESK — Tiket #%s</b>\n", html.EscapeString(payload.TicketNumber)))
+	}
 	sb.WriteString(telegramDividerLine)
 	sb.WriteString(fmt.Sprintf("<code>Sensor      :</code> %s\n", html.EscapeString(sensorName)))
 	sb.WriteString(fmt.Sprintf("<code>Status      :</code> <b>%s</b>\n", html.EscapeString(status)))
@@ -516,21 +542,36 @@ func BuildTicketFeedbackMessage(payload TicketFeedbackAlertPayload) string {
 		sb.WriteString(fmt.Sprintf("<code>Umpan Balik :</code> %s\n", html.EscapeString(feedback)))
 	}
 	sb.WriteString(telegramDividerLine)
-	sb.WriteString("Petugas PIC telah mengirimkan umpan balik penanganan. Mohon segera buka website SIGMA untuk meninjau dan menyelesaikan tiket ini.")
+	sb.WriteString("Petugas PIC telah mengirimkan umpan balik. Mohon segera buka website SIGMA untuk meninjau dan menyelesaikan tiket ini.")
 
 	return sb.String()
 }
 
-// Kirim notifikasi umpan balik tiket 1x langsung ke Chat ID petugas yang menugaskan PIC (tanpa reminder)
-func SendTicketFeedbackAlert(chatID string, payload TicketFeedbackAlertPayload) error {
-	target := strings.TrimSpace(chatID)
-	if !isValidTelegramChatID(target) {
+// Kirim notifikasi umpan balik tiket instan ke Super Admin aktif dan petugas penugas (tanpa duplikasi)
+func SendTicketFeedbackAlert(assignerChatID string, payload TicketFeedbackAlertPayload) error {
+	chatIDs := ResolveFeedbackRecipientChatIDs(assignerChatID)
+	if len(chatIDs) == 0 {
 		return nil
 	}
-	msg := BuildTicketFeedbackMessage(payload)
-	if err := SendRawMessage(target, msg); err != nil {
-		log.Printf("[TELEGRAM] Gagal kirim notifikasi umpan balik ke penugas (tiket=%s, chat_id=%s): %v", payload.TicketNumber, target, err)
-		return err
+	msg := BuildTicketFeedbackMessage(payload, false)
+	for _, targetChatID := range chatIDs {
+		cid := targetChatID
+		go func() {
+			if err := SendRawMessage(cid, msg); err != nil {
+				log.Printf("[TELEGRAM] Gagal kirim notifikasi umpan balik (tiket=%s, chat_id=%s): %v", payload.TicketNumber, cid, err)
+			}
+		}()
 	}
 	return nil
+}
+
+// Kirim pengingat berkala tiket yang sudah diberi umpan balik ke Super Admin aktif dan petugas penugas
+func SendTicketFeedbackReminder(assignerChatID string, payload TicketFeedbackAlertPayload) error {
+	chatIDs := ResolveFeedbackRecipientChatIDs(assignerChatID)
+	if len(chatIDs) == 0 {
+		return nil
+	}
+	msg := BuildTicketFeedbackMessage(payload, true)
+	_, err := deliverReminderToChatIDs(chatIDs, payload.TicketNumber, msg, SendRawMessage)
+	return err
 }

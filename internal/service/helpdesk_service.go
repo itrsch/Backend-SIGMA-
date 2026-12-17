@@ -652,26 +652,35 @@ func (s *HelpdeskService) SubmitTicketFeedback(idStr string, req TicketFeedbackR
 		return nil, err
 	}
 
+	feedbackAt := time.Now()
+	if history != nil && !history.CreatedAt.IsZero() {
+		feedbackAt = history.CreatedAt
+	}
+	if GlobalReminderService != nil && ticket != nil {
+		GlobalReminderService.RegisterFeedbackTicket(ticket.TicketNumber, feedbackAt)
+	}
+
 	if s.notificationService != nil {
 		s.notificationService.NotifyTicketFeedback(ticket, history)
 	}
-	s.notifyAssignerOnFeedback(ticket, history)
+	s.notifyFeedbackRecipients(ticket, history)
 
 	return s.GetTicketDetail(idStr)
 }
 
-// Kirim notifikasi Telegram 1x secara asynchronous khusus ke petugas penugas (AssignedBy) saat PIC mengirim umpan balik
-func (s *HelpdeskService) notifyAssignerOnFeedback(ticket *model.HelpdeskTicket, history *model.HelpdeskTicketHistory) {
-	if s.userRepo == nil || ticket == nil || ticket.AssignedBy == nil || *ticket.AssignedBy == uuid.Nil {
+// Kirim notifikasi Telegram instan ke seluruh Super Admin aktif dan petugas penugas (tanpa duplikasi)
+func (s *HelpdeskService) notifyFeedbackRecipients(ticket *model.HelpdeskTicket, history *model.HelpdeskTicketHistory) {
+	if ticket == nil {
 		return
 	}
 
-	assigner, err := s.userRepo.FindByID(ticket.AssignedBy.String())
-	if err != nil || assigner == nil {
-		return
-	}
-	if !assigner.IsActive || !assigner.IsTelegramEnabled || strings.TrimSpace(assigner.IDTelegram) == "" {
-		return
+	assignerChatID := ""
+	if s.userRepo != nil && ticket.AssignedBy != nil && *ticket.AssignedBy != uuid.Nil {
+		if assigner, err := s.userRepo.FindByID(ticket.AssignedBy.String()); err == nil && assigner != nil {
+			if assigner.IsActive && assigner.IsTelegramEnabled {
+				assignerChatID = strings.TrimSpace(assigner.IDTelegram)
+			}
+		}
 	}
 
 	sensorName := ""
@@ -708,7 +717,7 @@ func (s *HelpdeskService) notifyAssignerOnFeedback(ticket *model.HelpdeskTicket,
 		picName = history.ActorName
 	} else if history != nil && strings.TrimSpace(history.PICName) != "" {
 		picName = history.PICName
-	} else if ticket.AssignedTo != nil {
+	} else if s.userRepo != nil && ticket.AssignedTo != nil {
 		if picUser, err := s.userRepo.FindByID(ticket.AssignedTo.String()); err == nil && picUser != nil && strings.TrimSpace(picUser.Nama) != "" {
 			picName = picUser.Nama
 		}
@@ -738,9 +747,8 @@ func (s *HelpdeskService) notifyAssignerOnFeedback(ticket *model.HelpdeskTicket,
 		EventTime:    eventTime,
 	}
 
-	chatID := strings.TrimSpace(assigner.IDTelegram)
 	go func() {
-		_ = telegram.SendTicketFeedbackAlert(chatID, payload)
+		_ = telegram.SendTicketFeedbackAlert(assignerChatID, payload)
 	}()
 }
 
@@ -918,7 +926,7 @@ func (s *HelpdeskService) generateHelpdeskPDF(tickets []model.HelpdeskTicket, us
 	// 2. Judul Dokumen Resmi
 	pdf.SetFont("Times", "B", 12.5)
 	pdf.SetTextColor(31, 41, 55)
-	pdf.CellFormat(186, 6.5, tr("LAPORAN REKAPITULASI TIKET HELPDESK & PENANGANAN INSIDEN"), "", 1, "C", false, 0, "")
+	pdf.CellFormat(186, 6.5, tr("LAPORAN REKAPITULASI TIKET HELPDESK"), "", 1, "C", false, 0, "")
 	pdf.Ln(2)
 
 	// 3. Info Metadata

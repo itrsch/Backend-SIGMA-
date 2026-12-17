@@ -291,6 +291,17 @@ func (r *HelpdeskRepository) AddTicketFeedback(ticketID uuid.UUID, actorID uuid.
 			return fmt.Errorf("hanya PIC yang ditugaskan yang dapat mengirim umpan balik")
 		}
 
+		// Pastikan umpan balik hanya dapat dikirim 1x per tiket
+		var existingFeedback int64
+		if err := tx.Model(&model.HelpdeskTicketHistory{}).
+			Where("ticket_id = ? AND action = ?", ticketID, "Umpan balik").
+			Count(&existingFeedback).Error; err != nil {
+			return fmt.Errorf("gagal memeriksa riwayat umpan balik: %w", err)
+		}
+		if existingFeedback > 0 {
+			return fmt.Errorf("umpan balik untuk tiket ini sudah pernah dikirim")
+		}
+
 		// 3. Ambil data aktor pengirim umpan balik
 		var actor model.User
 		actorName := "PIC"

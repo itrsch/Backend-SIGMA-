@@ -18,9 +18,9 @@ func TestBuildTicketFeedbackNotification(t *testing.T) {
 	history := &model.HelpdeskTicketHistory{Description: "Sensor sudah diperiksa.", CreatedAt: feedbackTime}
 
 	notif := buildTicketFeedbackNotification(ticket, history)
-	if notif == nil || notif.TargetScope != model.NotificationScopeUser ||
+	if notif == nil || notif.TargetScope != model.NotificationScopeSuperAdmin ||
 		notif.TargetUserID == nil || *notif.TargetUserID != assignerID {
-		t.Fatalf("notifikasi harus ditujukan khusus ke pemberi tugas: %+v", notif)
+		t.Fatalf("notifikasi harus ditujukan ke Super Admin (scope) dan pemberi tugas (target_user_id): %+v", notif)
 	}
 	if notif.Category != model.NotificationCategoryTicket || notif.EventType != model.NotificationEventTicketFeedback ||
 		notif.ReferenceID == nil || *notif.ReferenceID != ticketID ||
@@ -30,9 +30,35 @@ func TestBuildTicketFeedbackNotification(t *testing.T) {
 		t.Fatalf("isi notifikasi umpan balik tidak sesuai: %+v", notif)
 	}
 
+	// Jika tiket tanpa pemberi tugas, Super Admin tetap harus menerima notifikasi
 	ticket.AssignedBy = nil
-	if got := buildTicketFeedbackNotification(ticket, history); got != nil {
-		t.Fatalf("tiket tanpa pemberi tugas tidak boleh memicu notifikasi: %+v", got)
+	notifNoAssigner := buildTicketFeedbackNotification(ticket, history)
+	if notifNoAssigner == nil || notifNoAssigner.TargetScope != model.NotificationScopeSuperAdmin || notifNoAssigner.TargetUserID != nil {
+		t.Fatalf("tiket tanpa pemberi tugas tetap harus dikirim ke Super Admin: %+v", notifNoAssigner)
+	}
+
+	// Jika isi umpan balik kosong, tidak boleh membuat notifikasi kosong
+	if got := buildTicketFeedbackNotification(ticket, &model.HelpdeskTicketHistory{}); got != nil {
+		t.Fatalf("umpan balik kosong tidak boleh memicu notifikasi: %+v", got)
+	}
+}
+
+func TestNotification_ResolveScopes(t *testing.T) {
+	saScopes := ResolveNotificationScopes(model.RoleSuperAdmin)
+	if len(saScopes) != 3 || saScopes[0] != model.NotificationScopeAll || saScopes[1] != model.NotificationScopeAdmin || saScopes[2] != model.NotificationScopeSuperAdmin {
+		t.Fatalf("scope Super Admin tidak sesuai: %v", saScopes)
+	}
+
+	itScopes := ResolveNotificationScopes(model.RoleITSupport)
+	if len(itScopes) != 2 || itScopes[0] != model.NotificationScopeAll || itScopes[1] != model.NotificationScopeAdmin {
+		t.Fatalf("scope IT Support tidak boleh mencakup super_admin: %v", itScopes)
+	}
+
+	for _, role := range []string{model.RoleSecurity, model.RoleEngineering, model.RoleManajemen, model.RoleGuest, ""} {
+		scopes := ResolveNotificationScopes(role)
+		if len(scopes) != 1 || scopes[0] != model.NotificationScopeAll {
+			t.Fatalf("scope role %q diharapkan hanya [all], didapat %v", role, scopes)
+		}
 	}
 }
 

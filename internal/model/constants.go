@@ -236,9 +236,10 @@ const (
 	NotificationCategoryTicket  = "ticket"
 	NotificationCategoryGeneral = "general"
 
-	NotificationScopeAll   = "all"
-	NotificationScopeAdmin = "admin"
-	NotificationScopeUser  = "user"
+	NotificationScopeAll        = "all"
+	NotificationScopeAdmin      = "admin"
+	NotificationScopeSuperAdmin = "super_admin"
+	NotificationScopeUser       = "user"
 
 	NotificationEventSensorStatus       = "sensor_status"
 	NotificationEventTicketCreated      = "ticket_created"

@@ -2,6 +2,7 @@ package repository
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"server-room-auth/internal/model"
@@ -58,19 +59,17 @@ func (r *NotificationRepository) Create(notif *model.Notification) error {
 	return r.db.Create(notif).Error
 }
 
-// Bangun filter visibilitas berdasarkan role dan retensi aktif
-func (r *NotificationRepository) applyVisibilityFilter(q *gorm.DB, userID uuid.UUID, isAdmin bool, cutoff time.Time) *gorm.DB {
-	q = q.Where("n.created_at >= ?", cutoff)
-	if isAdmin {
-		return q.Where("(n.target_scope IN ? OR n.target_user_id = ?)",
-			[]string{model.NotificationScopeAll, model.NotificationScopeAdmin}, userID)
+// Bangun filter visibilitas berdasarkan daftar cakupan role dan retensi aktif
+func (r *NotificationRepository) applyVisibilityFilter(q *gorm.DB, userID uuid.UUID, allowedScopes []string, cutoff time.Time) *gorm.DB {
+	if len(allowedScopes) == 0 {
+		allowedScopes = []string{model.NotificationScopeAll}
 	}
-	return q.Where("(n.target_scope = ? OR n.target_user_id = ?)",
-		model.NotificationScopeAll, userID)
+	return q.Where("n.created_at >= ?", cutoff).
+		Where("(n.target_scope IN ? OR n.target_user_id = ?)", allowedScopes, userID)
 }
 
 // Ambil ringkasan total dan jumlah belum dibaca dalam 1 query agregasi
-func (r *NotificationRepository) GetSummaryCounts(userID uuid.UUID, isAdmin bool, cutoff time.Time) (NotificationCountsRow, error) {
+func (r *NotificationRepository) GetSummaryCounts(userID uuid.UUID, allowedScopes []string, cutoff time.Time) (NotificationCountsRow, error) {
 	var counts NotificationCountsRow
 	if r == nil || r.db == nil {
 		return counts, nil
@@ -78,7 +77,7 @@ func (r *NotificationRepository) GetSummaryCounts(userID uuid.UUID, isAdmin bool
 
 	q := r.db.Table("notifications n").
 		Joins("LEFT JOIN notification_reads nr ON nr.notification_id = n.id AND nr.user_id = ?", userID)
-	q = r.applyVisibilityFilter(q, userID, isAdmin, cutoff)
+	q = r.applyVisibilityFilter(q, userID, allowedScopes, cutoff)
 
 	err := q.Select(`
 		COUNT(*) AS total_all,
@@ -95,7 +94,7 @@ func (r *NotificationRepository) GetSummaryCounts(userID uuid.UUID, isAdmin bool
 // Ambil daftar notifikasi dalam retensi aktif beserta status baca per user (limit <= 0 memuat seluruh data)
 func (r *NotificationRepository) GetUserNotifications(
 	userID uuid.UUID,
-	isAdmin bool,
+	allowedScopes []string,
 	category string,
 	unreadOnly bool,
 	cutoff time.Time,
@@ -105,14 +104,14 @@ func (r *NotificationRepository) GetUserNotifications(
 		return []NotificationWithReadRow{}, NotificationCountsRow{}, nil
 	}
 
-	counts, err := r.GetSummaryCounts(userID, isAdmin, cutoff)
+	counts, err := r.GetSummaryCounts(userID, allowedScopes, cutoff)
 	if err != nil {
 		return nil, counts, fmt.Errorf("gagal memuat ringkasan notifikasi: %w", err)
 	}
 
 	baseQuery := r.db.Table("notifications n").
 		Joins("LEFT JOIN notification_reads nr ON nr.notification_id = n.id AND nr.user_id = ?", userID)
-	baseQuery = r.applyVisibilityFilter(baseQuery, userID, isAdmin, cutoff)
+	baseQuery = r.applyVisibilityFilter(baseQuery, userID, allowedScopes, cutoff)
 
 	if category == model.NotificationCategoryTicket || category == model.NotificationCategoryGeneral {
 		baseQuery = baseQuery.Where("n.category = ?", category)
@@ -149,13 +148,13 @@ func (r *NotificationRepository) GetUserNotifications(
 }
 
 // Cek apakah notifikasi ada dalam jendela retensi aktif dan boleh diakses oleh user
-func (r *NotificationRepository) CanUserAccessNotification(userID uuid.UUID, isAdmin bool, notifID uuid.UUID, cutoff time.Time) (bool, error) {
+func (r *NotificationRepository) CanUserAccessNotification(userID uuid.UUID, allowedScopes []string, notifID uuid.UUID, cutoff time.Time) (bool, error) {
 	if r == nil || r.db == nil {
 		return false, nil
 	}
 	var count int64
 	q := r.db.Table("notifications n").Where("n.id = ?", notifID)
-	q = r.applyVisibilityFilter(q, userID, isAdmin, cutoff)
+	q = r.applyVisibilityFilter(q, userID, allowedScopes, cutoff)
 	err := q.Limit(1).Count(&count).Error
 	return count > 0, err
 }
@@ -174,24 +173,28 @@ func (r *NotificationRepository) MarkAsRead(userID, notifID uuid.UUID, readAt ti
 }
 
 // Tandai semua notifikasi dalam jendela retensi aktif sebagai sudah dibaca dalam 1 query batch atomik
-func (r *NotificationRepository) MarkAllAsRead(userID uuid.UUID, isAdmin bool, category string, cutoff time.Time, readAt time.Time) (int64, error) {
+func (r *NotificationRepository) MarkAllAsRead(userID uuid.UUID, allowedScopes []string, category string, cutoff time.Time, readAt time.Time) (int64, error) {
 	if r == nil || r.db == nil {
 		return 0, nil
 	}
-
-	args := []any{userID, readAt, cutoff}
-	scopeClause := "(n.target_scope = ? OR n.target_user_id = ?)"
-	if isAdmin {
-		scopeClause = "(n.target_scope IN (?, ?) OR n.target_user_id = ?)"
-		args = append(args, model.NotificationScopeAll, model.NotificationScopeAdmin, userID)
-	} else {
-		args = append(args, model.NotificationScopeAll, userID)
+	if len(allowedScopes) == 0 {
+		allowedScopes = []string{model.NotificationScopeAll}
 	}
+
+	placeholders := strings.Repeat("?, ", len(allowedScopes)-1) + "?"
+	scopeClause := fmt.Sprintf("(n.target_scope IN (%s) OR n.target_user_id = ?)", placeholders)
+
+	orderedArgs := make([]any, 0, len(allowedScopes)+6)
+	orderedArgs = append(orderedArgs, userID, readAt, userID, cutoff)
+	for _, scope := range allowedScopes {
+		orderedArgs = append(orderedArgs, scope)
+	}
+	orderedArgs = append(orderedArgs, userID)
 
 	categoryClause := ""
 	if category == model.NotificationCategoryTicket || category == model.NotificationCategoryGeneral {
 		categoryClause = " AND n.category = ?"
-		args = append(args, category)
+		orderedArgs = append(orderedArgs, category)
 	}
 
 	query := fmt.Sprintf(`
@@ -205,10 +208,6 @@ func (r *NotificationRepository) MarkAllAsRead(userID uuid.UUID, isAdmin bool, c
 		  AND nr.notification_id IS NULL
 		ON CONFLICT (user_id, notification_id) DO NOTHING
 	`, scopeClause, categoryClause)
-
-	// Susun urutan argumen sesuai tanda tanya (?) pada SQL
-	orderedArgs := []any{userID, readAt, userID, cutoff}
-	orderedArgs = append(orderedArgs, args[3:]...)
 
 	res := r.db.Exec(query, orderedArgs...)
 	return res.RowsAffected, res.Error

@@ -79,6 +79,22 @@ func IsNotificationAdminRole(role string) bool {
 	return strings.EqualFold(r, model.RoleSuperAdmin) || strings.EqualFold(r, model.RoleITSupport)
 }
 
+// Cek apakah role adalah Super Admin
+func IsNotificationSuperAdminRole(role string) bool {
+	return strings.EqualFold(strings.TrimSpace(role), model.RoleSuperAdmin)
+}
+
+// Tentukan daftar cakupan notifikasi yang boleh dilihat berdasarkan role
+func ResolveNotificationScopes(role string) []string {
+	if IsNotificationSuperAdminRole(role) {
+		return []string{model.NotificationScopeAll, model.NotificationScopeAdmin, model.NotificationScopeSuperAdmin}
+	}
+	if IsNotificationAdminRole(role) {
+		return []string{model.NotificationScopeAll, model.NotificationScopeAdmin}
+	}
+	return []string{model.NotificationScopeAll}
+}
+
 // Validasi dan normalisasi parameter kategori notifikasi
 func NormalizeNotificationCategory(raw string) (string, error) {
 	cat := strings.ToLower(strings.TrimSpace(raw))
@@ -346,20 +362,52 @@ func (s *NotificationService) NotifyTicketAssignmentToPIC(
 	}
 }
 
+// Bangun notifikasi umpan balik tiket untuk Super Admin dan petugas penugas (1 baris tanpa duplikasi)
 func buildTicketFeedbackNotification(ticket *model.HelpdeskTicket, history *model.HelpdeskTicketHistory) *model.Notification {
-	if ticket == nil || ticket.AssignedBy == nil || history == nil {
+	if ticket == nil || history == nil {
 		return nil
 	}
-	title := fmt.Sprintf("Umpan Balik Tiket Helpdesk %s", ticket.TicketNumber)
-	notif := BuildPersonalActivityNotification(*ticket.AssignedBy, model.NotificationEventTicketFeedback,
-		title, history.Description, nil, &ticket.ID, history.CreatedAt)
-	if notif == nil {
+	ticketNum := strings.TrimSpace(ticket.TicketNumber)
+	if ticketNum == "" {
 		return nil
 	}
-	notif.Category = model.NotificationCategoryTicket
-	notif.Status = "Diproses"
-	notif.TicketNumber = &ticket.TicketNumber
-	return notif
+	desc := strings.TrimSpace(history.Description)
+	if desc == "" {
+		desc = strings.TrimSpace(history.Notes)
+	}
+	if desc == "" {
+		return nil
+	}
+	occurredAt := history.CreatedAt
+	if occurredAt.IsZero() {
+		occurredAt = time.Now()
+	}
+
+	var targetUserID *uuid.UUID
+	if ticket.AssignedBy != nil && *ticket.AssignedBy != uuid.Nil {
+		idCopy := *ticket.AssignedBy
+		targetUserID = &idCopy
+	}
+	var refID *uuid.UUID
+	if ticket.ID != uuid.Nil {
+		idCopy := ticket.ID
+		refID = &idCopy
+	}
+	ticketNumCopy := ticketNum
+
+	return &model.Notification{
+		ID:           uuid.New(),
+		Category:     model.NotificationCategoryTicket,
+		EventType:    model.NotificationEventTicketFeedback,
+		TargetScope:  model.NotificationScopeSuperAdmin,
+		TargetUserID: targetUserID,
+		Title:        fmt.Sprintf("Umpan Balik Tiket Helpdesk %s", ticketNumCopy),
+		Status:       "Diproses",
+		Description:  desc,
+		TicketNumber: &ticketNumCopy,
+		ReferenceID:  refID,
+		CreatedAt:    occurredAt,
+	}
 }
 
 func (s *NotificationService) NotifyTicketFeedback(ticket *model.HelpdeskTicket, history *model.HelpdeskTicketHistory) {
@@ -490,10 +538,10 @@ func (s *NotificationService) GetNotifications(
 
 	limit = NormalizeNotificationLimit(limit)
 
-	isAdmin := IsNotificationAdminRole(role)
+	scopes := ResolveNotificationScopes(role)
 	cutoff := GetNotificationRetentionCutoff(time.Now())
 
-	rows, counts, err := s.repo.GetUserNotifications(userID, isAdmin, category, unreadOnly, cutoff, limit)
+	rows, counts, err := s.repo.GetUserNotifications(userID, scopes, category, unreadOnly, cutoff, limit)
 	if err != nil {
 		return NotificationListData{}, err
 	}
@@ -541,10 +589,10 @@ func (s *NotificationService) GetNotifications(
 
 // Ambil ringkasan jumlah notifikasi belum dibaca untuk badge lonceng navbar
 func (s *NotificationService) GetUnreadCount(userID uuid.UUID, role string) (NotificationUnreadSummaryDTO, error) {
-	isAdmin := IsNotificationAdminRole(role)
+	scopes := ResolveNotificationScopes(role)
 	cutoff := GetNotificationRetentionCutoff(time.Now())
 
-	counts, err := s.repo.GetSummaryCounts(userID, isAdmin, cutoff)
+	counts, err := s.repo.GetSummaryCounts(userID, scopes, cutoff)
 	if err != nil {
 		return NotificationUnreadSummaryDTO{}, err
 	}
@@ -558,11 +606,11 @@ func (s *NotificationService) GetUnreadCount(userID uuid.UUID, role string) (Not
 
 // Tandai 1 notifikasi sebagai dibaca oleh user yang login
 func (s *NotificationService) MarkAsRead(userID uuid.UUID, role string, notifID uuid.UUID) (MarkReadResultDTO, error) {
-	isAdmin := IsNotificationAdminRole(role)
+	scopes := ResolveNotificationScopes(role)
 	now := time.Now()
 	cutoff := GetNotificationRetentionCutoff(now)
 
-	canAccess, err := s.repo.CanUserAccessNotification(userID, isAdmin, notifID, cutoff)
+	canAccess, err := s.repo.CanUserAccessNotification(userID, scopes, notifID, cutoff)
 	if err != nil {
 		return MarkReadResultDTO{}, err
 	}
@@ -574,7 +622,7 @@ func (s *NotificationService) MarkAsRead(userID uuid.UUID, role string, notifID 
 		return MarkReadResultDTO{}, err
 	}
 
-	counts, err := s.repo.GetSummaryCounts(userID, isAdmin, cutoff)
+	counts, err := s.repo.GetSummaryCounts(userID, scopes, cutoff)
 	if err != nil {
 		return MarkReadResultDTO{}, err
 	}
@@ -594,16 +642,16 @@ func (s *NotificationService) MarkAllAsRead(userID uuid.UUID, role string, rawCa
 		return MarkAllReadResultDTO{}, err
 	}
 
-	isAdmin := IsNotificationAdminRole(role)
+	scopes := ResolveNotificationScopes(role)
 	now := time.Now()
 	cutoff := GetNotificationRetentionCutoff(now)
 
-	marked, err := s.repo.MarkAllAsRead(userID, isAdmin, category, cutoff, now)
+	marked, err := s.repo.MarkAllAsRead(userID, scopes, category, cutoff, now)
 	if err != nil {
 		return MarkAllReadResultDTO{}, err
 	}
 
-	counts, err := s.repo.GetSummaryCounts(userID, isAdmin, cutoff)
+	counts, err := s.repo.GetSummaryCounts(userID, scopes, cutoff)
 	if err != nil {
 		return MarkAllReadResultDTO{}, err
 	}

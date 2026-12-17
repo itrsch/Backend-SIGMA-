@@ -530,6 +530,76 @@ func (r *SensorRepository) IsAssignedTicketStillPending(ticketNumber string) (bo
 	return count > 0, err
 }
 
+// Data tiket Tahap 3 yang sudah diberi umpan balik PIC namun belum diselesaikan
+type FeedbackTicketReminderData struct {
+	TicketNumber           string    `gorm:"column:ticket_number"`
+	Status                 string    `gorm:"column:status"`
+	Title                  string    `gorm:"column:title"`
+	Description            string    `gorm:"column:description"`
+	CreatedAt              time.Time `gorm:"column:created_at"`
+	AlarmLevel             string    `gorm:"column:alarm_level"`
+	SensorName             string    `gorm:"column:sensor_name"`
+	SensorType             string    `gorm:"column:sensor_type"`
+	Unit                   string    `gorm:"column:unit"`
+	Value                  float64   `gorm:"column:value"`
+	PICName                string    `gorm:"column:pic_name"`
+	FeedbackText           string    `gorm:"column:feedback_text"`
+	FeedbackAt             time.Time `gorm:"column:feedback_at"`
+	AssignerTelegramID     string    `gorm:"column:assigner_telegram_id"`
+	AssignerTelegramActive bool      `gorm:"column:assigner_telegram_active"`
+	AssignerIsActive       bool      `gorm:"column:assigner_is_active"`
+}
+
+// Ambil daftar tiket Proses yang sudah menerima umpan balik PIC namun belum diselesaikan
+func (r *SensorRepository) GetFeedbackPendingTickets() ([]FeedbackTicketReminderData, error) {
+	var results []FeedbackTicketReminderData
+	err := r.db.Table("helpdesk_tickets").
+		Select(`
+			helpdesk_tickets.ticket_number,
+			helpdesk_tickets.status,
+			helpdesk_tickets.title,
+			helpdesk_tickets.description,
+			helpdesk_tickets.created_at,
+			COALESCE(alarms.alarm_level, helpdesk_tickets.severity) as alarm_level,
+			COALESCE(sensors.sensor_name, '') as sensor_name,
+			COALESCE(sensors.sensor_type, '') as sensor_type,
+			COALESCE(sensors.unit, '') as unit,
+			COALESCE(sensor_telemetries.sensor_value, 0) as value,
+			COALESCE(NULLIF(TRIM(fb.actor_name), ''), NULLIF(TRIM(fb.pic_name), ''), NULLIF(TRIM(pic.nama), ''), 'Petugas PIC') as pic_name,
+			COALESCE(NULLIF(TRIM(fb.description), ''), NULLIF(TRIM(fb.notes), ''), COALESCE(helpdesk_tickets.resolution_notes, '')) as feedback_text,
+			fb.created_at as feedback_at,
+			COALESCE(assigner.id_telegram, '') as assigner_telegram_id,
+			COALESCE(assigner.is_telegram_enabled, false) as assigner_telegram_active,
+			COALESCE(assigner.is_active, false) as assigner_is_active
+		`).
+		Joins(`JOIN (
+			SELECT ticket_id, actor_name, pic_name, description, notes, created_at,
+				ROW_NUMBER() OVER (PARTITION BY ticket_id ORDER BY created_at DESC, id DESC) as rn
+			FROM helpdesk_ticket_histories
+			WHERE action = ?
+		) fb ON fb.ticket_id = helpdesk_tickets.id AND fb.rn = 1`, "Umpan balik").
+		Joins("LEFT JOIN users pic ON pic.id = helpdesk_tickets.assigned_to").
+		Joins("LEFT JOIN users assigner ON assigner.id = helpdesk_tickets.assigned_by AND assigner.deleted_at IS NULL").
+		Joins("LEFT JOIN alarms ON alarms.id = helpdesk_tickets.alarm_id").
+		Joins("LEFT JOIN sensors ON sensors.id = alarms.sensor_id").
+		Joins("LEFT JOIN sensor_telemetries ON sensor_telemetries.id = alarms.sensor_telemetry_id").
+		Where("helpdesk_tickets.status IN ?", []string{model.TicketStatusProses, "Diproses"}).
+		Order("fb.created_at asc, helpdesk_tickets.created_at asc").
+		Scan(&results).Error
+	return results, err
+}
+
+// Cek apakah tiket masih berstatus Proses dan sudah memiliki umpan balik PIC
+func (r *SensorRepository) IsFeedbackTicketStillPending(ticketNumber string) (bool, error) {
+	var count int64
+	err := r.db.Model(&model.HelpdeskTicket{}).
+		Joins("JOIN helpdesk_ticket_histories fb ON fb.ticket_id = helpdesk_tickets.id AND fb.action = ?", "Umpan balik").
+		Where("helpdesk_tickets.ticket_number = ? AND helpdesk_tickets.status IN ?",
+			ticketNumber, []string{model.TicketStatusProses, "Diproses"}).
+		Count(&count).Error
+	return count > 0, err
+}
+
 // Cek apakah telemetri sensor pada waktu tertentu sudah ada
 func (r *SensorRepository) CheckTelemetryExists(sensorID uuid.UUID, recordedAt time.Time) (bool, error) {
 	var count int64

@@ -373,8 +373,9 @@ func TestBuildTicketAssignmentMessage(t *testing.T) {
 func TestBuildTicketFeedbackMessage(t *testing.T) {
 	loc := time.FixedZone("WIB", 7*3600)
 	ts := time.Date(2026, 11, 30, 15, 25, 0, 0, loc)
+	wantFooter := "Petugas PIC telah mengirimkan umpan balik. Mohon segera buka website SIGMA untuk meninjau dan menyelesaikan tiket ini."
 
-	msg := BuildTicketFeedbackMessage(TicketFeedbackAlertPayload{
+	payload := TicketFeedbackAlertPayload{
 		TicketNumber: "TKT-06",
 		SensorName:   "Deteksi Gerakan",
 		Value:        1,
@@ -384,8 +385,10 @@ func TestBuildTicketFeedbackMessage(t *testing.T) {
 		PICName:      "Suhartono",
 		Feedback:     "Pengecekan fisik selesai & pintu <terkunci> rapat.",
 		EventTime:    ts,
-	})
+	}
 
+	// 1. Notifikasi instan saat PIC mengirim umpan balik
+	msg := BuildTicketFeedbackMessage(payload, false)
 	for _, want := range []string{
 		"💬 <b>UMPAN BALIK HELPDESK — Tiket #TKT-06</b>",
 		"<code>Sensor      :</code> Deteksi Gerakan",
@@ -394,13 +397,30 @@ func TestBuildTicketFeedbackMessage(t *testing.T) {
 		"<code>Petugas PIC :</code> Suhartono",
 		"<code>Waktu       :</code> 30 Nov 2026, 15:25 WIB",
 		"<code>Umpan Balik :</code> Pengecekan fisik selesai &amp; pintu &lt;terkunci&gt; rapat.",
-		"Petugas PIC telah mengirimkan umpan balik penanganan. Mohon segera buka website SIGMA untuk meninjau dan menyelesaikan tiket ini.",
+		wantFooter,
 	} {
 		if !strings.Contains(msg, want) {
-			t.Errorf("pesan umpan balik diharapkan memuat %q, hasilnya:\n%s", want, msg)
+			t.Errorf("pesan umpan balik instan diharapkan memuat %q, hasilnya:\n%s", want, msg)
 		}
 	}
 
+	// 2. Pengingat berkala 15 menit selama tiket belum diselesaikan
+	msgReminder := BuildTicketFeedbackMessage(payload, true)
+	for _, want := range []string{
+		"🔔 <b>PENGINGAT — Tiket #TKT-06 Belum Diselesaikan</b>",
+		"<code>Sensor      :</code> Deteksi Gerakan",
+		"<code>Status      :</code> <b>Diproses</b>",
+		"<code>Petugas PIC :</code> Suhartono",
+		"<code>Waktu       :</code> 30 Nov 2026, 15:25 WIB",
+		"<code>Umpan Balik :</code> Pengecekan fisik selesai &amp; pintu &lt;terkunci&gt; rapat.",
+		wantFooter,
+	} {
+		if !strings.Contains(msgReminder, want) {
+			t.Errorf("pesan reminder umpan balik diharapkan memuat %q, hasilnya:\n%s", want, msgReminder)
+		}
+	}
+
+	// 3. Status kosong otomatis menjadi Diproses
 	msgEmptyStatus := BuildTicketFeedbackMessage(TicketFeedbackAlertPayload{
 		TicketNumber: "TKT-07",
 		SensorName:   "Suhu Ruang Server",
@@ -410,9 +430,35 @@ func TestBuildTicketFeedbackMessage(t *testing.T) {
 		Status:       "",
 		PICName:      "Suhartono",
 		EventTime:    ts,
-	})
+	}, false)
 	if !strings.Contains(msgEmptyStatus, "<code>Status      :</code> <b>Diproses</b>") {
 		t.Errorf("status umpan balik default diharapkan Diproses, hasilnya:\n%s", msgEmptyStatus)
+	}
+}
+
+func TestMergeUniqueChatIDs_DeduplicatesSuperAdminAndAssigner(t *testing.T) {
+	// Penugas IT Support + Super Admin -> keduanya masuk tanpa duplikat
+	gotIT := mergeUniqueChatIDs([]string{"1001", "1002"}, []string{"2001"})
+	if strings.Join(gotIT, ",") != "1001,1002,2001" {
+		t.Fatalf("diharapkan [1001 1002 2001], didapat %v", gotIT)
+	}
+
+	// Penugas adalah Super Admin sendiri -> tidak boleh terkirim ganda
+	gotSame := mergeUniqueChatIDs([]string{"1001"}, []string{" 1001 "})
+	if strings.Join(gotSame, ",") != "1001" {
+		t.Fatalf("diharapkan [1001], didapat %v", gotSame)
+	}
+
+	// Penugas kosong atau format tidak valid -> Super Admin tetap masuk
+	gotInvalid := mergeUniqueChatIDs([]string{"1001", "-", "@admin"}, []string{"", "  ", "@it", "-"})
+	if strings.Join(gotInvalid, ",") != "1001" {
+		t.Fatalf("diharapkan [1001], didapat %v", gotInvalid)
+	}
+
+	// Semua kosong -> nil/slice kosong
+	gotEmpty := mergeUniqueChatIDs(nil, []string{""})
+	if len(gotEmpty) != 0 {
+		t.Fatalf("diharapkan kosong, didapat %v", gotEmpty)
 	}
 }
 

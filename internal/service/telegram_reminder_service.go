@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"server-room-auth/internal/config"
+	"server-room-auth/internal/model"
 	"server-room-auth/internal/repository"
 	"server-room-auth/pkg/telegram"
 )
@@ -14,9 +15,10 @@ import (
 var GlobalReminderService *TelegramReminderService
 
 const (
-	reminderPrefixAdmin  = "admin:"
-	reminderPrefixPIC    = "pic:"
-	reminderRetryBackoff = 5 * time.Minute
+	reminderPrefixAdmin    = "admin:"
+	reminderPrefixPIC      = "pic:"
+	reminderPrefixFeedback = "feedback:"
+	reminderRetryBackoff   = 5 * time.Minute
 )
 
 // Hitung timestamp backoff agar kegagalan kirim total tidak langsung diulang tiap 30 detik
@@ -111,6 +113,31 @@ func (s *TelegramReminderService) RegisterAssignedTicket(ticketNumber string, as
 		ticketNumber, s.interval)
 }
 
+// Pindahkan tracking tiket ke Tahap 3 (Umpan Balik) setelah PIC mengirim umpan balik
+func (s *TelegramReminderService) RegisterFeedbackTicket(ticketNumber string, feedbackAt time.Time) {
+	if ticketNumber == "" {
+		return
+	}
+	if feedbackAt.IsZero() {
+		feedbackAt = time.Now()
+	}
+	adminKey := reminderPrefixAdmin + ticketNumber
+	picKey := reminderPrefixPIC + ticketNumber
+	feedbackKey := reminderPrefixFeedback + ticketNumber
+
+	s.lastSentMu.Lock()
+	defer s.lastSentMu.Unlock()
+
+	delete(s.lastSentMap, adminKey)
+	delete(s.cachedDetails, adminKey)
+	delete(s.lastSentMap, picKey)
+	delete(s.cachedDetails, picKey)
+	s.lastSentMap[feedbackKey] = feedbackAt
+
+	log.Printf("[TELEGRAM] Reminder berpindah ke Tahap 3 (Umpan Balik) (tiket=%s, interval=%v)",
+		ticketNumber, s.interval)
+}
+
 // Hentikan seluruh tracking reminder tiket saat PIC mulai mengerjakan atau tiket selesai
 func (s *TelegramReminderService) ClearTicketReminder(ticketNumber string) {
 	if ticketNumber == "" {
@@ -118,18 +145,22 @@ func (s *TelegramReminderService) ClearTicketReminder(ticketNumber string) {
 	}
 	adminKey := reminderPrefixAdmin + ticketNumber
 	picKey := reminderPrefixPIC + ticketNumber
+	feedbackKey := reminderPrefixFeedback + ticketNumber
 
 	s.lastSentMu.Lock()
 	defer s.lastSentMu.Unlock()
 
 	_, hadAdmin := s.lastSentMap[adminKey]
 	_, hadPIC := s.lastSentMap[picKey]
+	_, hadFeedback := s.lastSentMap[feedbackKey]
 	delete(s.lastSentMap, adminKey)
 	delete(s.cachedDetails, adminKey)
 	delete(s.lastSentMap, picKey)
 	delete(s.cachedDetails, picKey)
+	delete(s.lastSentMap, feedbackKey)
+	delete(s.cachedDetails, feedbackKey)
 
-	if hadAdmin || hadPIC {
+	if hadAdmin || hadPIC || hadFeedback {
 		log.Printf("[TELEGRAM] Reminder tiket dihentikan (tiket=%s mulai dikerjakan/selesai)", ticketNumber)
 	}
 }
@@ -165,6 +196,7 @@ func (s *TelegramReminderService) checkAndSendReminders() {
 	now := time.Now()
 	s.checkUnassignedAdminReminders(now)
 	s.checkAssignedPICReminders(now)
+	s.checkFeedbackPendingReminders(now)
 }
 
 // Tahap 1: Pengingat tiket belum ditugaskan khusus ke Super Admin & IT Support
@@ -338,6 +370,105 @@ func (s *TelegramReminderService) checkAssignedPICReminders(now time.Time) {
 			delete(s.cachedDetails, key)
 			ticketNum := strings.TrimPrefix(key, reminderPrefixPIC)
 			log.Printf("[TELEGRAM] Reminder Tahap 2 (PIC) dihentikan (tiket=%s sedang dikerjakan/selesai)", ticketNum)
+		}
+	}
+	s.lastSentMu.Unlock()
+}
+
+// Tahap 3: Pengingat tiket yang sudah diberi umpan balik PIC namun belum diselesaikan
+func (s *TelegramReminderService) checkFeedbackPendingReminders(now time.Time) {
+	feedbackTickets, err := s.sensorRepo.GetFeedbackPendingTickets()
+	if err != nil {
+		log.Printf("[TELEGRAM] Gagal memuat tiket Tahap 3 (Umpan Balik): %v", err)
+		return
+	}
+
+	activeFeedbackSet := make(map[string]bool)
+
+	for _, t := range feedbackTickets {
+		key := reminderPrefixFeedback + t.TicketNumber
+		activeFeedbackSet[key] = true
+
+		baseline := t.CreatedAt
+		if !t.FeedbackAt.IsZero() {
+			baseline = t.FeedbackAt
+		}
+
+		s.lastSentMu.Lock()
+		lastSent, exists := s.lastSentMap[key]
+		if !exists {
+			lastSent = baseline
+			s.lastSentMap[key] = lastSent
+		}
+
+		if now.Sub(lastSent) < s.interval {
+			s.lastSentMu.Unlock()
+			continue
+		}
+		s.lastSentMu.Unlock()
+
+		// Pastikan tiket masih berstatus Proses dan belum diselesaikan
+		stillPending, err := s.sensorRepo.IsFeedbackTicketStillPending(t.TicketNumber)
+		if err != nil || !stillPending {
+			s.lastSentMu.Lock()
+			delete(s.lastSentMap, key)
+			delete(s.cachedDetails, key)
+			s.lastSentMu.Unlock()
+			continue
+		}
+
+		assignerChatID := ""
+		if t.AssignerIsActive && t.AssignerTelegramActive {
+			assignerChatID = strings.TrimSpace(t.AssignerTelegramID)
+		}
+
+		sensorName := strings.TrimSpace(t.SensorName)
+		if sensorName == "" {
+			sensorName = ResolveSensorNameFromFilter(t.Description)
+		}
+		if sensorName == "" {
+			sensorName = ResolveSensorNameFromFilter(t.Title)
+		}
+
+		unit := t.Unit
+		inferredUnit, _, _ := inferSensorReminderDisplay(t.SensorType, t.AlarmLevel, t.Value)
+		if inferredUnit != "" {
+			unit = inferredUnit
+		}
+
+		payload := telegram.TicketFeedbackAlertPayload{
+			TicketNumber: t.TicketNumber,
+			SensorName:   sensorName,
+			Value:        t.Value,
+			Unit:         unit,
+			Severity:     t.AlarmLevel,
+			Status:       model.TicketStatusProses,
+			PICName:      t.PICName,
+			Feedback:     strings.TrimSpace(t.FeedbackText),
+			EventTime:    baseline,
+		}
+
+		if err := telegram.SendTicketFeedbackReminder(assignerChatID, payload); err != nil {
+			s.lastSentMu.Lock()
+			s.lastSentMap[key] = s.backoffLastSent(time.Now())
+			s.lastSentMu.Unlock()
+			log.Printf("[TELEGRAM] Gagal kirim reminder umpan balik Tahap 3 ke seluruh penerima (tiket=%s): %v", t.TicketNumber, err)
+		} else {
+			s.lastSentMu.Lock()
+			s.lastSentMap[key] = time.Now()
+			s.lastSentMu.Unlock()
+			log.Printf("[TELEGRAM] Reminder umpan balik terkirim ke Super Admin/penugas (tiket=%s, sensor=%q)", t.TicketNumber, sensorName)
+		}
+	}
+
+	// Bersihkan tracking Tahap 3 untuk tiket yang sudah diselesaikan
+	s.lastSentMu.Lock()
+	for key := range s.lastSentMap {
+		if strings.HasPrefix(key, reminderPrefixFeedback) && !activeFeedbackSet[key] {
+			delete(s.lastSentMap, key)
+			delete(s.cachedDetails, key)
+			ticketNum := strings.TrimPrefix(key, reminderPrefixFeedback)
+			log.Printf("[TELEGRAM] Reminder Tahap 3 (Umpan Balik) dihentikan (tiket=%s sudah selesai)", ticketNum)
 		}
 	}
 	s.lastSentMu.Unlock()
